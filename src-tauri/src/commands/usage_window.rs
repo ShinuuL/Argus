@@ -1,10 +1,15 @@
-//! Janelas de 5 horas do uso.
+//! Janelas de 5 horas do uso — só as estimadas.
 //!
 //! Duas fontes, na mesma lista: o plugin `usage-window` do OpenCode, que já
-//! calcula o consumo do que passa por ele, e o histórico do próprio Argus, que
-//! cobre o resto — o claude antes de tudo, que o plugin nunca viu. A janela do
-//! plugin manda quando a mesma chave existe nos dois lados: lá existe amostra
-//! de rate limit, aqui não.
+//! calcula o consumo do que passa por ele, e o histórico do próprio Argus. A
+//! janela do plugin manda quando a mesma chave existe nos dois lados: lá existe
+//! amostra de rate limit, aqui não.
+//!
+//! **Provedor que informa a própria cota não entra aqui.** O claude manda
+//! `rate_limit_event` a cada turno, com a fração usada e a hora do reinício da
+//! conta; isso chega à interface por `rate_limits` e é a cota de verdade.
+//! Estimar a mesma janela por tokens contados localmente só produziria uma
+//! segunda barra, com outro número e sem como estar certa.
 //!
 //! O limite manual segue a fonte: chave do plugin vai para o arquivo dele,
 //! chave calculada pelo Argus vai para `settings` no banco do Argus.
@@ -55,6 +60,13 @@ pub async fn usage_windows(ctx: State<'_, AppCtx>) -> Result<Vec<UsageWindowInfo
             .filter(|w| !do_plugin.contains(w.key.as_str()))
             .collect();
         out.extend(calculadas);
+        // Provedor que já informou a cota da conta neste ciclo some da lista:
+        // quem manda para ele é o `rate_limits`, não a estimativa daqui.
+        let pela_conta = argus_core::agents::orchestrator::providers_with_live_limits(
+            db.settings_by_prefix("ratelimit.").unwrap_or_default(),
+            segundos.max(0) as u64,
+        );
+        out.retain(|w| !pela_conta.contains(&w.provider));
         out.sort_by(|a, b| b.percent.unwrap_or(0).cmp(&a.percent.unwrap_or(0)).then_with(|| b.tokens.cmp(&a.tokens)));
         Ok(out)
     })

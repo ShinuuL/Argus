@@ -249,8 +249,17 @@ pub fn live_rate_limits<I>(rows: I, now: u64) -> Vec<serde_json::Value>
 where
     I: IntoIterator<Item = (String, String)>,
 {
+    live_rate_limit_rows(rows, now).into_iter().map(|(_, v)| v).collect()
+}
+
+/// Como [`live_rate_limits`], mas devolvendo também o provedor que gravou cada
+/// janela (a primeira parte da chave depois de `ratelimit.`).
+pub fn live_rate_limit_rows<I>(rows: I, now: u64) -> Vec<(String, serde_json::Value)>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
     let mut out = Vec::new();
-    for (_, s) in rows {
+    for (k, s) in rows {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else { continue };
         let v = v.get("RateLimit").cloned().unwrap_or(v);
         if v.get("window").and_then(|w| w.as_str()).is_none() {
@@ -259,9 +268,36 @@ where
         if v.get("resets_at").and_then(|r| r.as_u64()).is_some_and(|r| r <= now) {
             continue;
         }
-        out.push(v);
+        let provider = k
+            .strip_prefix("ratelimit.")
+            .and_then(|rest| rest.split_once('.'))
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default();
+        out.push((provider, v));
     }
     out
+}
+
+/// Provedores cuja própria CLI já informou uma janela de uso **exibível**.
+///
+/// Para esses a estimativa local (plugin `usage-window` ou o histórico do
+/// Argus) é ruído: a conta já disse a fração usada e a hora do reinício, e duas
+/// barras para a mesma cota — uma certa e uma chutada — só confundem.
+///
+/// Exibível quer dizer com `utilization` numérico. A CLI do claude manda
+/// janela viva com `utilization: null` (visto na janela em 27/11/2026, no
+/// `five_hour`), e a interface não mostra linha sem percentual. Exigir só
+/// "janela viva" fazia o provedor sumir do anel: a estimativa saía e a linha da
+/// conta não entrava. Enquanto a conta não disser a fração, a estimativa fica.
+pub fn providers_with_live_limits<I>(rows: I, now: u64) -> std::collections::BTreeSet<String>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    live_rate_limit_rows(rows, now)
+        .into_iter()
+        .filter(|(p, v)| !p.is_empty() && v.get("utilization").and_then(|u| u.as_f64()).is_some())
+        .map(|(p, _)| p)
+        .collect()
 }
 
 /// Decide a compactação antes do turno. `context` = tokens do último pedido;
@@ -4331,6 +4367,29 @@ mod tests {
         // Desembrulhado: a interface lê `window` direto, não `RateLimit.window`.
         assert!(out.iter().all(|v| v.get("RateLimit").is_none()));
         assert_eq!(out[1]["utilization"], 0.1);
+    }
+
+    /// Quem some da lista estimada: só provedor com janela viva de verdade. A
+    /// janela de ciclo vencido do claude não conta, mas a de 5h dele conta — e
+    /// o provedor sai da chave, não de um nome fixo.
+    #[test]
+    fn providers_com_cota_da_conta() {
+        let row = |k: &str, v: serde_json::Value| (k.to_string(), v.to_string());
+        let rows = vec![
+            row("ratelimit.claude.five_hour", serde_json::json!({ "window": "five_hour", "utilization": 0.4, "resets_at": 2_000, "status": "allowed" })),
+            row("ratelimit.claude.seven_day", serde_json::json!({ "window": "seven_day", "utilization": 0.9, "resets_at": 500, "status": "allowed" })),
+            row("ratelimit.opencode.seven_day", serde_json::json!({ "window": "seven_day", "utilization": 0.1, "resets_at": null, "status": "allowed" })),
+            // Sem janela legível: não prova que o provedor informa cota.
+            row("ratelimit.gemini.vazio", serde_json::json!({ "utilization": 0.5 })),
+            // Janela viva, mas sem fração: a interface não mostraria essa linha,
+            // então a estimativa do codex precisa continuar aparecendo.
+            row("ratelimit.codex.five_hour", serde_json::json!({ "window": "five_hour", "utilization": null, "resets_at": 2_000, "status": "allowed" })),
+        ];
+        let p = providers_with_live_limits(rows, 1_000);
+        assert!(p.contains("claude"));
+        assert!(p.contains("opencode"));
+        assert!(!p.contains("gemini"));
+        assert!(!p.contains("codex"), "janela sem utilization nao substitui a estimativa");
     }
 
     /// A pausa é medida pelo último evento gravado, e um `Compacted` troca o

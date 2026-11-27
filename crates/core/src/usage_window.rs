@@ -8,6 +8,12 @@
 //! O cálculo do percentual === o do plugin: `tokens = input + output +
 //! reasoning` (`cacheRead` fica de fora), limite manual ou mediana das amostras
 //! de rate limit, e o maior entre tokens e requisições manda.
+//!
+//! Tudo aqui é **estimativa**. Provedor que informa a própria cota com fração
+//! de uso (o claude, por `rate_limit_event`) é filtrado antes de chegar à
+//! interface, em `src-tauri/src/commands/usage_window.rs`: o número da conta
+//! sempre ganha de um contado localmente. Janela da conta sem `utilization` não
+//! substitui nada — ver `providers_with_live_limits`.
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};

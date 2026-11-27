@@ -2,6 +2,8 @@
 
 _Anotação feita em 2026-11-24. Vale para o plugin `usage-window` do OpenCode nesta máquina e para a leitura que o Argus faz dele desde o mesmo dia. O Argus não lê nem guarda tokens de login das CLIs: só os contadores já calculados pelo plugin._
 
+> **Atualização de 2026-11-27.** Isto vale só para os provedores que **não** informam a própria cota. O claude manda `rate_limit_event` a cada turno, com a fração usada da conta e a hora do reinício; desde esta data o Argus usa esse número para o claude e não estima mais nada para ele — nem pelo plugin, nem pelo histórico próprio. Na prática: provedor com janela viva em `ratelimit.<provedor>.*` é retirado da lista estimada (`src-tauri/src/commands/usage_window.rs`), e a barra dele no anel do compositor vem de `rate_limits`, sem o selo "estimativa" e sem ajuste manual de limite.
+
 ## Resposta curta
 
 Eu não consulto a API do provider para obter a cota oficial. O limite é **estimado** a partir do consumo local. Quando o OpenCode reporta um erro de rate limit, o plugin registra quanto foi consumido até aquele ponto. A mediana desses registros é o limite usado para calcular o percentual.

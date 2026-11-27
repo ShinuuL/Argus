@@ -2,11 +2,13 @@
  * Bolinha de uso na barra do compositor: um anel que enche com a janela mais
  * usada. Mostra dois tipos de janela:
  *
- * - as informadas pela CLI (`rate_limit_event`), a cada turno;
- * - as de 5 horas, que vêm de duas fontes e chegam aqui na mesma lista: o
- *   plugin `usage-window` do OpenCode, lido do `state.json` dele, e o próprio
- *   histórico do Argus, que cobre o que o plugin não vê — o claude antes de
- *   tudo. Em ambas o limite pode ser ajustado aqui.
+ * - a cota da conta, informada pela própria CLI (`rate_limit_event`) a cada
+ *   turno: fração usada e hora do reinício vêm do plano, não de estimativa. É
+ *   assim que o claude aparece;
+ * - as de 5 horas estimadas, para quem não informa cota: o plugin
+ *   `usage-window` do OpenCode, lido do `state.json` dele, e o próprio
+ *   histórico do Argus. Só nessas o limite pode ser ajustado aqui — e o
+ *   provedor que informa a própria cota nem chega nesta lista.
  *
  * O consumo muda a cada resposta da CLI, sem evento para o Argus. Por isso a
  * lista é relida ao abrir o popover e a cada 30 segundos.
@@ -275,7 +277,10 @@ export function UsageRing() {
           return (
             <div key={row.id} className={`ur-row${row.kind === "plugin" ? " ur-plugin" : ""}`}>
               <div className="ur-line">
-                <span className="ur-name">{row.name}</span>
+                <span className="ur-name">
+                  {row.name}
+                  {row.kind === "plugin" && <em className="ur-tag">estimativa</em>}
+                </span>
                 <span className="ur-meta">
                   {resetLabel(row.resetAtSec)}
                   <b>{shown == null ? "—" : `${shown}%`}</b>
@@ -294,9 +299,9 @@ export function UsageRing() {
         })}
         {!idle && (
           <p className="ur-note">
-            As linhas da CLI vêm do próprio provedor. As janelas de 5 horas saem do plugin `usage-window` do
-            OpenCode ou, nos provedores que ele não acompanha, do histórico do próprio Argus; o percentual é
-            uma estimativa local, não a cota oficial do provider.
+            As linhas sem rótulo de estimativa são a cota da sua conta, dita pela própria CLI. As marcadas como
+            estimativa saem do plugin `usage-window` do OpenCode ou do histórico do próprio Argus, e valem só
+            para os provedores que não informam cota.
           </p>
         )}
       </Popover>

@@ -348,6 +348,8 @@ button.chat-pill:hover:not(:disabled), .chat-pill-select:hover { background: var
 .ur-row { display: flex; flex-direction: column; gap: 6px; }
 .ur-line { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
 .ur-name { color: var(--text); font-weight: 600; }
+/* Separa a cota da conta (sem selo) do número estimado aqui dentro. */
+.ur-tag { margin-left: 6px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-2); font-size: 10px; font-style: normal; font-weight: 500; }
 .ur-meta { display: inline-flex; gap: 10px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .ur-meta b { color: var(--text); font-weight: 500; min-width: 3ch; text-align: right; }
 .ur-bar { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
