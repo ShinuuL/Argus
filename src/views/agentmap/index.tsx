@@ -16,7 +16,7 @@ import {
 import { Icon } from "@/shell/icons";
 import { useApp, useWorkbench } from "@/store";
 import { useProviders } from "@/views/agents";
-import { formatDuration, sessionTitle, subagentStatusLabel, subagentTree, usageTotals } from "@/views/session/events";
+import { formatDuration, taskTitle, subagentStatusLabel, subagentTree, usageTotals } from "@/views/session/events";
 import { useTaskEvents } from "@/views/session/useTaskEvents";
 import {
   agentsLabel,
@@ -113,7 +113,7 @@ export default function AgentMap({ taskId, active }: AgentMapProps) {
       <header className="am-head">
         <Icon name="tree" size={15} />
         <b className="ellipsis" title={task.prompt}>
-          Mapa de agentes · {sessionTitle(task.prompt, 60)}
+          Mapa de agentes · {taskTitle(task, 60)}
         </b>
         <span className="am-head-sub">{agentsLabel(nodes.length)} · clique em um agente para ver detalhes</span>
       </header>
@@ -139,7 +139,7 @@ export default function AgentMap({ taskId, active }: AgentMapProps) {
           >
             <span className="am-node-l1">
               <span className={`ses-dot ${busy ? "running" : "ok"}`} aria-hidden="true" />
-              <span className="ellipsis am-node-name">{sessionTitle(task.prompt, 40)}</span>
+              <span className="ellipsis am-node-name">{taskTitle(task, 40)}</span>
             </span>
             <span className="am-node-l2 ellipsis">
               {providerName} · {task.model ?? "modelo padrão"}

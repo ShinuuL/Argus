@@ -42,9 +42,12 @@ pub struct TaskRecord {
     /// Id da tarefa da qual esta é um ramo (fork); None nas conversas originais.
     #[serde(default)]
     pub fork_of: Option<i64>,
+    /// Título da sessão. None = sem título próprio; quem mostra usa o primeiro pedido.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
-const TASK_COLS: &str = "id, project, provider, prompt, state, created_at, workdir, session_id, model, mode, provider_state, handoff, context, access, archived, fork_of";
+const TASK_COLS: &str = "id, project, provider, prompt, state, created_at, workdir, session_id, model, mode, provider_state, handoff, context, access, archived, fork_of, title";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventRecord {
@@ -249,6 +252,9 @@ impl Db {
             // Sessão arquivada (some da lista) e id da tarefa da qual esta é um ramo.
             "archived INTEGER NOT NULL DEFAULT 0",
             "fork_of INTEGER",
+            // Título da sessão. NULL = ainda sem título próprio: quem mostra cai
+            // no texto do primeiro pedido (`sessionTitle` na interface).
+            "title TEXT",
         ] {
             let name = col.split_whitespace().next().unwrap();
             let exists: bool = conn
@@ -306,6 +312,13 @@ impl Db {
     /// Modelo da tarefa (None = padrão da CLI).
     pub fn set_task_model(&self, id: i64, model: Option<&str>) -> rusqlite::Result<()> {
         self.c().execute("UPDATE tasks SET model=?2 WHERE id=?1", params![id, model])?;
+        Ok(())
+    }
+
+    /// Título da sessão. `None` volta a tarefa a "sem título próprio", e quem
+    /// mostra cai no texto do primeiro pedido.
+    pub fn set_task_title(&self, id: i64, title: Option<&str>) -> rusqlite::Result<()> {
+        self.c().execute("UPDATE tasks SET title=?2 WHERE id=?1", params![id, title])?;
         Ok(())
     }
 
@@ -718,6 +731,7 @@ fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
         access: r.get(13)?,
         archived: r.get::<_, Option<i64>>(14)?.unwrap_or(0) != 0,
         fork_of: r.get(15)?,
+        title: r.get(16)?,
     })
 }
 

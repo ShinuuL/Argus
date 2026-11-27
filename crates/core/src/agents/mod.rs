@@ -9,4 +9,5 @@ pub mod opencode;
 pub mod opencode_session;
 pub mod orchestrator;
 pub mod provider;
+pub mod titler;
 pub mod todos;

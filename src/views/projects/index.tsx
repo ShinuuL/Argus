@@ -22,7 +22,7 @@ import { ContextMenu, type MenuItem } from "@/shell/ContextMenu";
 import { Icon } from "@/shell/icons";
 import { activeTab, useApp, useLayout, useWorkbench } from "@/store";
 import { cancelTask, deleteClosedTasks, deleteTask, discardTask } from "@/views/session/actions";
-import { sessionTitle } from "@/views/session/events";
+import { taskTitle } from "@/views/session/events";
 import { StatusDot } from "@/ui";
 import { agentStateLabel, agentStateOf, agentStateTitle, type AgentStateKind } from "@/views/session/AgentState";
 
@@ -125,7 +125,7 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu }: Sessio
         </span>
       )}
       <StatusDot tone={DOT_TONE[agentStateOf(task.state, denied)]} title={agentStateLabel(agentStateOf(task.state, denied))} />
-      <span className="pj-session-title ellipsis">{sessionTitle(task.prompt)}</span>
+      <span className="pj-session-title ellipsis">{taskTitle(task)}</span>
       {task.fork_of != null && (
         <span className="pj-tag fork" title={`Ramo da sessão #${task.fork_of}`}>
           ramo

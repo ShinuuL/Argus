@@ -143,6 +143,11 @@ impl AgentProvider for ClaudeProvider {
     fn display_name(&self) -> &str {
         "Claude Code"
     }
+    /// Apelido que a CLI aceita em `--model` e resolve para o Haiku (ver a
+    /// lista de modelos em `REAL_INIT`, nos testes).
+    fn cheap_model(&self) -> Option<String> {
+        Some("haiku".into())
+    }
     fn detect(&self) -> Option<PathBuf> {
         which_bin("claude")
     }

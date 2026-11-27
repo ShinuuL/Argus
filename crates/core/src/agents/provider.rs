@@ -462,6 +462,16 @@ pub trait AgentProvider: Send + Sync {
     fn default_model(&self) -> Option<String> {
         None
     }
+    /// Modelo mais barato que o provedor aceita, para as chamadas curtas que o
+    /// Argus faz por fora da conversa (hoje: o título da sessão, ver
+    /// [`crate::agents::titler`]).
+    ///
+    /// `None` (padrão) significa "não tenho um barato garantido", e aí a
+    /// chamada não acontece: melhor sessão sem título do que gastar o modelo
+    /// caro da conversa para escrever uma frase.
+    fn cheap_model(&self) -> Option<String> {
+        None
+    }
     /// Modelos que a CLI aceita, perguntando a ela (bloqueante; pode levar
     /// segundos). Não inclui o "padrão da CLI".
     fn list_models(&self) -> Result<Vec<ModelInfo>, String> {

@@ -56,7 +56,7 @@ import { applyTask, canFork, cancelTask, deleteTask, discardTask, forkTask } fro
 import { ContextMenu, type MenuItem } from "@/shell/ContextMenu";
 import {
   chatEntries,
-  sessionTitle,
+  taskTitle,
   subagentDuration,
   subagentStatus,
   subagentStatusLabel,
@@ -145,6 +145,8 @@ function SessionPicker(props: { current: Task | null; project: Path | null; onNe
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  /** Sessão sendo renomeada na própria linha da lista. */
+  const [renaming, setRenaming] = useState<TaskId | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const menuOpen = useRef(false);
   menuOpen.current = menu != null;
@@ -177,6 +179,17 @@ function SessionPicker(props: { current: Task | null; project: Path | null; onNe
   const pick = (id: TaskId) => {
     setOpen(false);
     useWorkbench.getState().openSession(id);
+  };
+
+  /** Grava o nome novo; vazio apaga o título e volta ao texto do primeiro pedido. */
+  const commitRename = async (id: TaskId, value: string) => {
+    setRenaming(null);
+    try {
+      await api.taskSetTitle(id, value);
+      await useApp.getState().refreshTasks();
+    } catch (err) {
+      useApp.getState().setError(errorMessage(err));
+    }
   };
 
   return (
@@ -235,13 +248,31 @@ function SessionPicker(props: { current: Task | null; project: Path | null; onNe
           </button>
           <div className="cv-pop-list">
             {list.length === 0 && <div className="cv-pop-empty">Nenhuma conversa encontrada.</div>}
-            {list.map((t) => (
+            {list.map((t) =>
+              renaming === t.id ? (
+                // Renomear acontece na própria linha: não há diálogo de texto no
+                // app, e tirar a lista da frente para pedir um nome custaria mais
+                // que a edição em si.
+                <input
+                  key={t.id}
+                  autoFocus
+                  className="cv-pop-rename"
+                  aria-label={`Novo nome da sessão #${t.id}`}
+                  defaultValue={taskTitle(t)}
+                  onBlur={(e) => void commitRename(t.id, e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void commitRename(t.id, e.currentTarget.value);
+                    // Escape só fecha a edição; o `blur` que vem junto não grava.
+                    if (e.key === "Escape") { e.stopPropagation(); setRenaming(null); }
+                  }}
+                />
+              ) : (
               <button
                 key={t.id}
                 role="option"
                 aria-selected={t.id === current?.id}
                 className={t.id === current?.id ? "cv-pop-item sel" : "cv-pop-item"}
-                title={`${t.prompt}\n\nClique direito: excluir`}
+                title={`${t.prompt}\n\nClique direito: renomear ou excluir`}
                 onClick={() => pick(t.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -250,6 +281,8 @@ function SessionPicker(props: { current: Task | null; project: Path | null; onNe
                     y: e.clientY,
                     items: [
                       { label: "Abrir", onSelect: () => pick(t.id) },
+                      { label: "Renomear…", onSelect: () => setRenaming(t.id) },
+                      ...(t.title ? [{ label: "Voltar ao nome automático", onSelect: () => void commitRename(t.id, "") }] : []),
                       ...(canFork(t)
                         ? [{ label: "Ramificar (cópia da conversa)", onSelect: () => void forkTask(t).catch((err) => useApp.getState().setError(errorMessage(err))) }]
                         : []),
@@ -265,12 +298,13 @@ function SessionPicker(props: { current: Task | null; project: Path | null; onNe
                 }}
               >
                 <StateDot task={t} />
-                <span className="ellipsis cv-pop-text">{sessionTitle(t.prompt)}</span>
+                <span className="ellipsis cv-pop-text">{taskTitle(t)}</span>
                 <span className="cv-pop-meta">
                   #{t.id} · {agentStateLabel(agentStateOf(t.state, attention[t.id]))}
                 </span>
               </button>
-            ))}
+              ),
+            )}
           </div>
         </div>
       )}

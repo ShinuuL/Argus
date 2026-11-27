@@ -10,7 +10,7 @@ import { useActiveContext } from "@/shell/useActiveContext";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { AreaHeader, Btn, Card, Chip, StatusDot, AreaStatus } from "@/ui";
 import { mapNodes, prettyCmd, shortDuration, subagentNumbers, type MapNode } from "@/views/agentmap/graph";
-import { sessionTitle, subagentStatusLabel, subagentTree, unwrap, type SubagentStatus } from "@/views/session/events";
+import { taskTitle, subagentStatusLabel, subagentTree, unwrap, type SubagentStatus } from "@/views/session/events";
 import { useTaskEvents } from "@/views/session/useTaskEvents";
 import { useOwnersUsage } from "@/views/servers/SessionUsage";
 import "./agents.css";
@@ -202,7 +202,7 @@ function AgentsFor({ taskId }: { taskId: TaskId }) {
       <div className="ui-area-main ag-center">
         <AreaHeader
           title="Agentes"
-          sub={sessionTitle(task.prompt, 60)}
+          sub={taskTitle(task, 60)}
           actions={
             <>
               <Btn variant="ghost" disabled title="O Argus ainda não consegue pausar agentes da CLI">

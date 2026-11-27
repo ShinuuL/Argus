@@ -121,6 +121,7 @@ fn main() {
             agents::autocompact_set,
             agents::permissions_allow_denied,
             agents::task_set_model,
+            agents::task_set_title,
             agents::rate_limits,
             // janelas de 5h calculadas pelo plugin usage-window do OpenCode
             usage_window::usage_windows,

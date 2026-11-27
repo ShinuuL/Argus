@@ -135,6 +135,10 @@ pub struct Task {
     /// Sessão e modelo dos provedores que já atenderam a tarefa (por id).
     #[serde(skip)]
     pub others: HashMap<String, ProviderState>,
+    /// Título da sessão. `None` = sem título próprio: a interface mostra a
+    /// primeira linha do primeiro pedido, como sempre fez.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// Aviso de ambiente para o agente que roda numa cópia isolada. Uma linha só, sem
@@ -211,6 +215,10 @@ pub enum OrchestratorEvent {
     /// anotações de outras tarefas no mesmo arquivo — vazio no caso comum.
     Mural { claim: crate::mural::Claim, conflicts: Vec<crate::mural::Claim> },
 }
+
+/// Maior título de sessão aceito. Mesmo teto que a interface já usava ao cortar
+/// a primeira linha do pedido, para a aba não mudar de largura ao renomear.
+pub const TITLE_MAX: usize = 80;
 
 /// Chave e padrão do limite de compactação automática (ver `autocompact_limit`).
 const AUTOCOMPACT_KEY: &str = "autocompact_tokens";
@@ -515,6 +523,7 @@ impl Orchestrator {
                                 access: r.access.as_deref().and_then(crate::permissions::AccessMode::parse).unwrap_or_default(),
                                 archived: r.archived,
                                 fork_of: r.fork_of.map(|v| v as u64),
+                                title: r.title.clone(),
                                 others: r
                                     .provider_state
                                     .as_deref()
@@ -735,6 +744,7 @@ impl Orchestrator {
             archived: false,
             fork_of: None,
             others: HashMap::new(),
+            title: None,
         };
         if let Some(db) = &self.inner.db {
             db.insert_task(
@@ -759,11 +769,18 @@ impl Orchestrator {
 
         let this = self.clone();
         tokio::spawn(async move {
-            let st = match this.first_turn(&task, prov, &cancel).await {
+            let st = match this.first_turn(&task, prov.clone(), &cancel).await {
                 Ok(s) => s,
                 Err(e) => TaskState::Failed(e.to_string()),
             };
+            let completou = st == TaskState::Completed;
             this.finish(id, &cancel, st);
+            // Depois de `finish`: o título é enfeite, e o usuário não deve
+            // esperar a conversa ser dada como terminada por causa dele. Turno
+            // que falhou ou foi cancelado não rende título.
+            if completou {
+                this.autotitle(id, prov).await;
+            }
         });
         Ok(id)
     }
@@ -875,6 +892,27 @@ impl Orchestrator {
     }
 
     /// Troca o modo de acesso da conversa; vale a partir do próximo turno.
+    /// Renomeia a sessão. Texto vazio (ou só espaços) apaga o título e a
+    /// interface volta a mostrar a primeira linha do primeiro pedido.
+    ///
+    /// O título é cortado em [`TITLE_MAX`] caracteres — contados como
+    /// caracteres, não bytes, senão um acento no limite partiria o UTF-8.
+    pub fn set_title(&self, id: TaskId, title: Option<&str>) -> Result<(), OrchestratorError> {
+        let title = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| {
+            let chars: Vec<char> = t.chars().collect();
+            if chars.len() > TITLE_MAX { chars[..TITLE_MAX].iter().collect() } else { t.to_string() }
+        });
+        {
+            let mut tasks = self.inner.tasks.lock().unwrap();
+            let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+            t.title = title.clone();
+        }
+        if let Some(db) = &self.inner.db {
+            db.set_task_title(id as i64, title.as_deref())?;
+        }
+        Ok(())
+    }
+
     pub fn set_access(&self, id: TaskId, access: crate::permissions::AccessMode) -> Result<(), OrchestratorError> {
         {
             let mut tasks = self.inner.tasks.lock().unwrap();
@@ -1318,6 +1356,48 @@ impl Orchestrator {
         let opts = self.turn_options(task);
         let prompt = self.with_todos(id, &task.prompt);
         Ok(self.run_turn(task, prov, &prompt, None, &workdir, &opts, cancel).await?.0)
+    }
+
+    /// Título da sessão pelo próprio agente, depois do primeiro turno.
+    ///
+    /// Roda por fora da conversa (ver [`super::titler`]) e nunca atrapalha: se
+    /// o provedor não tem modelo barato, se a sessão já tem título, se o turno
+    /// não produziu resposta ou se a chamada falha, a sessão fica sem título
+    /// próprio e a interface segue mostrando a primeira linha do pedido.
+    ///
+    /// Permissão `Restricted` de propósito: titular é ler duas strings e
+    /// escrever uma frase. Nenhuma ferramenta precisa rodar sem ser pedida.
+    async fn autotitle(&self, id: TaskId, prov: Arc<dyn AgentProvider>) {
+        let Some(model) = prov.cheap_model() else { return };
+        let Some(t) = self.task(id) else { return };
+        if t.title.is_some() {
+            return;
+        }
+        // A primeira fala do agente é o que diz do que a conversa trata; os
+        // eventos de ferramenta não ajudariam a nomear nada.
+        let Some(resposta) = self.history(id).into_iter().find_map(|e| match e {
+            AgentEvent::Text(t) if !t.trim().is_empty() => Some(t),
+            _ => None,
+        }) else {
+            return;
+        };
+        let cwd = t.workdir.clone().unwrap_or_else(|| t.project.clone());
+        let opts = TurnOptions { model: Some(model), ..Default::default() };
+        let spec = crate::permissions::apply_for(
+            prov.task_command(&super::titler::prompt(&t.prompt, &resposta), &cwd, None, &opts),
+            &t.project,
+            self.git_levels(&t.project, t.mode),
+            crate::permissions::PermissionMode::Restricted,
+            crate::permissions::AccessMode::Normal,
+        );
+        let Some(titulo) = super::titler::run(spec, prov).await else { return };
+        if self.set_title(id, Some(&titulo)).is_ok() {
+            // A lista de sessões se atualiza no `StateChanged`; sem reemitir, o
+            // título só apareceria no próximo evento da tarefa.
+            if let Some(t) = self.task(id) {
+                self.emit_state(id, t.state);
+            }
+        }
     }
 
     /// Grava (se houver banco) e transmite um evento do agente. `turn` identifica
@@ -3060,6 +3140,84 @@ mod tests {
             }
             if l.is_empty() { vec![] } else { vec![AgentEvent::Text(l.to_string())] }
         }
+    }
+
+    /// Provedor falso com modelo barato: responde uma coisa na conversa e outra
+    /// na chamada de título, para dar para distinguir as duas.
+    struct FakeTitler;
+    impl AgentProvider for FakeTitler {
+        fn id(&self) -> &str {
+            "fake-titler"
+        }
+        fn display_name(&self) -> &str {
+            "Fake Titler"
+        }
+        fn detect(&self) -> Option<PathBuf> {
+            None
+        }
+        fn login_status(&self) -> LoginStatus {
+            LoginStatus::Unknown
+        }
+        fn login_command(&self) -> CommandSpec {
+            CommandSpec::new("cmd")
+        }
+        fn cheap_model(&self) -> Option<String> {
+            Some("barato".into())
+        }
+        fn task_command(&self, p: &str, cwd: &Path, _s: Option<&str>, o: &TurnOptions) -> CommandSpec {
+            // A chamada de título é a que pede o modelo barato e leva a pergunta
+            // do `titler` no stdin; a da conversa não.
+            let titulando = o.model.as_deref() == Some("barato") && p.contains("PEDIDO DO USUÁRIO:");
+            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd).stdin(p);
+            // Sem aspas no texto: o `echo` do cmd as escapa e o fixture viraria
+            // o assunto do teste. A limpeza de aspas tem teste próprio no `titler`.
+            c.args = echo_args(if titulando { "Nota fiscal travando no envio" } else { "resposta da conversa" });
+            c
+        }
+        fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
+            let l = l.trim();
+            if l.is_empty() { vec![] } else { vec![AgentEvent::Text(l.to_string())] }
+        }
+    }
+
+    /// Depois do primeiro turno a sessão ganha título próprio, tirado da
+    /// chamada separada — e o `taskTitle` da interface passa a usá-lo.
+    #[tokio::test]
+    async fn primeiro_turno_rende_titulo() {
+        let dir = tempfile::tempdir().unwrap();
+        let dbp = dir.path().join("t.db");
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
+        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        // O título chega depois do estado final: é de propósito (ver `autotitle`).
+        let mut titulo = None;
+        for _ in 0..100 {
+            titulo = o.task(id).unwrap().title;
+            if titulo.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Veio da chamada de título (o modelo barato), não da resposta da conversa.
+        assert_eq!(titulo.as_deref(), Some("Nota fiscal travando no envio"));
+        // E fica gravado, não só em memória.
+        assert_eq!(Db::open(&dbp).unwrap().get_task(id as i64).unwrap().unwrap().title.as_deref(), Some("Nota fiscal travando no envio"));
+    }
+
+    /// Título posto à mão não é trocado pelo automático.
+    #[tokio::test]
+    async fn titulo_manual_vence_o_automatico() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        o.set_title(id, Some("  Meu nome  ")).unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        // Gravado sem os espaços das pontas, e intocado pelo `autotitle`.
+        assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Meu nome"));
+        // Vazio apaga e a sessão volta a não ter título próprio.
+        o.set_title(id, Some("   ")).unwrap();
+        assert_eq!(o.task(id).unwrap().title, None);
     }
 
     /// Provider ACP falso: um script devolve `initialize` e um erro em

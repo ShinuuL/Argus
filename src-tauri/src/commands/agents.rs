@@ -286,6 +286,13 @@ pub async fn task_set_model(ctx: State<'_, AppCtx>, id: TaskId, model: Option<St
     ctx.orch.set_model(id, model.as_deref()).map_err(err)
 }
 
+/// Renomeia a sessão. Texto vazio apaga o título: a aba volta a mostrar a
+/// primeira linha do primeiro pedido.
+#[tauri::command]
+pub async fn task_set_title(ctx: State<'_, AppCtx>, id: TaskId, title: Option<String>) -> Result<(), String> {
+    ctx.orch.set_title(id, title.as_deref()).map_err(err)
+}
+
 /// Mural de arquivos: quem está mexendo em quê agora (ver `argus_core::mural`).
 ///
 /// A tela também recebe cada anotação ao vivo no evento `orch`; este comando é

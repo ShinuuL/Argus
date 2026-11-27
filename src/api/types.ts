@@ -337,6 +337,8 @@ export interface Task {
   archived?: boolean;
   /** Id da tarefa da qual esta é um ramo (fork); null/ausente nas originais. */
   fork_of?: number | null;
+  /** Título próprio da sessão; null/ausente = usar a primeira linha do pedido. */
+  title?: string | null;
 }
 
 /** Modo de acesso por conversa: "plan" só lê e propõe; "bypass" roda sem pedir aprovação. */

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage, isTaskActive, type Checklist, type ChecklistItem, type Path, type TaskId } from "@/api";
 import { Icon } from "@/shell/icons";
 import { useApp, useLayout } from "@/store";
-import { sessionTitle } from "./events";
+import { taskTitle } from "./events";
 import { agentTodos, checklistTouch, itemKey, type AgentTodo } from "./checklist";
 import { useTaskEvents } from "./useTaskEvents";
 import "./checklist.css";
@@ -77,7 +77,7 @@ export function ChecklistPanel({ taskId, project }: { taskId: TaskId | null; pro
         <div className={`ck-now${busy ? " live" : ""}`} aria-live="polite">
           <span className="ck-now-label">{busy ? "Trabalhando agora" : "Última sessão"}</span>
           <b className="ellipsis" title={task.prompt}>
-            {sessionTitle(task.prompt, 60)}
+            {taskTitle(task, 60)}
           </b>
           {doing ? (
             <span className="ck-now-item">{doing.activeForm || doing.content}</span>

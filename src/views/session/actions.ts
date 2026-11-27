@@ -2,7 +2,7 @@
 import { api, baseName, isTaskActive, samePath, variantOf, type Path, type Task, type TaskId } from "@/api";
 import { forgetSession, useApp, useWorkbench } from "@/store";
 import { chatKey, useChat } from "@/views/chat/store";
-import { sessionTitle } from "./events";
+import { taskTitle } from "./events";
 import { askStopSession, stopSessionServers } from "@/views/servers";
 
 /**
@@ -41,7 +41,7 @@ export async function applyTask(id: TaskId): Promise<void> {
 export async function deleteTask(task: Task): Promise<boolean> {
   const { kind } = variantOf(task.state);
   const closed = kind === "Applied" || kind === "Discarded";
-  const lines = [`Excluir a sessão #${task.id} (“${sessionTitle(task.prompt)}”) e todo o histórico dela?`];
+  const lines = [`Excluir a sessão #${task.id} (“${taskTitle(task)}”) e todo o histórico dela?`];
   if (isTaskActive(task.state)) lines.push("O turno em andamento será cancelado antes.");
   if (task.mode === "Isolated" && !closed && task.workdir) {
     lines.push(

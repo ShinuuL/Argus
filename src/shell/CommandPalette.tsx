@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { baseName, isTaskActive, samePath } from "@/api";
 import { requestNewTask } from "@/areas/tasks/intent";
 import { AREAS, PAGES, tabTitle, useApp, useLayout, useWorkbench, type Area } from "@/store";
-import { sessionTitle } from "@/views/session/events";
+import { taskTitle } from "@/views/session/events";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Icon, type IconName } from "./icons";
 import { areaIcon } from "./NavRail";
@@ -49,7 +49,7 @@ function commands(): Cmd[] {
     for (const t of g.tabs) {
       const k = t.kind;
       const task = k.type === "chat" && k.task != null ? app.tasks.find((x) => x.id === k.task) : undefined;
-      const title = task ? sessionTitle(task.prompt, 60) : tabTitle(t.kind);
+      const title = task ? taskTitle(task, 60) : tabTitle(t.kind);
       const on = gi === wb.groups.findIndex((x) => x.id === wb.activeGroup) && g.active === t.id;
       list.push({
         id: `tab-${g.id}-${t.id}`,
@@ -79,7 +79,7 @@ function commands(): Cmd[] {
     list.push({
       id: `ses-${t.id}`,
       group: "Sessões",
-      label: `#${t.id} ${sessionTitle(t.prompt, 60)}`,
+      label: `#${t.id} ${taskTitle(t, 60)}`,
       keys: `sessao ${baseName(t.project)}`,
       meta: (
         <span className="pal-meta">

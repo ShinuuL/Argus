@@ -7,7 +7,7 @@ import { BuildsStatusButton } from "@/views/builds";
 import PetView from "@/views/pet";
 import PlayerView from "@/views/player";
 import { ServersStatusButton } from "@/views/servers";
-import { sessionTitle } from "@/views/session/events";
+import { taskTitle } from "@/views/session/events";
 import { Icon } from "./icons";
 import { AREA_STATUS_SLOT } from "@/ui/AreaStatus";
 
@@ -28,7 +28,7 @@ function AgentsRunning() {
     <button
       className={n > 0 ? "wb-sbtn sb-item sb-running" : "wb-sbtn sb-item"}
       disabled={n === 0}
-      title={n === 0 ? label : `${running.map((t) => `#${t.id} ${sessionTitle(t.prompt, 50)}`).join("\n")}\n\nClique para abrir a sessão`}
+      title={n === 0 ? label : `${running.map((t) => `#${t.id} ${taskTitle(t, 50)}`).join("\n")}\n\nClique para abrir a sessão`}
       onClick={focus}
     >
       {n > 0 ? <span className="ses-dot running" aria-hidden="true" /> : <Icon name="bot" size={13} />}

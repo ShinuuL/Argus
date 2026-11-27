@@ -6,7 +6,7 @@ import { useApp, useLayout, useWorkbench } from "@/store";
 import { Btn, Empty, StatusDot, type Tone } from "@/ui";
 import { Icon } from "@/shell/icons";
 import { ensureRunsSync, useRuns } from "@/views/builds";
-import { sessionTitle } from "@/views/session/events";
+import { taskTitle } from "@/views/session/events";
 import "./home.css";
 
 interface Need {
@@ -88,7 +88,7 @@ export default function HomeArea() {
       tone: "warn",
       text: (
         <>
-          Comando negado em #{id}{task ? ` ${sessionTitle(task.prompt, 30)}` : ""}: <span className="ui-mono">{what}</span>
+          Comando negado em #{id}{task ? ` ${taskTitle(task, 30)}` : ""}: <span className="ui-mono">{what}</span>
         </>
       ),
       run: () => useWorkbench.getState().openSession(Number(id)),
@@ -101,7 +101,7 @@ export default function HomeArea() {
     if (attention[Number(id)]) continue;
     const task = tasks.find((t) => t.id === Number(id));
     if (!task) continue;
-    needs.push({ key: `u${id}`, tone: "info", text: `Atividade nova em #${id} ${sessionTitle(task.prompt, 40)}`, run: () => useWorkbench.getState().openSession(task.id) });
+    needs.push({ key: `u${id}`, tone: "info", text: `Atividade nova em #${id} ${taskTitle(task, 40)}`, run: () => useWorkbench.getState().openSession(task.id) });
   }
 
   const newChat = () => useWorkbench.getState().openNewChat(useApp.getState().selected);
@@ -183,7 +183,7 @@ export default function HomeArea() {
             {active.map((t) => (
               <button key={t.id} className="ui-it hm-it" onClick={() => open(t.id)} title={t.project}>
                 <StatusDot tone={attention[t.id] ? "warn" : "info"} />
-                <span className="grow">#{t.id} {sessionTitle(t.prompt, 60)}</span>
+                <span className="grow">#{t.id} {taskTitle(t, 60)}</span>
                 <span className="meta">{baseName(t.project)}</span>
               </button>
             ))}
@@ -191,7 +191,7 @@ export default function HomeArea() {
               <div className={active.length > 0 ? "hm-resume" : "hm-resume first"}>
                 <span className="grow ui-mut">
                   {active.length > 0 && "Última: "}
-                  <span className="hm-resume-t">#{last.id} {sessionTitle(last.prompt, 50)}</span> · {baseName(last.project)}
+                  <span className="hm-resume-t">#{last.id} {taskTitle(last, 50)}</span> · {baseName(last.project)}
                 </span>
                 <Btn variant={active.length > 0 ? "ghost" : "primary"} onClick={() => open(last.id)}>Retomar</Btn>
               </div>

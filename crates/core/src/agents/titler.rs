@@ -1,0 +1,173 @@
+//! Título automático de uma sessão, gerado pelo próprio agente.
+//!
+//! Depois do primeiro turno o Argus roda uma chamada curta e separada da
+//! conversa: o pedido do usuário e o começo da resposta entram, uma linha de
+//! texto sai. É um processo de CLI a mais por conversa, no modelo mais barato
+//! do provedor ([`AgentProvider::cheap_model`]), e **só** acontece em conversa
+//! que ainda não tem título próprio.
+//!
+//! Por que não reaproveitar `run_turn`: aquele caminho grava ponto de retorno,
+//! recado do mural, consumo e eventos na conversa. Nada disso vale para uma
+//! pergunta que o usuário nunca vê. Aqui é spawn, lê a saída, mata no tempo
+//! limite e pronto.
+//!
+//! Falhar é normal e silencioso: CLI ausente, tempo esgotado, resposta vazia ou
+//! esquisita deixam a sessão sem título próprio, e a interface segue mostrando
+//! a primeira linha do pedido, como sempre fez.
+
+use super::provider::{AgentEvent, AgentProvider, CommandSpec};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Tempo máximo da chamada. Um título é uma frase: se passou disso, a CLI
+/// travou ou foi conversar, e o turno de verdade não pode esperar por isso.
+pub const TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Quanto do pedido e da resposta vai na pergunta. O assunto da conversa está
+/// no começo dos dois; mandar mais só encarece a chamada.
+const MAX_TRECHO: usize = 1200;
+
+fn trecho(s: &str, max: usize) -> String {
+    let s = s.trim();
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max { s.to_string() } else { chars[..max].iter().collect::<String>() + "…" }
+}
+
+/// A pergunta mandada ao modelo. Pede uma linha só e proíbe o enfeite que um
+/// assistente costuma pôr em volta ("Claro! O título seria:").
+pub fn prompt(pedido: &str, resposta: &str) -> String {
+    format!(
+        "Dê um título curto para a conversa abaixo, em português do Brasil. \
+Responda com o título e nada mais: sem aspas, sem markdown, sem ponto final, sem explicação, sem prefixo como Título:. \
+No máximo 60 caracteres. Diga o assunto concreto da conversa, não o que o agente fez.\n\n\
+PEDIDO DO USUÁRIO:\n{}\n\nRESPOSTA DO AGENTE:\n{}",
+        trecho(pedido, MAX_TRECHO),
+        trecho(resposta, MAX_TRECHO)
+    )
+}
+
+/// Transforma a resposta crua no título, ou `None` quando não dá para usar.
+///
+/// O modelo quase sempre responde certo, mas as sobras são previsíveis: aspas
+/// em volta, `Título:` na frente, um `#` de markdown, uma segunda linha
+/// explicando. Tudo isso cai aqui, e o que sobra é cortado em
+/// [`crate::agents::orchestrator::TITLE_MAX`].
+pub fn clean(raw: &str) -> Option<String> {
+    let linha = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let mut t = linha.trim_start_matches('#').trim().to_string();
+    for prefixo in ["título:", "titulo:", "title:"] {
+        if t.to_lowercase().starts_with(prefixo) {
+            t = t[prefixo.len()..].trim().to_string();
+        }
+    }
+    t = t.trim_matches(|c| c == '"' || c == '\'' || c == '`' || c == '*').trim().to_string();
+    t = t.trim_end_matches('.').trim().to_string();
+    t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Frase inteira em vez de título: o modelo ignorou o pedido. Melhor ficar
+    // com a primeira linha do pedido do que com um parágrafo na aba.
+    let chars: Vec<char> = t.chars().collect();
+    if chars.is_empty() || chars.len() > 160 {
+        return None;
+    }
+    let max = super::orchestrator::TITLE_MAX;
+    Some(if chars.len() > max { chars[..max].iter().collect() } else { t })
+}
+
+/// Roda a chamada e devolve o título já limpo. `spec` tem o prompt no `stdin`.
+pub async fn run(spec: CommandSpec, prov: Arc<dyn AgentProvider>) -> Option<String> {
+    let saida = tokio::time::timeout(TIMEOUT, capture(spec)).await.ok()??;
+    // O texto do título pode vir em vários eventos (uma CLI que manda o texto
+    // em pedaços); junta todos antes de limpar.
+    let mut texto = String::new();
+    for linha in saida.lines() {
+        for ev in prov.parse_line(linha) {
+            match ev {
+                AgentEvent::Text(t) | AgentEvent::TextDelta(t) => texto.push_str(&t),
+                _ => {}
+            }
+        }
+    }
+    clean(&texto)
+}
+
+/// Sobe o processo, manda o prompt pelo stdin e junta a saída padrão.
+async fn capture(spec: CommandSpec) -> Option<String> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut cmd = tokio::process::Command::new(&spec.program);
+    cmd.args(&spec.args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        // A CLI fala bastante no stderr e nada disso interessa a um título.
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    if let Some(cwd) = &spec.cwd {
+        cmd.current_dir(cwd);
+    }
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    // `tokio::process::Command` tem `creation_flags` próprio, sem o trait do std.
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut filho = cmd.spawn().ok()?;
+    if let Some(texto) = &spec.stdin {
+        if let Some(mut entrada) = filho.stdin.take() {
+            let _ = entrada.write_all(texto.as_bytes()).await;
+            let _ = entrada.shutdown().await;
+        }
+    }
+    let out = filho.wait_with_output().await.ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// O que o modelo costuma devolver em volta do título.
+    #[test]
+    fn limpa_o_enfeite_da_resposta() {
+        for (bruto, esperado) in [
+            ("Ajuste do cálculo de ICMS ST", "Ajuste do cálculo de ICMS ST"),
+            ("\"Ajuste do cálculo de ICMS ST\"", "Ajuste do cálculo de ICMS ST"),
+            ("Título: Ajuste do cálculo de ICMS ST", "Ajuste do cálculo de ICMS ST"),
+            ("título: Ajuste do cálculo", "Ajuste do cálculo"),
+            ("# Ajuste do cálculo", "Ajuste do cálculo"),
+            ("**Ajuste do cálculo**", "Ajuste do cálculo"),
+            ("Ajuste do cálculo.", "Ajuste do cálculo"),
+            ("`Ajuste do cálculo`", "Ajuste do cálculo"),
+            ("\n\n  Ajuste   do cálculo \nsegunda linha ignorada", "Ajuste do cálculo"),
+        ] {
+            assert_eq!(clean(bruto).as_deref(), Some(esperado), "bruto: {bruto}");
+        }
+    }
+
+    /// Sem título utilizável, a sessão continua sem título próprio.
+    #[test]
+    fn recusa_o_que_nao_e_titulo() {
+        assert_eq!(clean(""), None);
+        assert_eq!(clean("   \n  "), None);
+        assert_eq!(clean("\"\""), None);
+        // Parágrafo: o modelo ignorou o pedido de uma linha curta.
+        assert_eq!(clean(&"palavra ".repeat(40)), None);
+    }
+
+    /// Título comprido é cortado no mesmo teto do renomear à mão, por
+    /// caracteres (um acento no limite não pode partir o UTF-8).
+    #[test]
+    fn corta_no_teto() {
+        let longo = "ção ".repeat(30);
+        let t = clean(&longo).unwrap();
+        assert_eq!(t.chars().count(), super::super::orchestrator::TITLE_MAX);
+    }
+
+    /// A pergunta não vaza o histórico inteiro nem perde o assunto.
+    #[test]
+    fn pergunta_limita_os_trechos() {
+        let p = prompt(&"a".repeat(5000), &"b".repeat(5000));
+        assert!(p.contains("PEDIDO DO USUÁRIO:") && p.contains("RESPOSTA DO AGENTE:"));
+        assert!(p.chars().count() < 2 * MAX_TRECHO + 600);
+        assert!(p.contains('…'), "trecho comprido devia ser cortado");
+    }
+}

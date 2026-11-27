@@ -15,6 +15,20 @@ export function isHiddenNotice(line: string): boolean {
   return /^warning:\s*claude\.ai mcp servers blocked/i.test(text);
 }
 
+/**
+ * Nome de uma sessão na tela: o título próprio, quando existe, senão a primeira
+ * linha do primeiro pedido.
+ *
+ * O título gravado já vem cortado em 80 caracteres pelo core (`TITLE_MAX`);
+ * `max` aqui é só para quem mostra num espaço menor, como a barra de status.
+ */
+export function taskTitle(task: { prompt: string; title?: string | null }, max = 80): string {
+  const own = task.title?.trim();
+  if (!own) return sessionTitle(task.prompt, max);
+  const chars = Array.from(own);
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : own;
+}
+
 /** Título de uma sessão: a primeira linha do primeiro pedido, sem o bloco de anexos. */
 export function sessionTitle(prompt: string, max = 80): string {
   const text = splitPrompt(prompt).text.trim() || prompt.trim();

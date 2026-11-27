@@ -9,7 +9,7 @@ import { api, formatTokensPt, isTaskActive, type OwnedProc, type Task, type Task
 import { Icon } from "@/shell/icons";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { AgentState, AgentStateIcon, subagentStateKind } from "@/views/session/AgentState";
-import { sessionTitle, subagentStatusLabel, subagentTree, type SubagentNode } from "@/views/session/events";
+import { taskTitle, subagentStatusLabel, subagentTree, type SubagentNode } from "@/views/session/events";
 import { useTaskEvents } from "@/views/session/useTaskEvents";
 import {
   agentsLabel,
@@ -264,7 +264,7 @@ function RootCard({ task, onOpen }: { task: Task; onOpen(): void }) {
     <button className="ap-card ap-root" title="Abrir o chat da sessão principal" onClick={onOpen}>
       <span className="ap-l1">
         <AgentState task={task} size={13} />
-        <b className="ellipsis">{sessionTitle(task.prompt, 60)}</b>
+        <b className="ellipsis">{taskTitle(task, 60)}</b>
       </span>
       <span className="ap-l2 ellipsis">
         {task.model ?? "modelo padrão"}

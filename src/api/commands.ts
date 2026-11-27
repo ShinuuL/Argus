@@ -295,6 +295,10 @@ export const taskSetTodos = (id: TaskId, todos: Todo[]): Promise<Todo[]> => invo
 export const taskSetModel = (id: TaskId, model: string | null): Promise<void> =>
   invoke("task_set_model", { id, model: model || null });
 
+/** Renomeia a sessão; `null` ou vazio volta ao título tirado do primeiro pedido. */
+export const taskSetTitle = (id: TaskId, title: string | null): Promise<void> =>
+  invoke("task_set_title", { id, title: title?.trim() || null });
+
 /** Troca o modo de acesso da conversa (Planejar / normal / Bypass); vale a partir do próximo turno. */
 /** Pedidos da tarefa com ponto de retorno (1 = o primeiro pedido). */
 export const taskCheckpoints = (id: TaskId): Promise<number[]> => invoke("task_checkpoints", { id });

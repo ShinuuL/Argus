@@ -26,7 +26,7 @@ import MirrorTab from "@/views/mirror";
 import RemoteView from "@/views/remote";
 import ChatTab from "@/views/session";
 import AgentMap from "@/views/agentmap";
-import { sessionTitle } from "@/views/session/events";
+import { taskTitle } from "@/views/session/events";
 import { AgentState } from "@/views/session/AgentState";
 import DiffTab from "@/views/session/DiffTab";
 import SettingsView from "@/views/settings";
@@ -102,7 +102,7 @@ function TabIcon({ kind, task }: { kind: TabKind; task: Task | undefined }) {
 
 /** Título da aba: a conversa usa o primeiro pedido da tarefa. */
 function titleOf(kind: TabKind, task: Task | undefined): string {
-  return kind.type === "chat" && task ? sessionTitle(task.prompt, 32) : tabTitle(kind);
+  return kind.type === "chat" && task ? taskTitle(task, 32) : tabTitle(kind);
 }
 
 // -------------------------------------------------------------- ações de aba

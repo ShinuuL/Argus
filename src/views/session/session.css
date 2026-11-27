@@ -54,6 +54,8 @@
 .cv-pop-item { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; padding: 6px 8px; background: none; border: 0; text-align: left; color: var(--text); }
 .cv-pop-item:hover { background: var(--bg-hover); }
 .cv-pop-item.sel { background: var(--selection); }
+/* Renomear na própria linha: mesma altura do item, para a lista não pular. */
+.cv-pop-rename { flex: none; min-width: 0; margin: 0 8px; padding: 5px 7px; background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; color: var(--text); font: inherit; }
 .cv-pop-text { flex: 1; }
 .cv-pop-meta { flex: none; font-size: 11px; color: var(--text-2); }
 .cv-pop-new { color: var(--accent-text); border-bottom: 1px solid var(--border); border-radius: 0; padding-bottom: 8px; margin-bottom: 2px; }

@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { baseName, isTaskActive } from "@/api";
 import { Chip } from "@/ui";
-import { sessionTitle } from "@/views/session/events";
+import { taskTitle } from "@/views/session/events";
 import { activeTab, AREAS, tabTitle, useApp, useLayout, useWorkbench } from "@/store";
 import { ArgusMark, Icon } from "./icons";
 import { useActiveContext } from "./useActiveContext";
@@ -52,7 +52,7 @@ function Crumb() {
   if (area === "chat") {
     // Aba que não é conversa (Celular, terminal, arquivo...): o nome dela.
     const other = kind && kind.type !== "chat" ? tabTitle(kind) : null;
-    const title = other ?? (task ? sessionTitle(task.prompt) : project ? `Nova conversa · ${project}` : "Conversas");
+    const title = other ?? (task ? taskTitle(task) : project ? `Nova conversa · ${project}` : "Conversas");
     return (
       <>
         <span className="tb-crumb" data-tauri-drag-region title={task ? `#${task.id} · ${project ?? ""}` : undefined}>
