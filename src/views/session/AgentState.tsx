@@ -25,7 +25,9 @@ interface StateInfo {
 
 const INFO: Record<AgentStateKind, StateInfo> = {
   working: { icon: "spinner", label: "Trabalhando" },
-  queued: { icon: "circleDashed", label: "Na fila" },
+  // Sem limite de sessões simultâneas ninguém espera vaga: este estado é só o
+  // instante entre criar a tarefa e o turno começar (e o histórico antigo).
+  queued: { icon: "circleDashed", label: "Começando" },
   attention: { icon: "shieldAlert", label: "Precisa de atenção" },
   failed: { icon: "circleAlert", label: "Falhou" },
   done: { icon: "circleCheck", label: "Concluída" },

@@ -1078,7 +1078,7 @@ mod tests {
     async fn run_loop(marks: bool, doc: &str, s: AutoWorkSettings) -> (AutoWorkEvent, String, Vec<AutoWorkEvent>) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE_NAME), doc).unwrap();
-        let orch = Orchestrator::new(vec![Arc::new(Fake { marks })], 1);
+        let orch = Orchestrator::new(vec![Arc::new(Fake { marks })]);
         let mut rx = orch.subscribe();
         let aw = AutoWork::start(orch.clone());
         aw.set_settings(dir.path(), AutoWorkSettings { run_checks: false, enabled: true, ..s });

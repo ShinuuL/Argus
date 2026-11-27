@@ -1,4 +1,5 @@
-//! Orquestrador de tarefas de agentes: fila, limite de concorrência,
+//! Orquestrador de tarefas de agentes: sem limite de concorrência (toda
+//! conversa começa o turno na hora),
 //! modo de trabalho por tarefa (git worktree isolado ou direto na pasta do
 //! projeto), sessões conversacionais (vários turnos), modelo e provedor
 //! trocáveis por tarefa, eventos via broadcast e persistência opcional em SQLite.
@@ -13,12 +14,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
-use tokio::sync::{broadcast, mpsc, Notify, Semaphore};
+use tokio::sync::{broadcast, mpsc, Notify};
 
 pub type TaskId = u64;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TaskState {
+    /// Só de transição: a tarefa foi criada e o turno ainda não começou. Desde
+    /// que o limite de concorrência saiu, ninguém fica aqui esperando — mas o
+    /// histórico gravado no SQLite ainda tem tarefas com este valor.
     Queued,
     Running,
     Completed,
@@ -321,7 +325,6 @@ struct Inner {
     acp_asks: Mutex<HashMap<TaskId, Vec<super::acp::Ask>>>,
     /// Conversas ACP cujo host deve ficar vivo depois de um cancelamento confirmado.
     acp_keep: Mutex<std::collections::HashSet<TaskId>>,
-    sem: Arc<Semaphore>,
     tx: broadcast::Sender<OrchestratorEvent>,
     next_id: AtomicU64,
     db: Option<Arc<Db>>,
@@ -414,15 +417,14 @@ pub struct Orchestrator {
 }
 
 impl Orchestrator {
-    pub fn new(providers: Vec<Arc<dyn AgentProvider>>, max_concurrent: usize) -> Self {
-        Self::with_db(providers, max_concurrent, None)
+    pub fn new(providers: Vec<Arc<dyn AgentProvider>>) -> Self {
+        Self::with_db(providers, None)
     }
 
     /// Como `new`, gravando tarefas/eventos/consumo em `db` e recarregando o
-    /// histórico salvo. Tarefas que estavam na fila/rodando ao fechar viram `Failed`.
+    /// histórico salvo. Tarefas que estavam rodando ao fechar viram `Failed`.
     pub fn with_db(
         providers: Vec<Arc<dyn AgentProvider>>,
-        max_concurrent: usize,
         db: Option<Db>,
     ) -> Self {
         // Folga para o texto parcial (TextDelta) de várias conversas ao mesmo tempo.
@@ -487,7 +489,6 @@ impl Orchestrator {
                 acp_pids: Mutex::new(HashMap::new()),
                 acp_asks: Mutex::new(HashMap::new()),
                 acp_keep: Mutex::new(std::collections::HashSet::new()),
-                sem: Arc::new(Semaphore::new(max_concurrent.max(1))),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
@@ -705,7 +706,6 @@ impl Orchestrator {
 
         let this = self.clone();
         tokio::spawn(async move {
-            let Some(_permit) = this.acquire(id, &cancel).await else { return };
             let st = match this.first_turn(&task, prov, &cancel).await {
                 Ok(s) => s,
                 Err(e) => TaskState::Failed(e.to_string()),
@@ -747,7 +747,6 @@ impl Orchestrator {
         let this = self.clone();
         let message = message.to_string();
         tokio::spawn(async move {
-            let Some(_permit) = this.acquire(id, &cancel).await else { return };
             this.set_state(id, TaskState::Running);
             let mut prompt = this.with_todos(id, &message);
             if t.handoff {
@@ -1137,14 +1136,6 @@ impl Orchestrator {
         let n = Arc::new(Notify::new());
         self.inner.cancels.lock().unwrap().insert(id, n.clone());
         n
-    }
-
-    /// Espera vaga no semáforo; None se cancelada enquanto na fila.
-    async fn acquire(&self, id: TaskId, cancel: &Arc<Notify>) -> Option<tokio::sync::OwnedSemaphorePermit> {
-        tokio::select! {
-            p = self.inner.sem.clone().acquire_owned() => p.ok(),
-            _ = cancel.notified() => { self.finish(id, cancel, TaskState::Cancelled); None }
-        }
     }
 
     /// Estado final do turno + limpeza do mapa de cancelamento.
@@ -3296,7 +3287,7 @@ mod tests {
         let dbp = dir.path().join("h.db");
         let mk = || {
             let prov: Arc<dyn AgentProvider> = Arc::new(Replay(fixture.clone(), Default::default()));
-            Orchestrator::with_db(vec![prov], 1, Some(Db::open(&dbp).unwrap()))
+            Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()))
         };
         let o = mk();
         let mut rx = o.subscribe();
@@ -3405,7 +3396,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = HostFake::new(dir.path());
         let count = fake.1.clone();
-        let o = Orchestrator::new(vec![Arc::new(fake)], 1);
+        let o = Orchestrator::new(vec![Arc::new(fake)]);
         let id = o.submit(dir.path(), "hostfake", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.reply(id, "dois").unwrap();
@@ -3453,7 +3444,7 @@ mod tests {
     #[ignore = "fala com a CLI claude de verdade"]
     async fn host_real_do_claude_sobrevive_entre_turnos() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::new(vec![Arc::new(super::super::claude::ClaudeProvider::new())], 1);
+        let o = Orchestrator::new(vec![Arc::new(super::super::claude::ClaudeProvider::new())]);
         let id = o
             .submit_with(
                 dir.path(),
@@ -3483,7 +3474,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = HostFake::new(dir.path());
         let count = fake.1.clone();
-        let o = Orchestrator::new(vec![Arc::new(fake)], 1);
+        let o = Orchestrator::new(vec![Arc::new(fake)]);
         let id = o.submit(dir.path(), "hostfake", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.set_model(id, Some("sonnet")).unwrap();
@@ -3518,7 +3509,7 @@ mod tests {
         };
         std::fs::write(&script, body).unwrap();
         std::fs::write(&count, "").unwrap();
-        let o = Orchestrator::new(vec![Arc::new(HostScript(script))], 1);
+        let o = Orchestrator::new(vec![Arc::new(HostScript(script))]);
         let id = o.submit(dir.path(), "hostscript", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.reply(id, "dois").unwrap();
@@ -3550,7 +3541,7 @@ mod tests {
         };
         std::fs::write(&script, body).unwrap();
         std::fs::write(&count, "").unwrap();
-        let o = Orchestrator::new(vec![Arc::new(HostScript(script))], 1);
+        let o = Orchestrator::new(vec![Arc::new(HostScript(script))]);
         let id = o.submit(dir.path(), "hostscript", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.reply(id, "dois").unwrap();
@@ -3568,7 +3559,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = HostAck::new(dir.path(), false);
         let count = dir.path().join("contagem.txt");
-        let o = Orchestrator::new(vec![Arc::new(fake)], 1);
+        let o = Orchestrator::new(vec![Arc::new(fake)]);
         let id = o.submit(dir.path(), "hostack", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.reply(id, "dois").unwrap();
@@ -3586,7 +3577,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = HostAck::new(dir.path(), true);
         let count = dir.path().join("contagem.txt");
-        let o = Orchestrator::new(vec![Arc::new(fake)], 1);
+        let o = Orchestrator::new(vec![Arc::new(fake)]);
         let id = o.submit(dir.path(), "hostack", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.reply(id, "dois").unwrap();
@@ -3600,7 +3591,7 @@ mod tests {
     #[tokio::test]
     async fn runs_fake_and_broadcasts() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ola")))], 2);
+        let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ola")))]);
         let mut rx = o.subscribe();
         let id = o.submit(dir.path(), "fake", "x").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
@@ -3617,11 +3608,12 @@ mod tests {
     #[tokio::test]
     async fn cancel_kills() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::new(vec![Arc::new(Fake(sleep_args()))], 1);
+        let o = Orchestrator::new(vec![Arc::new(Fake(sleep_args()))]);
         let id = o.submit(dir.path(), "fake", "x").unwrap();
-        let id2 = o.submit(dir.path(), "fake", "x").unwrap(); // fica na fila
+        // Sem limite de concorrência: as duas rodam juntas e as duas são canceladas.
+        let id2 = o.submit(dir.path(), "fake", "x").unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(o.task(id2).unwrap().state, TaskState::Queued);
+        assert_eq!(o.task(id2).unwrap().state, TaskState::Running);
         o.cancel(id2).unwrap();
         o.cancel(id).unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Cancelled);
@@ -3676,7 +3668,7 @@ mod tests {
         }
         let write = if cfg!(windows) { "echo novo> b.txt" } else { "echo novo > b.txt" };
         let args = if cfg!(windows) { vec!["/c".into(), write.into()] } else { vec!["-c".into(), write.into()] };
-        let o = Orchestrator::new(vec![Arc::new(Fake(args))], 1);
+        let o = Orchestrator::new(vec![Arc::new(Fake(args))]);
         let id = o.submit(&proj, "fake", "x").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         // Repositório git sem preferência gravada: o padrão é a cópia isolada.
@@ -3702,7 +3694,7 @@ mod tests {
         std::fs::create_dir(&proj).unwrap();
         git_repo(&proj).await;
         let dbp = root.path().join("h.db");
-        let mk = |args: Vec<String>| Orchestrator::with_db(vec![Arc::new(Fake(args))], 2, Some(Db::open(&dbp).unwrap()));
+        let mk = |args: Vec<String>| Orchestrator::with_db(vec![Arc::new(Fake(args))], Some(Db::open(&dbp).unwrap()));
 
         let o = mk(script_args(&["SESSION:s1", "USAGE"]));
         let mut rx = o.subscribe();
@@ -3765,7 +3757,7 @@ mod tests {
         let proj = root.path().join("proj");
         std::fs::create_dir(&proj).unwrap();
         git_repo(&proj).await;
-        let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ok")))], 2);
+        let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ok")))]);
         let a = o.submit(&proj, "fake", "a").unwrap();
         let b = o.submit(&proj, "fake", "b").unwrap();
         let other = o.submit(root.path(), "fake", "c").unwrap();
@@ -3782,7 +3774,7 @@ mod tests {
     #[tokio::test]
     async fn prompt_goes_through_stdin() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::new(vec![Arc::new(Fake(stdin_echo_args()))], 1);
+        let o = Orchestrator::new(vec![Arc::new(Fake(stdin_echo_args()))]);
         let mut rx = o.subscribe();
         let prompt = "aspas \"x\" 100% %PATH% & | > fim";
         let id = o.submit(dir.path(), "fake", prompt).unwrap();
@@ -3801,7 +3793,7 @@ mod tests {
     async fn reply_resumes_session_and_persists() {
         let dir = tempfile::tempdir().unwrap();
         let mk = |db| {
-            Orchestrator::with_db(vec![Arc::new(Fake(script_args(&["SESSION:abc", "ola", "USAGE"])))], 1, db)
+            Orchestrator::with_db(vec![Arc::new(Fake(script_args(&["SESSION:abc", "ola", "USAGE"])))], db)
         };
         let dbp = dir.path().join("h.db");
         let o = mk(Some(Db::open(&dbp).unwrap()));
@@ -3851,7 +3843,7 @@ mod tests {
     #[tokio::test]
     async fn fork_outside_claude_is_created_by_argus() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(Fake(script_args(&["SESSION:abc", "ola"])))], 1, Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let o = Orchestrator::with_db(vec![Arc::new(Fake(script_args(&["SESSION:abc", "ola"])))], Some(Db::open(dir.path().join("f.db")).unwrap()));
         assert!(matches!(o.fork(42), Err(OrchestratorError::UnknownTask(42))));
         let id = o.submit(dir.path(), "fake", "primeiro").unwrap();
         wait_final(&o, id).await;
@@ -3866,7 +3858,7 @@ mod tests {
         let db = o.db().unwrap();
         assert!(db.get_setting(&crate::agents::todos::fork_key(fork_id)).unwrap().is_none());
         assert!(db.get_task(fork_id as i64).unwrap().unwrap().handoff);
-        let reloaded = Orchestrator::with_db(vec![Arc::new(Fake(echo_args("ola")))], 2, Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let reloaded = Orchestrator::with_db(vec![Arc::new(Fake(echo_args("ola")))], Some(Db::open(dir.path().join("f.db")).unwrap()));
         let t = reloaded.task(fork_id).unwrap();
         assert_eq!(t.fork_of, Some(id));
         assert!(t.handoff);
@@ -3884,7 +3876,7 @@ mod tests {
         };
         let path = dir.path().join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
         std::fs::write(&path, script).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], 1, Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join("f.db")).unwrap()));
         let id = o.submit(dir.path(), "fake-acp", "oi").unwrap();
         let st = wait_final(&o, id).await;
         match st {
@@ -3929,7 +3921,7 @@ mod tests {
         };
         let path = dir.path().join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
         std::fs::write(&path, script).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], 1, Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join("f.db")).unwrap()));
         let id = o.submit(dir.path(), "fake-acp", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         assert_eq!(o.task(id).unwrap().session_id.as_deref(), Some("ses_1"));
@@ -3959,7 +3951,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let o = Orchestrator::with_db(
             vec![Arc::new(super::super::acp::AcpProvider::new())],
-            1,
             Some(Db::open(dir.path().join("f.db")).unwrap()),
         );
         let id = o.submit(dir.path(), "opencode-acp", "Responda apenas: um").unwrap();
@@ -3999,7 +3990,7 @@ mod tests {
         };
         let path = dir.path().join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
         std::fs::write(&path, script).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], 1, Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join("f.db")).unwrap()));
         let id = o.submit(dir.path(), "fake-acp", "oi").unwrap();
         // Cancela depois da sessão aberta, antes da resposta com stopReason.
         for _ in 0..200 {
@@ -4017,7 +4008,7 @@ mod tests {
     #[tokio::test]
     async fn reply_without_session_fails() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ola")))], 1);
+        let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ola")))]);
         let id = o.submit(dir.path(), "fake", "x").unwrap();
         wait_final(&o, id).await;
         assert!(matches!(o.reply(id, "y"), Err(OrchestratorError::NoSession)));
@@ -4162,7 +4153,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dbp = dir.path().join("h.db");
         let (provs, seen) = spies();
-        let o = Orchestrator::with_db(provs, 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
         assert!(matches!(
             o.submit_with(dir.path(), "um", "x", SubmitOptions { model: Some("--perigo".into()), mode: None, ..Default::default() }),
             Err(OrchestratorError::InvalidModel(_))
@@ -4189,7 +4180,7 @@ mod tests {
         o.set_model(id, Some("gravado")).unwrap();
         drop(o);
         let (provs, _) = spies();
-        let o = Orchestrator::with_db(provs, 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
         assert_eq!(o.task(id).unwrap().model.as_deref(), Some("gravado"));
         assert_eq!(o.task(id2).unwrap().model.as_deref(), Some("x/padrao"));
     }
@@ -4202,7 +4193,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dbp = dir.path().join("h.db");
         let (provs, seen) = spies();
-        let o = Orchestrator::with_db(provs, 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
         let id = o.submit(dir.path(), "um", "primeiro").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.set_access(id, AccessMode::Bypass).unwrap();
@@ -4214,7 +4205,7 @@ mod tests {
         assert_eq!(acc, [AccessMode::Normal, AccessMode::Bypass, AccessMode::Normal]);
         drop(o);
         let (provs, _) = spies();
-        let o = Orchestrator::with_db(provs, 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
         assert_eq!(o.task(id).unwrap().access, AccessMode::Bypass);
         assert_eq!(o.task(id2).unwrap().access, AccessMode::Normal);
     }
@@ -4226,7 +4217,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dbp = dir.path().join("h.db");
         let (provs, seen) = spies();
-        let o = Orchestrator::with_db(provs, 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
         let id = o.submit_with(dir.path(), "um", "crie o módulo", SubmitOptions { model: Some("m-um".into()), mode: None, ..Default::default() }).unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let workdir = o.task(id).unwrap().workdir.unwrap();
@@ -4273,7 +4264,7 @@ mod tests {
         // Depois de reabrir, volta ao primeiro provedor: retoma a sessão guardada dele
         // e só recebe o que perdeu.
         let (provs, seen) = spies();
-        let o = Orchestrator::with_db(provs, 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
         assert_eq!(o.task(id).unwrap().others["um"].session.as_deref(), Some("ses-um"));
         o.set_provider(id, "um").unwrap();
         let t = o.task(id).unwrap();
@@ -4287,7 +4278,7 @@ mod tests {
         assert!(!turn.prompt.contains("crie o módulo"), "o que ele já viu não volta: {}", turn.prompt);
         assert!(!o.task(id).unwrap().handoff);
         // Tarefa encerrada não troca de provedor.
-        let o2 = Orchestrator::new(spies().0, 1);
+        let o2 = Orchestrator::new(spies().0);
         assert!(matches!(o2.set_provider(99, "um"), Err(OrchestratorError::UnknownTask(99))));
     }
 
@@ -4347,7 +4338,7 @@ mod tests {
     #[tokio::test]
     async fn idle_and_compacted_update_context() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(Fake(echo_args("ola")))], 1, Some(Db::open(&dir.path().join("a.db")).unwrap()));
+        let o = Orchestrator::with_db(vec![Arc::new(Fake(echo_args("ola")))], Some(Db::open(&dir.path().join("a.db")).unwrap()));
         let id = o.submit(dir.path(), "fake", "oi").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         assert!(o.idle_secs(id).is_some_and(|s| (0..5).contains(&s)));
@@ -4394,7 +4385,7 @@ mod tests {
         std::fs::write(proj.join("comite").join("ata.md"), "fora do git\n").unwrap();
         let dbp = root.path().join("h.db");
         let (provs, seen) = spies();
-        let o = Orchestrator::with_db(provs, 2, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
 
         let iso = o.submit_with(&proj, "um", "isolada", SubmitOptions { model: None, mode: Some(WorkMode::Isolated), ..Default::default() }).unwrap();
         assert_eq!(wait_final(&o, iso).await, TaskState::Completed);
@@ -4483,7 +4474,7 @@ mod tests {
         o.discard(iso).await.unwrap();
         drop(o);
         // O modo fica gravado na tarefa.
-        let o = Orchestrator::with_db(spies().0, 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(spies().0, Some(Db::open(&dbp).unwrap()));
         assert_eq!(o.task(iso).unwrap().mode, WorkMode::Isolated);
         assert_eq!(o.task(direct).unwrap().mode, WorkMode::Direct);
     }
@@ -4569,7 +4560,7 @@ mod tests {
         .unwrap();
         let dbp = dir.path().join("h.db");
         let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, true, Arc::new(crate::agents::claude::ClaudeProvider::new())));
-        let o = Orchestrator::with_db(vec![prov], 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()));
         let id = o.submit(dir.path(), "lines", "leia a.txt").unwrap();
         // Espera as linhas chegarem antes de cancelar.
         for _ in 0..200 {
@@ -4608,7 +4599,7 @@ mod tests {
         .unwrap();
         let dbp = dir.path().join("h.db");
         let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, false, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
-        let o = Orchestrator::with_db(vec![prov], 1, Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()));
         let id = o.submit(dir.path(), "lines", "leia").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let h = o.history(id);

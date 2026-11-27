@@ -713,7 +713,7 @@ mod tests {
 
     #[tokio::test]
     async fn missed_run_fires_once_marked_late() {
-        let orch = Orchestrator::with_db(vec![], 1, Some(Db::open_in_memory().unwrap()));
+        let orch = Orchestrator::with_db(vec![], Some(Db::open_in_memory().unwrap()));
         let sched = Scheduler::new(orch);
         let got: Arc<Mutex<Vec<SchedulerSignal>>> = Arc::default();
         let sink = got.clone();

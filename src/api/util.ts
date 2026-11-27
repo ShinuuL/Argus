@@ -47,7 +47,7 @@ export function samePath(a: Path | null | undefined, b: Path | null | undefined)
   return norm(a) === norm(b);
 }
 
-/** Tarefa na fila ou rodando. */
+/** Tarefa criada ou rodando (`Queued` é só o instante antes do turno começar). */
 export function isTaskActive(state: TaskState): boolean {
   return state === "Queued" || state === "Running";
 }
@@ -64,7 +64,7 @@ export function taskStateLabel(state: TaskState): { label: string; tone: Tone } 
   const { kind, data } = variantOf(state);
   switch (kind) {
     case "Queued":
-      return { label: "Na fila", tone: "muted" };
+      return { label: "Começando", tone: "muted" };
     case "Running":
       return { label: "Rodando", tone: "warn" };
     case "Completed":

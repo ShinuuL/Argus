@@ -947,7 +947,7 @@ mod tests {
     #[tokio::test]
     async fn auth_flow() {
         let srv = RemoteServer::new();
-        let orch = Orchestrator::new(vec![], 1);
+        let orch = Orchestrator::new(vec![]);
         let info = srv.start(orch, 0, Exposure::Lan).await.unwrap();
         assert!(info.qr_svg.contains("<svg"));
         let port = info.port;
@@ -998,7 +998,7 @@ mod tests {
     #[tokio::test]
     async fn every_route_requires_the_token() {
         let srv = RemoteServer::new();
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
         let token = srv.token.read().unwrap().clone();
         let gets = [
             "/", "/app.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/api/tasks", "/api/tasks/1", "/api/projects",
@@ -1029,7 +1029,7 @@ mod tests {
     #[tokio::test]
     async fn stopping_the_server_closes_open_websockets() {
         let srv = RemoteServer::new();
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
         let token = srv.token.read().unwrap().clone();
         let req = format!(
             "GET /api/stream HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nCookie: {COOKIE}={token}\r\n\r\n"
@@ -1055,7 +1055,7 @@ mod tests {
     #[tokio::test]
     async fn unauthorized_page_is_clear_and_leaks_nothing() {
         let srv = RemoteServer::new();
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
         let token = srv.token.read().unwrap().clone();
         let missing = http(port, get("/pair", "")).await;
         let wrong = http(port, get("/pair?token=errado", "")).await;
@@ -1090,7 +1090,7 @@ mod tests {
     #[tokio::test]
     async fn qr_cookie_authorizes_next_navigation() {
         let srv = RemoteServer::new();
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
         let token = srv.token.read().unwrap().clone();
 
         let paired = http(port, get(&format!("/pair?token={token}"), "")).await;
@@ -1137,7 +1137,7 @@ mod tests {
     #[tokio::test]
     async fn geist_is_served_locally_and_referenced_by_css() {
         let srv = RemoteServer::new();
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
         let auth = format!("Authorization: Bearer {}\r\n", srv.token.read().unwrap());
 
         let r = http(port, get("/geist.woff2", &auth)).await;
@@ -1163,7 +1163,7 @@ mod tests {
         std::fs::create_dir(&alfa).unwrap();
         let srv = RemoteServer::new();
         srv.set_projects(vec![alfa.clone()]);
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
         let auth = format!("Authorization: Bearer {}\r\n", srv.token.read().unwrap());
 
         let r = http(port, get("/api/projects", &auth)).await;
@@ -1206,7 +1206,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_bad_uploads() {
         let srv = RemoteServer::new();
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, crate::tailscale::Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, crate::tailscale::Exposure::Lan).await.unwrap().port;
         let auth = format!("Authorization: Bearer {}\r\n", srv.token.read().unwrap());
 
         let body = json!({ "task": 404, "name": "a.png", "data": "" }).to_string();
@@ -1238,7 +1238,7 @@ mod tests {
         std::fs::create_dir(&alfa).unwrap();
         let srv = RemoteServer::new();
         srv.set_projects(vec![alfa.clone()]);
-        let port = srv.start(Orchestrator::new(vec![], 1), 0, crate::tailscale::Exposure::Lan).await.unwrap().port;
+        let port = srv.start(Orchestrator::new(vec![]), 0, crate::tailscale::Exposure::Lan).await.unwrap().port;
         let auth = format!("Authorization: Bearer {}\r\n", srv.token.read().unwrap());
 
         let body = json!({ "project": root.path(), "tool": "Bash", "command": "npm run build" }).to_string();
@@ -1352,7 +1352,7 @@ mod tests {
         std::fs::create_dir(&projeto).unwrap();
         let prov: Arc<dyn crate::agents::provider::AgentProvider> = Arc::new(Roteiro(roteiro));
         // Com banco: sem ele o histórico volta vazio e a tela não teria o que mostrar.
-        let orch = Orchestrator::with_db(vec![prov], 1, Some(crate::db::Db::open(&dir.path().join("h.db")).unwrap()));
+        let orch = Orchestrator::with_db(vec![prov], Some(crate::db::Db::open(&dir.path().join("h.db")).unwrap()));
         let id = orch.submit(projeto.clone(), "roteiro", "conferindo a web app no celular").unwrap();
 
         // Espera o turno terminar para a conversa já abrir pronta no aparelho.

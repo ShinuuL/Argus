@@ -646,8 +646,8 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
       if (others.length) return setHold({ kind: "direct", prompt, mode, others });
     }
     const id = await api.taskCreate(newProject, providerId, prompt, { model: newModel, mode, access: accessChoice });
-    // O primeiro turno já está na fila: o esforço escolhido vale a partir do segundo
-    // se a gravação chegar depois de ele começar.
+    // O primeiro turno começa assim que a tarefa é criada: o esforço escolhido
+    // vale a partir do segundo se a gravação chegar depois de ele começar.
     if (effort) await api.taskSetEffort(id, effort).catch(() => undefined);
     await useApp.getState().refreshTasks();
     useWorkbench.getState().bindChat(tabId, id);
@@ -986,9 +986,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         {task?.context && <ContextMeter ctx={task.context} />}
       </div>
       {!current && busy && (
-        <WorkingLine
-          activity={task?.state === "Queued" ? "na fila: esperando outra conversa terminar para começar…" : liveActivity(entries, project)}
-        />
+        <WorkingLine activity={liveActivity(entries, project)} />
       )}
     </>
   );

@@ -92,7 +92,7 @@ impl AppCtx {
             Some((db, p)) => (Some(db), Some(p)),
             None => (None, None),
         };
-        let orch = Orchestrator::with_db(providers.clone(), 2, db);
+        let orch = Orchestrator::with_db(providers.clone(), db);
         let autowork = AutoWork::start(orch.clone());
         let scheduler = Scheduler::new(orch.clone());
         let remote = RemoteServer::new();
