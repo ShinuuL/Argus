@@ -154,6 +154,7 @@ Fila de trabalho. P1 a P3 em andamento; P4 é conferência que o usuário faz em
 ### P4 — o usuário confere em casa
 - [x] Celular: pareamento pelo QR (cookie `Lax`), fonte Geist, divisória de troca de agente / comando negado / subtítulo na web app. **Conferido em 2026-11-21 num Galaxy M55 (Android 16, Chrome)**, com o servidor só em `127.0.0.1` e o aparelho chegando por `adb reverse` — sem Firewall e sem Tailscale. O roteiro está no teste `remote::tests::live_mobile_web_app` (`--ignored`) e em `scripts/celular-camera.mjs`, que faz o papel do leitor de QR servindo o link numa origem diferente (`localhost` → `127.0.0.1`), que é a navegação de fora do site onde o cookie `Strict` não ia. O que se viu: pareou e caiu na lista "ao vivo"; o cookie do token antigo deu "Não autorizado" depois de revogar; a Geist desenha diferente do fallback `system-ui` (`scripts/celular-fonte.mjs`); a divisória "Agente trocado: claude → opencode", o cartão "Comando negado · git status" e o selo "contexto 87% (acima de 80%)" aparecem como projetados.
   - Achado e corrigido na conferência: no celular o subtítulo da conversa era uma linha só com reticências, e o selo de contexto — justamente o aviso de janela enchendo — ficava espremido fora da tela. Agora quem corta é o nome do projeto (`.bar-sub` virou flex, `.bar-sub-main` trunca, `.ctx` fica inteiro).
+- [ ] Celular: a tela inicial nova (`/entrada`) no aparelho de verdade. Falta o que só o celular responde — a permissão da câmera no Chrome, o `BarcodeDetector` lendo o QR da aba Remoto à distância de leitura, e o caminho depois de **negar** a permissão (o recado manda colar o link). No PC só dá para conferir o que já está no teste `remote::tests::the_entry_screen_is_served_without_a_token`: as rotas respondem sem cookie, não vazam token e o 401 leva aos dois botões.
 - [ ] Melhorar pedido: uma reescrita de verdade com a CLI (custo real no haiku), o modo "em todo envio" e o Desfazer.
 - [ ] Métricas: virada do "Hoje" depois das 21h.
 - [x] OpenCode real: modelo `-free` com custo 0, uso do último passo. **Conferido em 2026-11-21** na tarefa #25 (`opencode/beam-free`): `US$ 0,00 equivalente em API` na tela e `61 entrada · 76 saída · cache 13,4 mil lido` no último passo.
@@ -1179,12 +1180,40 @@ antigo de `sanitize_name`); `npm run teste:celular` → tudo certo; `npm run bui
 
 ---
 
-## Autoatualização via GitHub Release (desenho aprovado em 26/11, Fase A iniciada)
+## Autoatualização via gateway do deploy-base (desenho trocado em 27/11)
 
-Desenho aprovado pelo usuário: atualizar o Argus por release do GitHub, com
-instalação automática abrindo o instalador NSIS, e deixar o instalador só com o
-ícone do Argus. Se fizer sentido depois, dá para usar o gateway geral de
-atualizações do portal-geral como fonte/canal alternativo.
+> **O canal mudou em 27/11/2026.** O desenho original (release pública do
+> GitHub + workflow assinando no CI) foi substituído pelo gateway que o
+> portal-geral já usa. O que motivou: no caminho do CI a chave privada do
+> updater teria de virar segredo do repositório, e o `deploy-base` existe
+> justamente para isso não acontecer.
+>
+> **O que não mudou:** o updater continua sendo o do Tauri, a assinatura
+> continua minisign e a `pubkey` da Fase A continua valendo. Isso é possível
+> porque a rota `/v1/apps/:app/updater.json` do Worker
+> (`deploy-base/gateway/src/index.js:198`) **não re-assina nada** — ela lê o
+> `latest.json` que o Tauri gerou e só reescreve as URLs para a rota
+> `/download` dela. O Worker é transporte; quem confere a assinatura é o app.
+>
+> **Como passou a ser:**
+> - publicação por `node scripts/publicar.mjs --publicar`, da máquina;
+> - duas releases por versão: `ShinuuL/Releases` (privado, tag `argus-vX.Y.Z`,
+>   com `.exe` + `.sig` + `latest.json`) para quem já tem o Argus, e
+>   `ShinuuL/Argus` (público, tag `vX.Y.Z`, só o `.exe`) para a primeira
+>   instalação — decisão do usuário de manter as duas;
+> - nenhum segredo no GitHub; a chave fica em `~/.tauri/argus-updater.key`;
+> - `.github/workflows/ci.yml` só confere (typecheck, testes, build, versão
+>   igual nos três arquivos) e **não publica**.
+>
+> Detalhe que quebra se alguém mexer: o gateway procura um asset chamado
+> exatamente `latest.json`, e o nome do `.exe` dentro dele tem que ser o nome
+> do asset na release. Por isso o script sobe com o nome que o Tauri gerou, sem
+> versionar o nome como o `deploy-base publish` faz — foi o motivo de não usar
+> o `deploy-base publish` direto.
+
+Desenho anterior, mantido como registro: atualizar o Argus por release do
+GitHub, com instalação automática abrindo o instalador NSIS, e deixar o
+instalador só com o ícone do Argus.
 
 ### Fase A — preparar updater no Tauri (concluída em 26/11, base)
 
@@ -1204,16 +1233,26 @@ atualizações do portal-geral como fonte/canal alternativo.
 - [x] Checar update em Configurações (auto-checagem ao abrir a página + botão "Verificar atualização"). Checagem global ao abrir o app ainda não foi ligada.
 - [x] Mostrar versão atual/nova, notas e confirmação antes de instalar.
 - [x] Baixar, instalar (`downloadAndInstall`) e `relaunch`; erro seguro com link manual para releases.
-- [ ] Validar ponta a ponta com uma release de teste (app antigo detectando `latest.json`, assinatura, instalador abrindo e app reiniciando).
+- [x] Conferido na janela em 27/11/2026: a página lê a versão instalada (0.1.5), a checagem automática dispara ao abrir e, **sem nenhuma release publicada**, termina em "Could not fetch a valid release JSON from the remote" com o link manual — o caminho de erro funciona e não derruba nada. Corrigido o comentário do topo de `updates.tsx`, que negava a checagem automática que o próprio arquivo faz.
+- [ ] Validar ponta a ponta (assinatura conferida, instalador abrindo e app reiniciando). Depende de publicar a 0.1.6; o `endpoints` já aponta para o gateway. Note que o 0.1.5 instalado hoje ainda aponta para o endpoint antigo do GitHub — a primeira atualização pelo gateway só vale a partir de um app 0.1.6+.
 
-### Fase C — workflow de release no GitHub (pendente)
+### Fase C — publicação (refeita em 27/11 para o gateway)
 
-- [ ] Criar `.github/workflows/release.yml` disparado por tag `v*`.
-- [ ] Publicar instalador NSIS, `.nsis.zip`, `.nsis.zip.sig` e `latest.json`.
-- [ ] Garantir versão sincronizada (`package.json`, `tauri.conf.json`, `Cargo.toml/workspace`).
+- [x] `scripts/publicar.mjs`: confere versão nos três arquivos, confere `gh auth`, recusa tag que já existe, compila, monta o `latest.json` a partir do `.sig` e sobe as duas releases (a privada como rascunho até os três assets subirem, para o gateway nunca ler manifesto apontando para `.exe` ausente). `--pular-build` reaproveita o bundle; sem `--publicar` não envia nada.
+- [x] Conferido de ponta a ponta sem publicar: build do 0.1.6 passou, assinatura gerada (`file:Argus_0.1.6_x64-setup.exe version:0.1.6`), e o `latest.json` casa com o que o gateway espera — simulei a reescrita de URL e o nome do asset bateu. O gateway responde `no_updater_manifest` para `argus`, que é o certo antes da primeira publicação.
+- [x] `.github/workflows/ci.yml` no lugar do `release.yml`: só verifica, não publica, não precisa de segredo.
+- [ ] **Publicar a 0.1.6 de verdade** (`node scripts/publicar.mjs --publicar`) e conferir a atualização chegando num Argus instalado.
+- [ ] Opcional: entrar no `apps.json` do portal-geral para ter card e página de download. Precisa também do manifesto Ed25519 do `deploy-base`, que o `publicar.mjs` não gera.
 
-### Fase D — instalador só com ícone do Argus (pendente)
+### Fase C antiga — workflow de release no GitHub (descartada em 27/11)
 
-- [ ] Criar assets NSIS mínimos (sidebar/header) com só a marca/ícone do Argus.
-- [ ] Configurar `bundle.windows.nsis.installerIcon/sidebarImage/headerImage/installMode`.
-- [ ] Validar visual do instalador e desinstalador no Windows.
+O `release.yml` chegou a ser escrito e foi **apagado sem nunca rodar**: ele exigia a chave privada como segredo do repositório, que é exatamente o que o caminho pelo gateway evita. Duas coisas aprendidas ali valem para sempre e foram levadas para o `publicar.mjs`:
+
+- não existe `.nsis.zip` — esse nome é do Tauri 1. O Tauri 2 assina o próprio `Argus_X.Y.Z_x64-setup.exe`, e é ele que o updater baixa (conferido em build local);
+- a versão tem que bater entre `package.json`, `tauri.conf.json` e `Cargo.toml`, senão vira "não há atualização" silencioso para quem já tem o app.
+
+### Fase D — instalador só com ícone do Argus (parcial em 27/11)
+
+- [x] Configurar `bundle.windows.nsis.installerIcon` (`icons/icon.ico`) e `installMode: currentUser`. Conferido com `npm run app:instalador` em 27/11: o build passou com a config nova e gerou `Argus_0.1.5_x64-setup.exe` (9,76 MiB) assinado — o key id da assinatura bate com a `pubkey` do `tauri.conf.json`.
+- [ ] Criar assets NSIS `sidebarImage` (164×314) e `headerImage` (150×57): precisam ser **BMP**, e não há no repositório nem biblioteca de imagem no projeto para gerar a partir do PNG. É trabalho de arte, não de configuração.
+- [ ] Validar visual do instalador e do desinstalador no Windows (o instalador foi gerado, mas não foi executado).

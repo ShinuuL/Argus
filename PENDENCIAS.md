@@ -148,3 +148,54 @@ _2026-11-23. Plano completo em [docs/PLANO_UI_BENTO.md](docs/PLANO_UI_BENTO.md);
 - [ ] Fase G: validação — `npm run typecheck`, `npm run build`, `node scripts/telas-print.mjs`, `npm run teste:telas`
 - [ ] Ctrl+K: abrir qualquer tela como aba no workbench (pedido separado, aguardando definição)
 - [x] Confirmar as premissas do plano: tema Bento como 5º tema padrão · microfone só visual — as duas confirmadas em 2026-11-23
+
+---
+
+## 7. Próximo release
+
+_Levantado em 2026-11-27 a partir dos prints em `C:\Users\kinga\AppData\Roaming\argus\anexos\novo\arkusmkr-1\` e do `relatorio-bloqueios-modo-auto-2026-11-27.md`._
+
+### 7.1 Título automático das sessões
+
+Hoje o nome é só `sessionTitle()` em `src/views/session/events.ts:19`: pega a primeira linha do primeiro pedido, corta em 80 caracteres e nunca mais muda. Não existe coluna de título em `tasks` (`crates/core/src/db.rs:15`).
+
+- [x] Coluna `title` em `tasks` (migração em `crates/core/src/db.rs`), `Task.title`, `Orchestrator::set_title` (corta em `TITLE_MAX` = 80 por caracteres) e comando `task_set_title`. `sessionTitle()` virou o fallback: quem mostra nome agora chama `taskTitle(task)` (`src/views/session/events.ts`), em todas as 17 chamadas.
+- [x] Renomear à mão: clique direito na lista de conversas → **Renomear…** (edição na própria linha, Enter grava, Esc cancela) e **Voltar ao nome automático**. Texto vazio apaga o título.
+- [x] Gerar o título com o próprio agente depois do primeiro turno, a partir do pedido **e** da primeira resposta. Módulo novo `crates/core/src/agents/titler.rs`: chamada curta por fora da conversa (não grava ponto de retorno, mural, consumo nem eventos), tempo limite de 45 s, trechos cortados em 1200 caracteres, e `clean()` tirando aspas, `Título:`, markdown e ponto final. `AgentProvider::cheap_model()` novo — `None` por padrão (sem modelo barato garantido, não titula), `"haiku"` no claude. Roda só em turno que completou e só em sessão sem título próprio; qualquer falha deixa a sessão com o nome de antes. Permissão `Restricted` na chamada: titular não precisa rodar ferramenta.
+- [ ] Reavaliar o título quando o assunto da conversa mudar. Hoje titula uma vez, no fim do primeiro turno. Título posto à mão nunca é sobrescrito (coberto por teste), então o gatilho de reavaliação pode entrar depois sem risco.
+
+### 7.2 Remover a fila de sessões (limite de concorrência)
+
+Não é a fila de mensagens do composer: é o semáforo do orquestrador. `src-tauri/src/state.rs:95` cria o `Orchestrator` com `max_concurrent = 2`, e `acquire()` (`crates/core/src/agents/orchestrator.rs:1143`) segura a terceira sessão em `TaskState::Queued` até uma das duas terminar.
+
+- [x] Tirar o semáforo: `sem`, `acquire()`, o parâmetro `max_concurrent` de `new`/`with_db` e as duas chamadas em `submit`/`reply`. A tarefa vai direto para `Running`.
+- [x] Manter a variante `TaskState::Queued` como estado só de transição (documentada no enum); o rótulo na interface virou "Começando" e a linha "na fila: esperando outra conversa terminar" saiu.
+- [x] Ajustar o teste `cancel_kills`: agora afirma que a segunda tarefa roda junto, em vez de ficar na fila.
+
+### 7.3 Modo auto do Claude (relatório de 27/11)
+
+Base: 9 dos 12 bloqueios estavam certos; o problema é o agente tentar antes do "sim". Código em `crates/core/src/permissions.rs:449-488` (`apply()` → `--permission-mode auto` + `--disallowedTools`) e `crates/core/src/harmful.rs`.
+
+- [x] Bloquear remoção com alvo que não dá para conferir — variável de ambiente ou curinga — em `crates/core/src/harmful.rs`, com teste. Cobre os casos 1 e 7 pelo lado do Argus, não só pelo classificador da CLI.
+- [x] `AUTO_NOTE` novo em `crates/core/src/agents/orchestrator.rs`, somado ao aviso de sistema de todo turno (texto fixo, não quebra o cache): temporário na pasta de rascunho e nunca em raiz de disco; apagar só por caminho absoluto literal; esperar com execução em segundo plano, nunca `sleep`; juntar numa pergunta só tudo que depende de autorização e citar o "sim" no turno que executa; dizer na mensagem quando a ação (sessão nova, fork) foi pedida pelo usuário no turno — é o que derruba o falso positivo do caso 9.
+- [ ] Caso 11 (backup em raiz de disco) ficou só na instrução: uma regra sintática em `harmful.rs` que distinga `D:\tmp-bak` de `D:\Dev\projeto` precisa de análise de caminho, não de prefixo, e um prefixo largo bloquearia trabalho legítimo.
+- [ ] Manter bloqueado, sem exceção: NFS-e real, texto ao cliente sem "sim", `--forcar`, `servers.info` do avaliador, script remoto executado direto.
+
+### 7.4 Janela de uso do Claude sem o plugin
+
+Hoje `crates/core/src/usage_window.rs` tem duas fontes: o `state.json` do plugin `opencode-usage-window` (`state_path()`, l.62) e a reconstrução pelo histórico do próprio SQLite (`list_from_rows()`, l.214). Mas a CLI do claude **já manda** o dado da conta: `rate_limit_event` → `AgentEvent::RateLimit { window, utilization, resets_at, status }` (`crates/core/src/agents/provider.rs:149`), persistido como `ratelimit.<provedor>.<janela>`.
+
+- [x] `providers_with_live_limits()` novo no core (com teste): quais provedores já informaram cota viva, tirado da chave `ratelimit.<provedor>.<janela>`, não de um nome fixo.
+- [x] O comando `usage_windows` retira da lista estimada todo provedor com cota viva. Na prática o claude sai do plugin **e** do cálculo por histórico, e sobra só a linha da conta vinda de `rate_limits`. O `state.json` do plugin segue valendo para o opencode.
+- [x] `list_from_rows()` continua, mas só para quem não informa cota — e por isso virou fallback de fato.
+- [x] `UsageRing.tsx`: selo "estimativa" nas linhas calculadas aqui (as da conta ficam sem selo), nota do rodapé reescrita e ajuste manual de limite só nas estimadas. O cartão "Janela do plano" das Métricas já lia `rate_limits`, então não mudou.
+- [x] Atualizar `docs/LIMITES_JANELA_USO_OPENCODE.md`.
+
+### 7.5 Vindos dos prints (confirmar escopo antes de fazer)
+
+- [ ] **print-4 — "enquanto tá rodando não consigo responder":** com o turno em andamento, Enter põe a mensagem na fila do composer em vez de chegar ao agente (`src/views/chat/Composer.tsx:584`). Nada a ver com a 7.2. Decidir se Enter manda direto para o turno vivo (steering) e o que fica no Ctrl+Enter.
+- [ ] **print-1 — aviso de sessão duplicada na pasta:** o diálogo "Já há outra sessão trabalhando direto nesta pasta" deve aceitar Enter como "Iniciar mesmo assim" (hoje só clique).
+- [ ] **print-3 — saída de tarefas em passos:** mostrar o checklist do agente (passos com estado: feito / rodando / pendente) como bloco fixo na conversa, no formato do print.
+- [ ] **print-2 — guia da sessão dividida:** o cabeçalho da segunda sessão no split fica truncado ("a validação e como"); revisar o layout da aba em tela dividida.
+- [ ] **print-5 — fork:** ao pedir um fork, mostrar a sessão nova no Mapa de agentes ligada à de origem.
+- [ ] **print-6 e 7 — "interrompido" no fim do turno da CLI:** subagente que continua rodando é marcado como "interrompido" quando o turno da CLI acaba, o que leva a relançar trabalho já pronto. Corrigir o estado (ou o rótulo) para refletir o agente de verdade.

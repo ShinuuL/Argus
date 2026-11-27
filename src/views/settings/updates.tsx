@@ -1,8 +1,14 @@
 ﻿/**
  * Atualização do Argus pelo GitHub Releases (Tauri updater plugin).
  *
- * A checagem e a instalação só acontecem quando o usuário pede. A chave pública
- * fica no tauri.conf.json; a privada fica fora do repo (GitHub Secret).
+ * A checagem acontece uma vez ao abrir esta página (e de novo no botão); a
+ * **instalação** só acontece quando o usuário pede. Não há checagem na abertura
+ * do app. A chave pública fica no tauri.conf.json; a privada fica fora do repo
+ * (GitHub Secret `TAURI_SIGNING_PRIVATE_KEY`).
+ *
+ * Enquanto não houver release publicada (a do workflow sai como rascunho, e
+ * `/releases/latest/download/` não enxerga rascunho), a checagem termina em
+ * erro de endpoint — é o esperado, não defeito do app.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";

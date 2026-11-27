@@ -1,0 +1,60 @@
+# Confere o que entra no main. **Não publica nada.**
+#
+# A release do Argus sai da máquina, por `node scripts/publicar.mjs`: a chave
+# privada do updater nunca vira segredo de repositório, pelo mesmo motivo do
+# deploy-base. O que o CI faz aqui é só não deixar passar código quebrado.
+#
+# Os gates são os do AGENTS.md que rodam sem janela e sem CLI de agente.
+# `npm run teste:telas` fica de fora: precisa do app aberto com a ponte.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verificar:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      # `src-mobile` fica fora do workspace de propósito (alvo Android, SDK
+      # próprio) — não tente alcançá-lo por aqui.
+      - run: cargo test --workspace
+
+      - run: npm run teste:celular
+
+      - run: npm run build
+
+      - name: Sintaxe da web app do celular
+        run: node --check crates/core/assets/remote/app.js
+
+      # A mesma checagem que o publicar.mjs faz antes de subir qualquer coisa:
+      # versão divergente entre os três arquivos vira "não há atualização"
+      # silencioso para quem já tem o Argus instalado.
+      - name: Versão igual nos três arquivos
+        shell: pwsh
+        run: |
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          "package.json=$pkg tauri.conf.json=$conf Cargo.toml=$cargo"
+          if ($pkg -ne $conf -or $pkg -ne $cargo) { throw "versoes divergentes" }
