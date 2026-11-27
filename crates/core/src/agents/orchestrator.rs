@@ -151,6 +151,22 @@ pub const PLAN_NOTE: &str = "Modo Planejar: não altere nenhum arquivo e não te
 pub const SHELL_NOTE: &str = "Para rodar git em outra pasta use git -C pasta comando, sem encadear cd com git: a CLI nega essa combinação. \
 Limite a saída dos comandos (head, tail, --quiet, git status -s, git log --oneline -n 20) e leia arquivos grandes por trechos (offset e limit) em vez de inteiros: tudo o que volta fica no contexto e encarece cada passo seguinte. \
 Comandos e subagentes em segundo plano (run_in_background) seguem vivos entre turnos da mesma conversa, porque a CLI fica aberta; morrem se a conversa for cancelada, encerrada ou se o app fechar. Servidor que precisa continuar no ar mesmo assim deve ser iniciado como processo independente (no Windows, PowerShell Start-Process com -WindowStyle Hidden), e diga ao usuário o PID e como parar.";
+/// Regras tiradas dos bloqueios reais do modo auto (relatório de 27/11/2026:
+/// 12 bloqueios em 53 sessões, 9 deles corretos). Não é o classificador — é o
+/// que o agente precisava saber para não bater nele. Cada frase corresponde a
+/// um caso que aconteceu:
+/// - apagar com variável/curinga (2 casos) e temporário em raiz de disco (1);
+/// - `sleep` para esperar comando ou subagente (2);
+/// - executar antes do "sim" do usuário (5, todos bloqueios corretos);
+/// - abrir sessão/fork que o usuário tinha pedido (1 falso positivo, que some
+///   quando o agente diz no turno que o pedido veio do usuário).
+///
+/// Texto fixo, como o resto do aviso (cache).
+pub const AUTO_NOTE: &str = "Arquivo temporário vai na pasta de rascunho da sessão, que é limpa sozinha; nunca crie temporário ou backup na raiz de um disco. \
+Para apagar, use o caminho absoluto literal: comando de remoção com variável de ambiente ou curinga no alvo é bloqueado, porque não dá para conferir o que ele apagaria. \
+Para esperar um comando ou subagente use execução em segundo plano e a notificação de término, nunca sleep. \
+Antes de agir, junte numa pergunta só tudo o que depende de autorização do usuário; e no turno em que executar, cite o sim que recebeu. \
+Quando o próprio usuário pediu a ação no turno (abrir uma sessão nova, um fork), diga isso na mensagem antes de executar.";
 pub const ASK_NOTE: &str = "Quando precisar que o usuário escolha entre opções antes de continuar, termine a resposta com um bloco de código de linguagem argus-ask contendo um objeto JSON com a chave questions: uma lista de perguntas, cada uma com header (rótulo curto), question (a pergunta completa), multiSelect (true ou false) e options (de 2 a 4, cada uma com label e description). Pare logo depois do bloco: a interface mostra as opções e a escolha volta como a próxima mensagem. Pergunta aberta vai em texto normal.";
 
 /// Aviso de sistema completo: isolamento (se for o caso), preferências e memória
@@ -166,6 +182,7 @@ pub fn compose_note(mode: WorkMode, project: &Path, memory: Option<&str>) -> Str
     }
     parts.push(ASK_NOTE.to_string());
     parts.push(SHELL_NOTE.to_string());
+    parts.push(AUTO_NOTE.to_string());
     parts.join(" ")
 }
 
@@ -4418,13 +4435,13 @@ mod tests {
         crate::memory::ensure(root).unwrap();
         let mem = crate::memory::note(root, &proj).unwrap();
         let iso = compose_note(WorkMode::Isolated, &proj, Some(&mem));
-        assert!(iso.starts_with(&isolation_note(&proj)) && iso.ends_with(SHELL_NOTE) && iso.contains(&mem), "{iso}");
+        assert!(iso.starts_with(&isolation_note(&proj)) && iso.ends_with(AUTO_NOTE) && iso.contains(&mem), "{iso}");
         let direct = compose_note(WorkMode::Direct, &proj, Some(&mem));
-        assert_eq!(direct, format!("{mem} {ASK_NOTE} {SHELL_NOTE}"));
+        assert_eq!(direct, format!("{mem} {ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
         assert!(direct.contains("Preferencias.md") && direct.contains("Memoria.md"));
         assert!(!iso.contains('\n') && !iso.contains('"'));
         assert_eq!(compose_note(WorkMode::Isolated, &proj, Some(&mem)), iso, "estável entre turnos");
-        assert_eq!(compose_note(WorkMode::Direct, &proj, None), format!("{ASK_NOTE} {SHELL_NOTE}"));
+        assert_eq!(compose_note(WorkMode::Direct, &proj, None), format!("{ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
         // Orientação de economia de contexto (texto fixo: o aviso é o mesmo a cada turno).
         assert!(SHELL_NOTE.contains("git status -s") && SHELL_NOTE.contains("offset e limit"));
     }
