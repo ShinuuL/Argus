@@ -16,7 +16,7 @@
  * o app continua vivo (janela, tema, ponte) mesmo com meia dúzia de comandos
  * fabricados.
  */
-import type { CommandSpec, MetricsReport, Project, ProjectChanged, ProjectStatus, RootInfo, Schedule, ServerInfo, Task } from "@/api";
+import type { AuditFacets, AuditRecord, CommandSpec, MetricsReport, Project, ProjectChanged, ProjectStatus, RootInfo, Schedule, ServerInfo, Task } from "@/api";
 import type { Connection, RepoInfo } from "@/views/connections/api";
 import type { Area } from "@/store";
 import type { ThemeId } from "@/store/theme";
@@ -164,6 +164,110 @@ const AGENDAS: Schedule[] = [
   agenda(3, "Resumo da semana", false, null),
 ];
 
+/**
+ * Um evento da trilha. `seq` é a posição na cadeia e `atras` são os segundos
+ * desde agora — relativo, não absoluto, para a foto cair sempre em "Hoje" e o
+ * separador de dia aparecer.
+ */
+function evento(seq: number, atras: number, action: string, campos: Partial<AuditRecord>): AuditRecord {
+  const h = (n: number) => String(n).padStart(2, "0").repeat(32).slice(0, 64);
+  return {
+    seq,
+    event_id: `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`,
+    occurred_at: Math.floor(Date.now() / 1000) - atras,
+    actor_type: "user",
+    actor_id: null,
+    action,
+    resource_type: null,
+    resource_id: null,
+    project_id: "D:\\Dev\\Projetos\\loja-api",
+    session_id: null,
+    task_id: null,
+    origin: "desktop",
+    decision: "not_applicable",
+    result: "success",
+    correlation_id: campos.task_id != null ? `task:${campos.task_id}` : null,
+    details: null,
+    schema_version: 1,
+    prev_hash: h(seq - 1),
+    hash: h(seq),
+    ...campos,
+  };
+}
+
+/*
+ * Trilha de auditoria da galeria.
+ *
+ * Os seis eventos são escolhidos para cobrir o que a tela tem de mostrar
+ * diferente: uma ferramenta negada (borda vermelha), uma falha, uma ação
+ * privilegiada (selo), um comando com texto longo na coluna do meio, e dois
+ * eventos da mesma conversa para a correlação aparecer. Hashes são fixos: foto
+ * que muda a cada rodada não serve para comparar.
+ */
+const AUDITORIA: AuditRecord[] = [
+  evento(6, 0, "ferramenta.negada", {
+    actor_type: "agent",
+    actor_id: "claude",
+    origin: "cli",
+    decision: "denied",
+    result: "failure",
+    resource_type: "ferramenta",
+    resource_id: "PowerShell",
+    task_id: 31,
+    details: { comando: "git push origin main", provedor: "claude", modo_acesso: "normal" },
+  }),
+  evento(5, 40, "comando.executou", {
+    actor_type: "agent",
+    actor_id: "claude",
+    origin: "cli",
+    decision: "allowed",
+    resource_type: "ferramenta",
+    resource_id: "PowerShell",
+    task_id: 31,
+    details: { comando: "npm run typecheck", provedor: "claude", modo_acesso: "normal" },
+  }),
+  evento(4, 300, "remoto.ligou", {
+    origin: "desktop",
+    decision: "allowed",
+    resource_type: "servidor",
+    resource_id: "remoto",
+    details: { porta: 7788, exposicao: "Tailscale", url_publica: "https://maquina.ts.net" },
+  }),
+  evento(3, 900, "processo.encerrou", {
+    origin: "desktop",
+    decision: "allowed",
+    result: "failure",
+    resource_type: "processo",
+    resource_id: "18240",
+    details: { servidor: "loja-api", porta: 3000, erro: "processo 18240 não pertence a nenhuma sessão" },
+  }),
+  evento(2, 3600, "tarefa.iniciou", {
+    actor_type: "system",
+    origin: "module",
+    resource_type: "tarefa",
+    resource_id: "31",
+    task_id: 31,
+    details: { provedor: "claude" },
+  }),
+  evento(1, 90_000, "permissao.comandos_alterou", {
+    origin: "desktop",
+    decision: "allowed",
+    resource_type: "politica",
+    resource_id: "comandos_liberados",
+    details: { antes: "npm test", depois: "npm test · npm run build" },
+  }),
+];
+
+const FACETAS_VAZIAS: AuditFacets = { actions: [], origins: [], actor_types: [], projects: [] };
+
+/** Só o que existe na trilha fabricada: a faceta vem do banco, não de uma lista fixa. */
+const FACETAS: AuditFacets = {
+  actions: [...new Set(AUDITORIA.map((e) => e.action))].sort(),
+  origins: [...new Set(AUDITORIA.map((e) => e.origin))].sort(),
+  actor_types: [...new Set(AUDITORIA.map((e) => e.actor_type))].sort(),
+  projects: [...new Set(AUDITORIA.map((e) => e.project_id).filter((p): p is string => !!p))].sort(),
+};
+
 const linha = (key: string, mult: number) => ({
   key,
   input_tokens: 120_000 * mult,
@@ -274,6 +378,8 @@ const VAZIO: Record<string, Resposta> = {
   tasks_list: { valor: [] },
   servers_list: { valor: [] },
   schedules_list: { valor: [] },
+  audit_list: { valor: { rows: [], next: null, total: 0 } },
+  audit_facets: { valor: FACETAS_VAZIAS },
 };
 
 /** Backend que nunca responde: é o estado "carregando" de cada tela. */
@@ -292,6 +398,9 @@ const CHEIO: Record<string, Resposta> = {
   servers_list: { valor: SERVIDORES },
   schedules_list: { valor: AGENDAS },
   metrics_report: { valor: RELATORIO },
+  audit_list: { valor: { rows: AUDITORIA, next: null, total: AUDITORIA.length } },
+  audit_facets: { valor: FACETAS },
+  audit_verify: { valor: { checked: AUDITORIA.length, broken_at: null, problem: null } },
 };
 
 /**
@@ -428,23 +537,32 @@ export const CENARIOS: Cenario[] = lista([
   { id: "git-cheio", rotulo: "Git · repositórios e inatividade", area: "git", respostas: CHEIO_GIT, esperar: ["6 repositórios", "Inatividade", "2 parados há 30+ dias", "em dia"] },
   { id: "servidores-vazio", rotulo: "Servidores · vazio", area: "servers", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum servidor em execução"] },
   { id: "agendadas-vazio", rotulo: "Agendadas · vazio", area: "tasks", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhuma rotina"] },
+  { id: "auditoria-vazio", rotulo: "Auditoria · trilha vazia", area: "audit", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "A trilha está vazia"] },
   { id: "metricas-vazio", rotulo: "Métricas · sem histórico", area: "metrics", respostas: { ...VAZIO, metrics_report: { valor: { ...RELATORIO, has_db: false, days: [], projects: [], providers: [], models: [], total: linha("total", 0) } } }, esperar: ["Histórico desligado", "Nenhum uso registrado no período"] },
 
   // ---- carregando (a área já prova que a tela montou; o texto muda de tela para tela)
   { id: "servidores-carregando", rotulo: "Servidores · carregando", area: "servers", respostas: DEMORA("servers_list") },
   { id: "metricas-carregando", rotulo: "Métricas · carregando", area: "metrics", respostas: DEMORA("metrics_report") },
   { id: "agendadas-carregando", rotulo: "Agendadas · carregando", area: "tasks", respostas: DEMORA("schedules_list") },
+  { id: "auditoria-carregando", rotulo: "Auditoria · carregando", area: "audit", respostas: DEMORA("audit_list", "audit_facets") },
 
   // ---- erro
   { id: "servidores-erro", rotulo: "Servidores · erro", area: "servers", respostas: ERRO("não consegui listar as portas: acesso negado", "servers_list"), esperar: ["acesso negado"] },
   { id: "metricas-erro", rotulo: "Métricas · erro", area: "metrics", respostas: ERRO("banco de histórico corrompido (database disk image is malformed)", "metrics_report"), esperar: ["banco de histórico corrompido"] },
   { id: "agendadas-erro", rotulo: "Agendadas · erro", area: "tasks", respostas: ERRO("não consegui ler as rotinas", "schedules_list"), esperar: ["não consegui ler as rotinas"] },
+  { id: "auditoria-erro", rotulo: "Auditoria · banco indisponível", area: "audit", respostas: ERRO("auditoria indisponível: o banco não abriu nesta sessão", "audit_list"), esperar: ["o banco não abriu nesta sessão"] },
   { id: "dispositivos-erro", rotulo: "Dispositivos · ADB recusando", area: "devices", respostas: ERRO("adb: device unauthorized. Confirme a depuração USB no aparelho.", "devices_list", "devices_status"), esperar: ["device unauthorized"] },
 
   // ---- cheio
   { id: "servidores-cheio", rotulo: "Servidores · cheio", area: "servers", respostas: CHEIO, esperar: ["5 em execução", "loja-api"] },
   { id: "agendadas-cheio", rotulo: "Agendadas · cheio", area: "tasks", respostas: CHEIO, esperar: ["Testes da manhã", "Varredura de dependências"] },
   { id: "metricas-cheio", rotulo: "Métricas · 14 dias", area: "metrics", respostas: CHEIO, esperar: ["Tokens por dia", "66%"] },
+  /*
+   * A foto cobra as três marcações que separam esta tela de uma lista comum: o
+   * selo de ação privilegiada, a pílula "negado" e o comando que o agente
+   * tentou rodar. Se a linha negada perder o destaque, o texto some junto.
+   */
+  { id: "auditoria-cheio", rotulo: "Auditoria · timeline", area: "audit", respostas: CHEIO, esperar: ["6 eventos no filtro", "Ferramenta negada", "git push origin main", "privilegiada", "negado"] },
   { id: "conversas-cheio", rotulo: "Conversas · com histórico", area: "chat", sessao: 31, respostas: CONVERSA, esperar: ["Corrigir o cálculo de ICMS ST", "Os 34 testes do módulo fiscal passam"] },
   /*
    * A barra esquerda com ramos aninhados. `esperar` cobra as três linhas da

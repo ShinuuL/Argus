@@ -7,6 +7,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   CalendarClock,
   ChartColumn,
+  ScrollText,
   GitPullRequestArrow,
   MessageSquare,
   Server,
@@ -27,6 +28,8 @@ export const TOP: { id: Area; label: string; icon: LucideIcon }[] = [
   { id: "metrics", label: "Métricas", icon: ChartColumn },
   { id: "terminal", label: "Terminal", icon: SquareTerminal },
   { id: "tasks", label: "Rotinas", icon: CalendarClock },
+  // Rolo de registro: a trilha é cronológica e se lê de cima para baixo.
+  { id: "audit", label: "Auditoria", icon: ScrollText },
 ];
 
 /** Ícone de cada área (o mesmo da barra), para a paleta Ctrl+K. */

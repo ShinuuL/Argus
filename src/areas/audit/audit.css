@@ -1,0 +1,208 @@
+/*
+ * Área Auditoria. A timeline é densa de propósito: a trilha se lê varrendo de
+ * cima para baixo atrás de uma linha vermelha, não lendo cada evento. Daí a
+ * grade fixa (hora · ponto · ação · alvo · selos) — com largura variável os
+ * olhos teriam de reencontrar a coluna a cada linha.
+ */
+
+.ad-acoes { display: flex; gap: 6px; align-items: center; }
+
+/* ------------------------------------------------------------- filtros */
+
+.ad-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ad-busca {
+  flex: 1 1 260px;
+  min-width: 180px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-2);
+  font-family: inherit;
+}
+.ad-busca::placeholder { color: var(--text-2); }
+.ad-busca:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.ad-sel {
+  height: 28px;
+  max-width: 180px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-2);
+  font-family: inherit;
+}
+.ad-sel:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+/* -------------------------------------------------------------- avisos */
+
+.ad-err, .ad-aviso, .ad-integra {
+  margin: 0;
+  padding: 9px 22px;
+  font-size: var(--fs-3);
+  line-height: 1.5;
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+}
+.ad-err { color: var(--err); background: var(--err-bg); }
+.ad-aviso { color: var(--text); background: var(--surface-2); }
+.ad-integra.ok { color: var(--text-2); background: var(--ok-bg); }
+.ad-integra.bad { color: var(--err); background: var(--err-bg); }
+.ad-integra svg { flex: none; align-self: center; }
+
+/* ------------------------------------------------------------ timeline */
+
+.ad-lista { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+
+.ad-dia {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 22px 5px;
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.ad-linha {
+  display: grid;
+  /* hora · ponto · ação · alvo (o que sobra) · selos */
+  grid-template-columns: 62px 10px minmax(150px, 230px) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 5px 22px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-2);
+  text-align: left;
+  cursor: pointer;
+}
+.ad-linha:hover { background: var(--surface); }
+.ad-linha.on { background: var(--selection); border-left-color: var(--accent); }
+.ad-linha.bad { border-left-color: var(--err); }
+.ad-linha:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.ad-h { color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+.ad-acao { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.ad-acao-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Selo de ação privilegiada (7.4, último indicador). Discreto: é marcação de
+ * categoria, não alarme — quem alarma é a borda vermelha da linha negada. */
+.ad-priv {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  line-height: 15px;
+}
+
+.ad-alvo {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-family: var(--mono, ui-monospace, "Cascadia Code", Consolas, monospace);
+  font-size: var(--fs-1);
+}
+
+.ad-meta { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.ad-tid { color: var(--text-2); font-variant-numeric: tabular-nums; font-size: var(--fs-1); }
+.ad-org { color: var(--text-2); font-size: var(--fs-1); min-width: 52px; text-align: right; }
+
+.ad-mais { display: flex; justify-content: center; padding: 12px; }
+
+/* --------------------------------------------------------- detalhe ao lado */
+
+.ad-det {
+  flex: none;
+  width: 340px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+.ad-det > header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.ad-det > header h2 { margin: 0; font-size: var(--fs-4); font-weight: 600; }
+
+.ad-det-corpo { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 20px; }
+.ad-det-corpo h3 {
+  margin: 16px 0 6px;
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.ad-det-corpo dl {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  font-size: var(--fs-2);
+}
+.ad-det-corpo dt { color: var(--text-2); }
+.ad-det-corpo dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.ad-det-acoes { margin-top: 12px; }
+
+.ad-json {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono, ui-monospace, "Cascadia Code", Consolas, monospace);
+  font-size: var(--fs-1);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ad-hash {
+  font-family: var(--mono, ui-monospace, "Cascadia Code", Consolas, monospace);
+  font-size: 10px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.ad-det-nota { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-1); line-height: 1.5; }
+
+/* Painel estreito: o detalhe vira uma faixa menor em vez de comer a timeline. */
+@media (max-width: 1100px) {
+  .ad-det { width: 280px; }
+  .ad-linha { grid-template-columns: 58px 10px minmax(120px, 180px) minmax(0, 1fr) auto; }
+}

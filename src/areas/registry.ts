@@ -14,6 +14,7 @@ import MetricsArea from "./metrics";
 import TasksArea from "./tasks";
 import SettingsArea from "./settings";
 import AgentsArea from "./agents";
+import AuditArea from "./audit";
 
 /** "chat" e "terminal" têm layout próprio e não entram aqui. */
 export const AREA_VIEWS: Partial<Record<Area, ComponentType>> = {
@@ -22,6 +23,7 @@ export const AREA_VIEWS: Partial<Record<Area, ComponentType>> = {
   devices: DevicesArea,
   metrics: MetricsArea,
   tasks: TasksArea,
+  audit: AuditArea,
   settings: SettingsArea,
   agents: AgentsArea,
 };
