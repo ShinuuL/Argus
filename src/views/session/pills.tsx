@@ -480,6 +480,12 @@ export interface ComposerOptionsProps {
   /** Modo de acesso da conversa (só com tarefa criada). */
   access?: AccessMode;
   onAccess?: (a: AccessMode) => void;
+  /**
+   * "Resumir a resposta": resposta final curta e didática. Ausente (conversa
+   * nova, ainda sem tarefa) esconde a seção — a opção é gravada por conversa.
+   */
+  brief?: boolean;
+  onBrief?: (on: boolean) => void;
   /** Seção "Agente" (esforço, teto de custo, reserva); `extraChanged` = quantas fogem do padrão. */
   extra?: React.ReactNode;
   extraChanged?: number;
@@ -506,7 +512,7 @@ const WORK_MODE_SHORT: Record<WorkMode, string> = {
   Direct: "Na própria pasta; vale na hora.",
 };
 
-export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditable, noGit, onMode, access = "normal", onAccess, extra, extraChanged = 0, extraSummary }: ComposerOptionsProps) {
+export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditable, noGit, onMode, access = "normal", onAccess, brief, onBrief, extra, extraChanged = 0, extraSummary }: ComposerOptionsProps) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const aw = useAutoWork(project, taskId);
@@ -516,11 +522,12 @@ export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditab
   }, []);
 
   const offMode = taskId == null && mode !== defaultMode;
-  const changed = (offMode ? 1 : 0) + (aw.on ? 1 : 0) + (access !== "normal" ? 1 : 0) + extraChanged;
+  const changed = (offMode ? 1 : 0) + (aw.on ? 1 : 0) + (access !== "normal" ? 1 : 0) + (brief ? 1 : 0) + extraChanged;
   const summary = [
     mode === "Isolated" ? "isolado" : "direto na pasta",
     access === "normal" ? "edições automáticas" : `acesso ${ACCESS_LABEL[access]}`,
     aw.on ? `auto-work${aw.progress || " ligado"}` : null,
+    brief ? "resposta resumida" : null,
     extraSummary || null,
   ]
     .filter(Boolean)
@@ -577,6 +584,30 @@ export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditab
             </p>
           )}
         </div>
+        )}
+        {/*
+          * Seção própria, e não um campo da seção "Agente": a seção "Agente" só
+          * aparece no claude (esforço, teto, reserva são opções da CLI dele), e
+          * resumir a resposta é instrução no pedido — funciona em qualquer
+          * provedor.
+          */}
+        {onBrief && (
+          <div className="pop-sec">
+            <div className="pop-title">Resposta do agente</div>
+            <div className="pop-row">
+              <label
+                className="pop-switch"
+                title={
+                  "Pede ao agente que termine o turno em no máximo seis linhas, escrevendo para quem não acompanhou o passo a passo. " +
+                  "É instrução no pedido, não reescrita do texto pronto: não custa chamada, não atrasa o turno e não mexe em número nem em caminho de arquivo. " +
+                  "Vale a partir do próximo turno."
+                }
+              >
+                <input type="checkbox" checked={!!brief} onChange={(e) => onBrief(e.target.checked)} />
+                <span>{brief ? "Resumida: até seis linhas" : "Do tamanho que o agente achar"}</span>
+              </label>
+            </div>
+          </div>
         )}
         {extra && (
           <div className="pop-sec">

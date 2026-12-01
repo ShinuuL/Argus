@@ -414,6 +414,18 @@ pub async fn task_set_effort(ctx: State<'_, AppCtx>, id: TaskId, effort: Option<
     ctx.orch.set_effort(id, effort.as_deref()).map_err(err)
 }
 
+/// "Resumir a resposta" está ligado nesta conversa?
+#[tauri::command]
+pub async fn task_brief(ctx: State<'_, AppCtx>, id: TaskId) -> Result<bool, String> {
+    Ok(ctx.orch.brief(id))
+}
+
+/// Liga/desliga a resposta final curta e didática; vale no próximo turno.
+#[tauri::command]
+pub async fn task_set_brief(ctx: State<'_, AppCtx>, id: TaskId, on: bool) -> Result<(), String> {
+    ctx.orch.set_brief(id, on).map_err(err)
+}
+
 /// Lista de tarefas do usuário na conversa.
 #[tauri::command]
 pub async fn task_todos(ctx: State<'_, AppCtx>, id: TaskId) -> Result<Vec<argus_core::agents::todos::Todo>, String> {

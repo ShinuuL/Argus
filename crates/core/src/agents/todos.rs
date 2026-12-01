@@ -48,6 +48,11 @@ pub fn effort_key(id: u64) -> String {
     format!("task.effort.{id}")
 }
 
+/// Chave em `settings` do "Resumir a resposta" da conversa (ausente = desligado).
+pub fn brief_key(id: u64) -> String {
+    format!("task.brief.{id}")
+}
+
 /// Limpa a lista: sem itens vazios, texto aparado, no máximo 50 itens de 300 caracteres.
 pub fn normalize(list: Vec<Todo>) -> Vec<Todo> {
     list.into_iter()

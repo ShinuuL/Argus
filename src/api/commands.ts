@@ -289,6 +289,10 @@ export const tasksArchive = (ids: TaskId[], archived: boolean): Promise<number> 
   invoke("tasks_archive", { ids, archived });
 export const taskEffort = (id: TaskId): Promise<Effort | null> => invoke("task_effort", { id });
 export const taskSetEffort = (id: TaskId, effort: Effort | null): Promise<void> => invoke("task_set_effort", { id, effort });
+
+/** "Resumir a resposta" da conversa: resposta final curta e didática. */
+export const taskBrief = (id: TaskId): Promise<boolean> => invoke("task_brief", { id });
+export const taskSetBrief = (id: TaskId, on: boolean): Promise<void> => invoke("task_set_brief", { id, on });
 export const taskTodos = (id: TaskId): Promise<Todo[]> => invoke("task_todos", { id });
 export const taskSetTodos = (id: TaskId, todos: Todo[]): Promise<Todo[]> => invoke("task_set_todos", { id, todos });
 

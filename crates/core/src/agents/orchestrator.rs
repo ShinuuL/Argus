@@ -176,7 +176,22 @@ pub const ASK_NOTE: &str = "Quando precisar que o usuário escolha entre opçõe
 /// Aviso de sistema completo: isolamento (se for o caso), preferências e memória
 /// (`crate::memory::note`) e o aviso de perguntas com opções. Só depende do modo e
 /// de caminhos, então não muda entre turnos.
-pub fn compose_note(mode: WorkMode, project: &Path, memory: Option<&str>) -> String {
+/// Resposta final curta e didática, ligada por conversa ("Resumir a resposta").
+///
+/// É instrução, e não reescrita do texto pronto: pedir ao agente que já escreva
+/// assim não custa chamada nenhuma, não atrasa o turno, vale para todos os
+/// provedores e — o que mais importa — não mexe em número, caminho de arquivo
+/// nem comando, que é justamente o que uma reescrita posterior erraria.
+///
+/// Texto fixo, como o resto do aviso (cache).
+pub const BRIEF_NOTE: &str = "Responda no fim do turno em no máximo seis linhas, escrevendo para quem não acompanhou o passo a passo: \
+o que mudou, por que, e o que a pessoa precisa fazer ou decidir agora. \
+Comece pelo resultado, não pela narrativa do que você tentou. \
+Não repita o que já aparece nos passos do turno, não liste arquivo por arquivo e não descreva o que não mudou. \
+Número, caminho de arquivo, comando e mensagem de erro vão literais, sem encurtar — é o resto que encurta. \
+Se não couber em seis linhas, corte conteúdo em vez de espremer as frases.";
+
+pub fn compose_note(mode: WorkMode, project: &Path, memory: Option<&str>, brief: bool) -> String {
     let mut parts = vec![];
     if mode == WorkMode::Isolated {
         parts.push(isolation_note(project));
@@ -187,6 +202,9 @@ pub fn compose_note(mode: WorkMode, project: &Path, memory: Option<&str>) -> Str
     parts.push(ASK_NOTE.to_string());
     parts.push(SHELL_NOTE.to_string());
     parts.push(AUTO_NOTE.to_string());
+    if brief {
+        parts.push(BRIEF_NOTE.to_string());
+    }
     parts.join(" ")
 }
 
@@ -1049,7 +1067,12 @@ impl Orchestrator {
             model: t.model.clone(),
             // Texto fixo (não muda entre turnos, para não regravar o cache).
             system_note: Some({
-                let note = compose_note(t.mode, &t.project, crate::memory::for_project(&t.project).map(|m| m.0).as_deref());
+                let note = compose_note(
+                    t.mode,
+                    &t.project,
+                    crate::memory::for_project(&t.project).map(|m| m.0).as_deref(),
+                    self.brief(t.id),
+                );
                 if t.access == crate::permissions::AccessMode::Plan { format!("{PLAN_NOTE} {note}") } else { note }
             }),
             access: t.access,
@@ -1171,6 +1194,24 @@ impl Orchestrator {
     pub fn effort(&self, id: TaskId) -> Option<String> {
         let db = self.inner.db.as_ref()?;
         db.get_setting(&super::todos::effort_key(id)).ok().flatten().filter(|e| super::todos::valid_effort(e))
+    }
+
+    /// "Resumir a resposta" está ligado nesta conversa?
+    pub fn brief(&self, id: TaskId) -> bool {
+        self.inner
+            .db
+            .as_ref()
+            .is_some_and(|db| db.get_setting(&super::todos::brief_key(id)).ok().flatten().is_some())
+    }
+
+    /// Liga ou desliga o resumo da resposta final. Vale a partir do próximo
+    /// turno: o aviso de sistema é texto fixo, montado quando o turno começa.
+    pub fn set_brief(&self, id: TaskId, on: bool) -> Result<(), OrchestratorError> {
+        self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
+        if let Some(db) = &self.inner.db {
+            db.set_setting(&super::todos::brief_key(id), on.then_some("1"))?;
+        }
+        Ok(())
     }
 
     /// Troca o esforço; vale a partir do próximo turno. `None` = padrão da CLI.
@@ -4660,14 +4701,19 @@ mod tests {
         let proj = root.join("proj");
         crate::memory::ensure(root).unwrap();
         let mem = crate::memory::note(root, &proj).unwrap();
-        let iso = compose_note(WorkMode::Isolated, &proj, Some(&mem));
+        let iso = compose_note(WorkMode::Isolated, &proj, Some(&mem), false);
         assert!(iso.starts_with(&isolation_note(&proj)) && iso.ends_with(AUTO_NOTE) && iso.contains(&mem), "{iso}");
-        let direct = compose_note(WorkMode::Direct, &proj, Some(&mem));
+        let direct = compose_note(WorkMode::Direct, &proj, Some(&mem), false);
         assert_eq!(direct, format!("{mem} {ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
         assert!(direct.contains("Preferencias.md") && direct.contains("Memoria.md"));
         assert!(!iso.contains('\n') && !iso.contains('"'));
-        assert_eq!(compose_note(WorkMode::Isolated, &proj, Some(&mem)), iso, "estável entre turnos");
-        assert_eq!(compose_note(WorkMode::Direct, &proj, None), format!("{ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
+        assert_eq!(compose_note(WorkMode::Isolated, &proj, Some(&mem), false), iso, "estável entre turnos");
+        assert_eq!(compose_note(WorkMode::Direct, &proj, None, false), format!("{ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
+        // "Resumir a resposta" entra no fim e nao mexe no resto: o aviso e texto
+        // fixo entre turnos, e alteracao no meio regravaria o cache.
+        let curto = compose_note(WorkMode::Direct, &proj, None, true);
+        assert_eq!(curto, format!("{ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE} {BRIEF_NOTE}"));
+        assert!(!curto.contains('\n') && !curto.contains('"'));
         // Orientação de economia de contexto (texto fixo: o aviso é o mesmo a cada turno).
         assert!(SHELL_NOTE.contains("git status -s") && SHELL_NOTE.contains("offset e limit"));
     }

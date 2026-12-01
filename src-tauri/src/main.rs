@@ -141,6 +141,8 @@ fn main() {
             agents::task_limits,
             agents::task_set_limits,
             agents::task_set_effort,
+            agents::task_brief,
+            agents::task_set_brief,
             agents::task_todos,
             agents::task_set_todos,
             agents::task_set_access,

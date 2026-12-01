@@ -463,6 +463,31 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
       alive = false;
     };
   }, [taskId]);
+  /** "Resumir a resposta": resposta final curta e didática, por conversa. */
+  const [brief, setBrief] = useState(false);
+  useEffect(() => {
+    setBrief(false);
+    if (taskId == null) return;
+    let alive = true;
+    api.taskBrief(taskId).then(
+      (b) => alive && setBrief(b),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [taskId]);
+  const changeBrief = async (on: boolean) => {
+    if (taskId == null) return;
+    setBrief(on);
+    try {
+      await api.taskSetBrief(taskId, on);
+      setError(null);
+    } catch (err) {
+      setBrief(!on);
+      setError(errorMessage(err));
+    }
+  };
   /** Teto de custo por turno e modelo reserva (só na conversa já criada). */
   const [limits, setLimits] = useState<Limits>({ max_budget_usd: null, fallback_model: null });
   useEffect(() => {
@@ -991,6 +1016,8 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         )
       )}
       <ComposerOptions
+        brief={taskId == null ? undefined : brief}
+        onBrief={taskId == null || closed ? undefined : (on) => void changeBrief(on)}
         extra={(task?.provider ?? providerId) === "claude" ? agentFields : undefined}
         extraChanged={agentChanged}
         extraSummary={agentSummary}
