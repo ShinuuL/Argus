@@ -579,6 +579,32 @@ fn subagent_stats(id: &str, v: &Value) -> Option<AgentEvent> {
     Some(AgentEvent::SubagentStats { id: id.to_string(), duration_ms, tokens, tool_uses })
 }
 
+/// O relatório do subagente quando ele veio pelo *hand-back*, não embutido.
+///
+/// A partir da CLI 2.1.332 um subagente pode devolver o relatório por um canal
+/// próprio: o `tool_result` do `Agent` deixa de trazer o texto e vira um
+/// ponteiro — *"This agent's report was delivered to you as a message from
+/// `<id>` (its SubagentHandback call). Read it there; it is not repeated
+/// here."* O relatório fica em `tool_use_result.handbackReport.text`, e
+/// `handback` marca o modo (`"send"`).
+///
+/// Sem isto o Argus gravava o ponteiro como se fosse o resultado: a conversa
+/// ficava com "leia noutro lugar" no lugar do trabalho do subagente, e não
+/// havia outro lugar na tela. Diagnosticado em 01/12/2026 com o transcript
+/// `TK-77888-sessao-46baf350` na mão (entrypoint `sdk-cli`, versão 2.1.332 —
+/// o mesmo modo que o Argus usa).
+fn handback_report(v: &Value) -> String {
+    let r = v.get("handbackReport").or_else(|| v.get("handback_report"));
+    match r {
+        // `{ "text": "…" }` é a forma vista no transcript real.
+        Some(Value::Object(_)) => content_text(r.and_then(|r| r.get("text"))),
+        // Tolera o texto solto e a lista de blocos, que é como o resto do
+        // protocolo costuma entregar conteúdo.
+        Some(v @ (Value::String(_) | Value::Array(_))) => content_text(Some(v)),
+        _ => String::new(),
+    }
+}
+
 /// Parser com estado do stream-json do claude.
 ///
 /// Formato conferido numa execução real (claude 2.1.220, fixture
@@ -798,7 +824,13 @@ impl StreamParser {
                         evs.push(stats);
                     }
                     let is_error = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                    let mut result = content_text(tur.and_then(|t| t.get("content")));
+                    // O hand-back vem primeiro: quando ele existe, o `content` e
+                    // o bloco trazem só o ponteiro ("leia noutro lugar"), e
+                    // gravar isso perderia o trabalho inteiro do subagente.
+                    let mut result = tur.map(handback_report).unwrap_or_default();
+                    if result.is_empty() {
+                        result = content_text(tur.and_then(|t| t.get("content")));
+                    }
                     if result.is_empty() {
                         result = content_text(block.get("content"));
                     }
@@ -1559,6 +1591,57 @@ mod tests {
     const N_PROMPT: &str = r#"{"type":"user","message":{"content":[{"type":"text","text":"p2"}]},"parent_tool_use_id":"tB"}"#;
     const N_B_END: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tB","is_error":true,"content":"falhou"}]},"parent_tool_use_id":"tA"}"#;
     const N_A_END: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tA","content":[{"type":"text","text":"ok"},{"type":"text","text":"agentId: x"}]}]},"parent_tool_use_id":null,"tool_use_result":{"status":"completed","content":[{"type":"text","text":"ok"}]}}"#;
+
+    #[test]
+    /// Hand-back: o `tool_result` traz só o ponteiro e o relatório vem em
+    /// `tool_use_result.handbackReport.text`.
+    ///
+    /// A linha do fixture é real (transcript `TK-77888-sessao-46baf350`,
+    /// entrypoint `sdk-cli`, claude 2.1.332 — o mesmo modo que o Argus usa),
+    /// com o relatório encurtado para não guardar conteúdo de cliente.
+    #[test]
+    fn handback_entrega_o_relatorio_e_nao_o_ponteiro() {
+        let linha = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("claude_handback.jsonl"),
+        )
+        .unwrap();
+        let mut p = StreamParser::new();
+        // O subagente precisa estar aberto para o fim dele ser reconhecido.
+        p.open.insert("toolu_01FenaBRkjt6LR7VHrNkRLSS".into(), false);
+        let evs = p.parse(linha.trim());
+        let fim = evs
+            .iter()
+            .find_map(|e| match e {
+                AgentEvent::SubagentEnd { id, ok, result } => Some((id, ok, result)),
+                _ => None,
+            })
+            .expect("o fim do subagente tem de sair");
+        assert_eq!(fim.0, "toolu_01FenaBRkjt6LR7VHrNkRLSS");
+        assert!(*fim.1, "status completed");
+        assert!(fim.2.starts_with("Cenário TK-77888"), "o relatório, não o ponteiro: {:?}", &fim.2[..60.min(fim.2.len())]);
+        assert!(
+            !fim.2.contains("it is not repeated here"),
+            "o ponteiro não pode sobrar no lugar do trabalho do subagente"
+        );
+        // Os números do subagente continuam saindo.
+        assert!(evs.iter().any(|e| matches!(e, AgentEvent::SubagentStats { tokens: Some(t), .. } if *t > 0)));
+    }
+
+    /// Sem hand-back nada muda: o resultado continua vindo do `content`. É o
+    /// caminho da CLI 2.1.220, que ainda embute o relatório.
+    #[test]
+    fn sem_handback_o_resultado_vem_do_content_como_antes() {
+        assert_eq!(handback_report(&serde_json::json!({ "status": "completed" })), "");
+        assert_eq!(handback_report(&serde_json::json!({ "handbackReport": { "text": "oi" } })), "oi");
+        // Formas toleradas: texto solto e lista de blocos.
+        assert_eq!(handback_report(&serde_json::json!({ "handbackReport": "solto" })), "solto");
+        assert_eq!(
+            handback_report(&serde_json::json!({ "handbackReport": [{ "type": "text", "text": "em bloco" }] })),
+            "em bloco"
+        );
+        // Snake_case, caso a CLI mude de convenção.
+        assert_eq!(handback_report(&serde_json::json!({ "handback_report": { "text": "x" } })), "x");
+    }
 
     #[test]
     fn nested_subagents() {
