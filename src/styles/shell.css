@@ -54,9 +54,24 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 0.8; 
 .pj-title { flex: none; display: flex; align-items: center; height: var(--tab-height); padding-left: var(--title-lead-w); }
 .pj-title-name { pointer-events: none; font-size: var(--fs-2); font-weight: 600; color: var(--text-2); }
 .rp-title { flex: none; height: var(--tab-height); background: var(--bg-tabs); border-bottom: 1px solid var(--border); }
-.sh-main.no-left .wb-groups > .wb-group:first-child > .wb-tabs { padding-left: var(--title-lead-w); }
-.sh-main:not(.rp-open) .wb-row > .wb-group:last-child > .wb-tabs,
-.sh-main:not(.rp-open) .wb-col > .wb-group:first-child > .wb-tabs { padding-right: var(--title-ctl-w); }
+/*
+ * Aqui ficavam dois recuos que reservavam espaço, na própria faixa de abas,
+ * para os botões da janela e para o nome do projeto — de quando a faixa de
+ * abas **era** a linha de título.
+ *
+ * Eles já não deviam existir: os botões da janela foram para a `.tb`, e a
+ * linha 218 (`.sh-chat .wb-tabs { padding-right: 0 }`) foi escrita para
+ * desligá-los. Só que não desligava: `.sh-main:not(.rp-open) .wb-row >
+ * .wb-group:last-child > .wb-tabs` pesa (0,6,0) contra os (0,2,0) de
+ * `.sh-chat .wb-tabs`, então a regra velha continuou ganhando — calada, porque
+ * o sintoma (212px de sobra) parece espaço de layout, não resto de código.
+ *
+ * O efeito visível: ao dividir a tela em duas colunas, o grupo da direita
+ * perdia `--title-ctl-w` (212px) da faixa de abas e os botões +, dividir e ⋯
+ * paravam longe da borda, com um vazio à direita deles. `.sh-main` nem recebe
+ * as classes `no-left` e `rp-open` (ver Shell.tsx), então a primeira regra
+ * nunca casava e a segunda casava sempre.
+ */
 
 /* ---------- Corpo ---------- */
 .sh-main { flex: 1; min-height: 0; display: flex; position: relative; }
@@ -213,9 +228,10 @@ button.df-file:hover { background: var(--bg-hover); }
 
 .sh-chat { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--page); }
 .sh-chat[hidden] { display: none; }
-/* Os botões da janela agora ficam na .tb: sem recuo nas faixas de abas nem linhas de título falsas. */
+/* Os botões da janela ficam na .tb: sem linha de título falsa. (O recuo que
+   esta regra tentava cancelar foi removido na origem; ver o comentário acima
+   da seção "Corpo".) */
 .sh-chat .pj-title { display: none; }
-.sh-chat .wb-tabs { padding-left: 0; padding-right: 0; }
 /* Área Terminal: o painel inferior ocupa tudo. */
 .sh-chat.term-full .wb-area { display: none; }
 .sh-chat.term-full .bottom, .sh-chat.term-full .bottom.collapsed { display: flex; flex: 1; height: auto; border-top: 0; }

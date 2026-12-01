@@ -104,14 +104,30 @@ function useRepos(projects: Path[], enabled: boolean) {
     let alive = true;
     setFaltam(pendentes.length);
     (async () => {
-      // Um por vez: cada consulta chama o `gh`, e várias em paralelo travam a rede.
-      for (const p of pendentes) {
-        const r = await connectionsRepo(p).catch((e) => errorMessage(e));
-        if (!alive) return;
-        cache.current = { ...cache.current, [p]: r };
-        setRepos(cache.current);
-        setFaltam((n) => n - 1);
-      }
+      /*
+       * Quatro de cada vez.
+       *
+       * Era uma de cada vez, com a justificativa de que "várias em paralelo
+       * travam a rede". A justificativa valia quando cada projeto custava duas
+       * chamadas ao `gh` e todos os projetos eram consultados; hoje o lado
+       * Rust descarta sem rede quem não tem remoto do GitHub e só pede a lista
+       * de PRs de quem tem PR aberto, então a fila ficou curta o bastante para
+       * quatro frentes não afogarem nada. Quatro e não "todos": catorze
+       * processos `gh` ao mesmo tempo é o que trava de verdade.
+       */
+      const fila = [...pendentes];
+      const trabalhar = async () => {
+        for (;;) {
+          const p = fila.shift();
+          if (p == null || !alive) return;
+          const r = await connectionsRepo(p).catch((e) => errorMessage(e));
+          if (!alive) return;
+          cache.current = { ...cache.current, [p]: r };
+          setRepos(cache.current);
+          setFaltam((n) => n - 1);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, fila.length) }, trabalhar));
     })();
     return () => {
       alive = false;
@@ -153,26 +169,126 @@ function useConnections() {
   return { list, error, consultando, refresh };
 }
 
-/** Uma linha do painel de conexões, igual na aba e no estado vazio. */
-function ConnRow({ c }: { c: Connection }) {
+/**
+ * O estado de uma conexão, nomeado.
+ *
+ * Era uma frase montada com ifs aninhados, e por isso "não instalada" e "não
+ * conectada" saíam parecidas na tela sendo problemas **diferentes**: uma se
+ * resolve instalando um programa, a outra num terminal, em dez segundos. Com
+ * os estados separados cada um pode ter a sua ação — e deixa de existir o
+ * "Fazer login" que não aparece porque o programa não está lá, sem dizer isso.
+ */
+type ConnState = "conectada" | "desconectada" | "ausente" | "indefinida";
+
+function connState(c: Connection): ConnState {
+  if (!c.installed) return "ausente";
+  if (c.error) return "indefinida";
+  return c.logged_in ? "conectada" : "desconectada";
+}
+
+const CONN_TONE: Record<ConnState, Tone | undefined> = {
+  conectada: "ok",
+  desconectada: "warn",
+  ausente: undefined,
+  indefinida: "bad",
+};
+
+const CONN_LABEL: Record<ConnState, string> = {
+  conectada: "conectada",
+  desconectada: "instalada, sem login",
+  ausente: "não instalada",
+  indefinida: "não deu para verificar",
+};
+
+/**
+ * Onde instalar cada CLI, e o que o Argus usa dela.
+ *
+ * O "para quê" não é enfeite: sem ele a tela pede quatro logins sem dizer o
+ * que cada um destrava, e a resposta honesta para três deles hoje é "nada
+ * ainda" — só o `gh` é lido em algum lugar da interface.
+ */
+const CONN_INFO: Record<string, { instalar: string; usa: string }> = {
+  gh: {
+    instalar: "winget install GitHub.cli",
+    usa: "Repositório, branch padrão e PRs abertos das abas Repositórios e Pull requests.",
+  },
+  gcloud: {
+    instalar: "https://cloud.google.com/sdk/docs/install",
+    usa: "Ainda nada na interface: o Argus só confere o login.",
+  },
+  firebase: {
+    instalar: "npm i -g firebase-tools",
+    usa: "Ainda nada na interface: o Argus só confere o login.",
+  },
+  vercel: {
+    instalar: "npm i -g vercel",
+    usa: "Ainda nada na interface: o Argus só confere o login.",
+  },
+};
+
+/** Cartão de um serviço: estado, conta, o que o Argus usa e a saída dali. */
+function ConnCard({ c }: { c: Connection }) {
+  const st = connState(c);
+  const info = CONN_INFO[c.id];
   return (
-    <div className="gt-conn">
-      <StatusDot tone={c.logged_in ? "ok" : c.installed ? "warn" : undefined} />
-      <b>{c.label}</b>
-      <span className="ui-mut ui-sm gt-grow">
-        {!c.installed
-          ? "não instalada"
-          : c.error
-            ? `não verificado (${c.error})`
-            : c.logged_in
-              ? `conectado${c.account ? ` como ${c.account}` : ""}`
-              : "não conectado"}
-      </span>
-      {c.installed && !c.logged_in && (
-        <Btn small variant="ghost" onClick={() => useWorkbench.getState().openTerminal({ title: `login ${c.id}`, command: c.login })}>
-          Fazer login
-        </Btn>
-      )}
+    <div className="gt-conn-card">
+      <div className="gt-conn-head">
+        <StatusDot tone={CONN_TONE[st]} />
+        <b className="gt-grow">{c.label}</b>
+        <Chip tone={CONN_TONE[st]}>{CONN_LABEL[st]}</Chip>
+      </div>
+      <div className="gt-conn-acc">
+        {st === "conectada" ? (
+          c.account ? (
+            <>
+              como <span className="ui-mono">{c.account}</span>
+            </>
+          ) : (
+            "login ativo (a CLI não informa a conta)"
+          )
+        ) : st === "indefinida" ? (
+          <span className="gt-err-in">{c.error}</span>
+        ) : st === "ausente" ? (
+          <>
+            instale com <span className="ui-mono">{info?.instalar ?? c.id}</span>
+          </>
+        ) : (
+          "a CLI está na máquina; falta o login dela"
+        )}
+      </div>
+      {info && <div className="ui-mut ui-sm">{info.usa}</div>}
+      <div className="gt-conn-foot">
+        {st === "desconectada" && (
+          <Btn small onClick={() => useWorkbench.getState().openTerminal({ title: `login ${c.id}`, command: c.login })}>
+            Fazer login
+          </Btn>
+        )}
+        {st === "conectada" && (
+          <Btn
+            small
+            variant="ghost"
+            title="Abre a CLI no terminal embutido para trocar de conta ou sair"
+            onClick={() => useWorkbench.getState().openTerminal({ title: `login ${c.id}`, command: c.login })}
+          >
+            Trocar de conta
+          </Btn>
+        )}
+        {st === "ausente" && info?.instalar.startsWith("http") && (
+          <Btn small variant="ghost" onClick={() => void api.systemOpenUrl(info.instalar)}>
+            Abrir a página de instalação
+          </Btn>
+        )}
+        {st === "indefinida" && (
+          <Btn
+            small
+            variant="ghost"
+            onClick={() => useWorkbench.getState().openTerminal({ title: c.id, command: c.login })}
+            title="Roda o comando no terminal embutido para ver o erro inteiro"
+          >
+            Ver no terminal
+          </Btn>
+        )}
+      </div>
     </div>
   );
 }
@@ -474,21 +590,37 @@ export default function GitArea() {
             )}
 
             {tab === "conns" && (
-              <div className="ui-card">
-                <div className="ui-card-h">Login das CLIs</div>
-                <p className="ui-mut ui-sm gt-hint">
-                  O Argus lê os repositórios, os PRs e os deploys pelas CLIs já instaladas na máquina
-                  — nunca guarda token. Uma CLI desconectada é o motivo de a coluna GitHub aparecer
-                  vazia em Repositórios.
+              <>
+                <p className="ui-desc gt-hint">
+                  O Argus pergunta a cada CLI se ela está na máquina e se tem login — e é só isso
+                  que ele lê. Nenhuma credencial passa por aqui: o que a CLI responder com a
+                  palavra "token" é descartado antes de qualquer leitura.
                 </p>
                 {conns.error && <p className="gt-err-in ui-sm">{conns.error}</p>}
                 {conns.list === null && !conns.error && <p className="ui-mut ui-sm">Consultando as CLIs…</p>}
-                <div className="gt-conns">
+                <div className="gt-conn-grid">
                   {conns.list?.map((c) => (
-                    <ConnRow key={c.id} c={c} />
+                    <ConnCard key={c.id} c={c} />
                   ))}
                 </div>
-              </div>
+                {/*
+                  * Login direto (OAuth) ainda não existe, e dizer isso aqui é melhor do que
+                  * deixar o usuário procurar o botão. A regra que impedia mudou em 30/11
+                  * (ver "Cofre de credenciais" no PROXIMOS_PASSOS.md); o que falta agora é o
+                  * cofre, não a permissão.
+                  */}
+                <div className="ui-card">
+                  <div className="ui-card-h">Entrar com Google ou GitHub</div>
+                  <p className="ui-desc">
+                    Ainda não dá. Até 30/11 a regra do projeto proibia o Argus de guardar
+                    credencial, e por isso toda conexão passa por uma CLI que faz o próprio login.
+                    A regra mudou: o caminho agora é o cofre (chave no keyring do Windows, o
+                    agente nunca vê o segredo), e com ele entram o OAuth do Google e do GitHub —
+                    e os serviços que não têm CLI nenhuma, por MCP.
+                  </p>
+                  <p className="ui-mut ui-sm">Desenho e ordem em PROXIMOS_PASSOS.md › Cofre de credenciais.</p>
+                </div>
+              </>
             )}
           </div>
         )}

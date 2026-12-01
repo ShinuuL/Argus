@@ -219,8 +219,12 @@ pub struct RepoInfo {
     pub pull_requests: Vec<PullRequest>,
 }
 
-/// Interpreta `gh repo view --json nameWithOwner,url,defaultBranchRef`.
-pub fn parse_repo_view(json: &str) -> Option<(String, String, Option<String>)> {
+/// Interpreta `gh repo view --json nameWithOwner,url,defaultBranchRef,pullRequests`.
+///
+/// O último campo devolve só `{"totalCount": N}` — não a lista. Mesmo assim ele
+/// paga o que custa: com `N == 0` dá para **não** chamar o `gh pr list`, e zero
+/// PR aberto é o caso comum.
+pub fn parse_repo_view(json: &str) -> Option<(String, String, Option<String>, u64)> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let name = v.get("nameWithOwner")?.as_str()?.to_string();
     let url = v.get("url")?.as_str()?.to_string();
@@ -230,24 +234,62 @@ pub fn parse_repo_view(json: &str) -> Option<(String, String, Option<String>)> {
         .and_then(|n| n.as_str())
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    Some((name, url, branch))
+    let prs = v
+        .get("pullRequests")
+        .and_then(|p| p.get("totalCount"))
+        .and_then(serde_json::Value::as_u64)
+        // Campo ausente (versão antiga do gh): não dá para afirmar que é zero,
+        // então vale perguntar. Errar para o lado de uma chamada a mais.
+        .unwrap_or(u64::MAX);
+    Some((name, url, branch, prs))
+}
+
+/// O remoto `origin` é do GitHub? Lido do git local, sem rede e sem `gh`.
+///
+/// É a economia que mais rende na varredura da pasta raiz: numa pasta com
+/// catorze projetos, os que não são do GitHub (ou nem têm remoto) deixam de
+/// custar uma chamada de rede de ~700 ms cada e passam a custar os ~10 ms de
+/// um `git remote get-url`.
+pub fn is_github_remote(project: &Path) -> bool {
+    let Some(git) = which_bin("git") else {
+        // Sem git para perguntar, siga o caminho antigo e deixe o `gh` decidir.
+        return true;
+    };
+    match run(&git, &["remote", "get-url", "origin"], Some(project)) {
+        Ok(o) if o.ok => {
+            let url = o.stdout.to_ascii_lowercase();
+            url.contains("github.com") || url.contains("github:")
+        }
+        // Projeto sem `origin` não tem repositório remoto para mostrar.
+        Ok(_) => false,
+        Err(_) => true,
+    }
 }
 
 /// Cartão do repositório GitHub do projeto (None se não for repo do GitHub).
 pub fn repo_info(project: &Path) -> Result<Option<RepoInfo>, String> {
+    // Pergunta barata primeiro: sem remoto do GitHub, nenhuma chamada de rede.
+    if !is_github_remote(project) {
+        return Ok(None);
+    }
     let exe: PathBuf = which_bin("gh").ok_or("A CLI gh não está instalada.")?;
-    let view = run(&exe, &["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef"], Some(project))?;
+    let view = run(&exe, &["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef,pullRequests"], Some(project))?;
     if !view.ok {
         return Ok(None);
     }
-    let Some((name_with_owner, url, default_branch)) = parse_repo_view(&view.stdout) else {
+    let Some((name_with_owner, url, default_branch, abertos)) = parse_repo_view(&view.stdout) else {
         return Ok(None);
     };
-    let pull_requests = run(&exe, &["pr", "list", "--state", "open", "--json", "number,title", "--limit", "5"], Some(project))
-        .ok()
-        .filter(|o| o.ok)
-        .and_then(|o| serde_json::from_str::<Vec<PullRequest>>(&o.stdout).ok())
-        .unwrap_or_default();
+    // Zero PR aberto já veio no `repo view`: a segunda chamada não tem o que buscar.
+    let pull_requests = if abertos == 0 {
+        Vec::new()
+    } else {
+        run(&exe, &["pr", "list", "--state", "open", "--json", "number,title", "--limit", "5"], Some(project))
+            .ok()
+            .filter(|o| o.ok)
+            .and_then(|o| serde_json::from_str::<Vec<PullRequest>>(&o.stdout).ok())
+            .unwrap_or_default()
+    };
     Ok(Some(RepoInfo { name_with_owner, url, default_branch, pull_requests }))
 }
 
@@ -291,9 +333,26 @@ mod tests {
 
     #[test]
     fn repo_view() {
-        let j = r#"{"defaultBranchRef":{"name":"main"},"nameWithOwner":"org/app","url":"https://github.com/org/app"}"#;
-        assert_eq!(parse_repo_view(j), Some(("org/app".into(), "https://github.com/org/app".into(), Some("main".into()))));
+        let j = r#"{"defaultBranchRef":{"name":"main"},"nameWithOwner":"org/app","url":"https://github.com/org/app","pullRequests":{"totalCount":2}}"#;
+        assert_eq!(
+            parse_repo_view(j),
+            Some(("org/app".into(), "https://github.com/org/app".into(), Some("main".into()), 2))
+        );
         let prs: Vec<PullRequest> = serde_json::from_str(r#"[{"number":3,"title":"Fix"}]"#).unwrap();
         assert_eq!(prs[0].number, 3);
+    }
+
+    #[test]
+    fn repo_view_sem_contagem_manda_perguntar() {
+        // `gh` antigo não devolve `pullRequests`: na dúvida, vale a chamada a
+        // mais. Zero aqui faria o Argus afirmar "nenhum PR" sem ter olhado.
+        let j = r#"{"defaultBranchRef":{"name":"main"},"nameWithOwner":"org/app","url":"https://github.com/org/app"}"#;
+        assert_eq!(parse_repo_view(j).unwrap().3, u64::MAX);
+    }
+
+    #[test]
+    fn repo_view_zero_pr() {
+        let j = r#"{"nameWithOwner":"org/app","url":"u","pullRequests":{"totalCount":0}}"#;
+        assert_eq!(parse_repo_view(j).unwrap().3, 0);
     }
 }
