@@ -20,7 +20,6 @@ const PORTA = process.env.ARGUS_PONTE && /^\d+$/.test(process.env.ARGUS_PONTE) ?
  */
 const AREAS = [
   ["chat", "Conversas"],
-  ["home", "Início"],
   ["git", "Git"],
   ["servers", "Servidores"],
   ["devices", "Dispositivos"],

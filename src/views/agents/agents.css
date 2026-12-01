@@ -5,8 +5,8 @@
 .ag-card > .ic { color: var(--text-2); flex: none; }
 .ag-card-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 120px; }
 .ag-card-note { flex-basis: 100%; }
-.ag-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.ag-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2); white-space: nowrap; }
 .ag-status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .ag-status.muted { opacity: 1; color: var(--text-2); }
-.ag-relogin { background: none; border-color: var(--border); color: var(--text-2); font-size: 12px; padding: 3px 10px; }
+.ag-relogin { background: none; border-color: var(--border); color: var(--text-2); font-size: var(--fs-2); padding: 3px 10px; }
 .ag-view button .ic { vertical-align: -2px; margin-right: 4px; }

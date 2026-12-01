@@ -47,7 +47,7 @@
 
 .argo-bubble {
   position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 60; min-width: 250px; padding: 8px 10px;
-  display: flex; flex-direction: column; gap: 3px; font-size: 12px; line-height: 1.5; white-space: nowrap;
+  display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-2); line-height: 1.5; white-space: nowrap;
   background: var(--bg-panel); color: var(--text); border: 1px solid var(--border-control); border-radius: var(--radius-lg);
   box-shadow: 0 4px 14px var(--shadow);
 }
@@ -69,13 +69,13 @@
 .pet-hero { display: flex; align-items: center; gap: var(--space-5); height: auto; padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg-panel); }
 .pet-hero .argo-svg { flex: none; }
 .pet-hero-text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.pet-mood { margin: 0; font-size: 21px; font-weight: 600; color: var(--text-strong); }
+.pet-mood { margin: 0; font-size: var(--fs-6); font-weight: 600; color: var(--text-strong); }
 .pet-why { margin: 0; }
 
 .pet-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--space-3); }
 .pet-stat { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); }
-.pet-stat-label { font-size: 12px; color: var(--text-dim); }
-.pet-stat-value { font-size: 18px; font-variant-numeric: tabular-nums; }
+.pet-stat-label { font-size: var(--fs-2); color: var(--text-dim); }
+.pet-stat-value { font-size: var(--fs-5); font-variant-numeric: tabular-nums; }
 .pet-meter { height: 5px; background: var(--bg-control); border-radius: var(--radius-sm); overflow: hidden; }
 .pet-meter span { display: block; height: 100%; background: var(--accent); }
 

@@ -3,7 +3,7 @@
 .mr-bar {
   display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap;
   min-height: 36px; padding: 4px 12px; border-bottom: 1px solid var(--border); background: var(--surface);
-  font-size: 12.5px;
+  font-size: var(--fs-3);
 }
 .mr-bar > .ic { color: var(--text-2); }
 .mr-bar .ui-btn { display: inline-flex; align-items: center; gap: 6px; }

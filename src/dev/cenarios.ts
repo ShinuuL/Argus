@@ -408,7 +408,6 @@ const DISPOSITIVOS: Record<string, Resposta> = {
 
 export const CENARIOS: Cenario[] = lista([
   // ---- vazio (o que os prints de 2026-11-21 já mostraram, agora reproduzível)
-  { id: "inicio-vazio", rotulo: "Início · vazio", area: "home", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Abrir pasta raiz"] },
   { id: "conversas-vazio", rotulo: "Conversas · sem pasta raiz", area: "chat", respostas: VAZIO, esperar: ["Comece abrindo seus projetos", "Abrir pasta raiz"] },
   { id: "dispositivos-vazio", rotulo: "Dispositivos · sidecar parado", area: "devices", respostas: { ...VAZIO, devices_status: { valor: { ...MIRROR_NO_AR, url: null, pid: null } } }, esperar: ["Nenhum celular conectado por ADB", "Screen-Mirror"] },
   { id: "git-vazio", rotulo: "Git · vazio", area: "git", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum projeto com git na pasta raiz"] },
@@ -425,7 +424,6 @@ export const CENARIOS: Cenario[] = lista([
   { id: "metricas-vazio", rotulo: "Métricas · sem histórico", area: "metrics", respostas: { ...VAZIO, metrics_report: { valor: { ...RELATORIO, has_db: false, days: [], projects: [], providers: [], models: [], total: linha("total", 0) } } }, esperar: ["Histórico desligado", "Nenhum uso registrado no período"] },
 
   // ---- carregando (a área já prova que a tela montou; o texto muda de tela para tela)
-  { id: "inicio-carregando", rotulo: "Início · carregando", area: "home", respostas: DEMORA("workspace_current", "workspace_refresh", "tasks_list", "schedules_list", "project_checklist") },
   { id: "servidores-carregando", rotulo: "Servidores · carregando", area: "servers", respostas: DEMORA("servers_list") },
   { id: "metricas-carregando", rotulo: "Métricas · carregando", area: "metrics", respostas: DEMORA("metrics_report") },
   { id: "agendadas-carregando", rotulo: "Agendadas · carregando", area: "tasks", respostas: DEMORA("schedules_list") },
@@ -437,7 +435,6 @@ export const CENARIOS: Cenario[] = lista([
   { id: "dispositivos-erro", rotulo: "Dispositivos · ADB recusando", area: "devices", respostas: ERRO("adb: device unauthorized. Confirme a depuração USB no aparelho.", "devices_list", "devices_status"), esperar: ["device unauthorized"] },
 
   // ---- cheio
-  { id: "inicio-cheio", rotulo: "Início · cheio", area: "home", respostas: CHEIO, esperar: ["3 agentes rodando", "loja-api"] },
   { id: "servidores-cheio", rotulo: "Servidores · cheio", area: "servers", respostas: CHEIO, esperar: ["5 em execução", "loja-api"] },
   { id: "agendadas-cheio", rotulo: "Agendadas · cheio", area: "tasks", respostas: CHEIO, esperar: ["Testes da manhã", "Varredura de dependências"] },
   { id: "metricas-cheio", rotulo: "Métricas · 14 dias", area: "metrics", respostas: CHEIO, esperar: ["Tokens por dia", "66%"] },
@@ -447,7 +444,6 @@ export const CENARIOS: Cenario[] = lista([
 
   // ---- janela estreita e os outros três temas, sobre a tela mais densa
   { id: "servidores-estreito", rotulo: "Servidores · 900 px", area: "servers", largura: 900, respostas: CHEIO, esperar: ["5 em execução"] },
-  { id: "inicio-estreito", rotulo: "Início · 900 px", area: "home", largura: 900, respostas: CHEIO, esperar: ["3 agentes rodando"] },
   { id: "metricas-ciano", rotulo: "Métricas · Ardósia", area: "metrics", tema: "ciano", respostas: CHEIO, esperar: ["Tokens por dia"] },
   { id: "metricas-ambar", rotulo: "Métricas · Grafite", area: "metrics", tema: "ambar", respostas: CHEIO, esperar: ["Tokens por dia"] },
   { id: "metricas-violeta", rotulo: "Métricas · Noite", area: "metrics", tema: "violeta", respostas: CHEIO, esperar: ["Tokens por dia"] },

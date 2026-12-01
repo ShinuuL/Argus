@@ -8,7 +8,6 @@ import {
   CalendarClock,
   ChartColumn,
   GitPullRequestArrow,
-  House,
   MessageSquare,
   Server,
   Settings,
@@ -20,7 +19,6 @@ import { useLayout, type Area } from "@/store";
 
 export const TOP: { id: Area; label: string; icon: LucideIcon }[] = [
   { id: "chat", label: "Conversas", icon: MessageSquare },
-  { id: "home", label: "Início", icon: House },
   // Pull requests abre a área; o git-branch ficava pesado embaixo e à esquerda,
   // torto ao lado dos ícones simétricos da barra.
   { id: "git", label: "Git", icon: GitPullRequestArrow },

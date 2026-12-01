@@ -1,11 +1,11 @@
 /* Explorador: lista de projetos e árvore de arquivos. */
 .explorer { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 12px; }
-.explorer h4 { margin: 6px 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; display: flex; justify-content: space-between; align-items: center; }
+.explorer h4 { margin: 6px 0 0; font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .04em; opacity: .7; display: flex; justify-content: space-between; align-items: center; }
 .explorer .root-path { margin: 0; word-break: break-all; }
 .explorer .projects li { gap: 2px; }
 .explorer .projects .proj-info { display: flex; gap: 8px; flex-wrap: wrap; }
 .explorer .projects .changed { color: var(--warn); }
-.explorer .link { background: none; border: 0; padding: 0 2px; color: var(--accent-text); font-size: 11px; cursor: pointer; text-transform: none; letter-spacing: 0; }
+.explorer .link { background: none; border: 0; padding: 0 2px; color: var(--accent-text); font-size: var(--fs-1); cursor: pointer; text-transform: none; letter-spacing: 0; }
 .explorer .link:hover { text-decoration: underline; background: none; }
 /* -------------------------------------------------------------------------
    Inspetor → aba Arquivos: explorer do VS Code (mockup Bento). Cores locais;
@@ -42,7 +42,7 @@
   padding: 0 6px 0 20px;
   background: var(--vsc-head);
   border-bottom: 1px solid var(--vsc-line);
-  font-size: 11px;
+  font-size: var(--fs-1);
   letter-spacing: 0.09em;
   color: var(--vsc-dim);
 }
@@ -54,7 +54,7 @@
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: #c5c5c5;
   cursor: pointer;
@@ -69,14 +69,14 @@
   display: flex;
   align-items: center;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: var(--fs-1);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: #bbb;
 }
 .vsc-sec-btn { display: flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .vsc-sec-btn:hover { color: #fff; }
-.vsc-sec-btn .vsc-tw { width: 12px; text-align: center; font-size: 9px; color: #ccc; }
+.vsc-sec-btn .vsc-tw { width: 12px; text-align: center; font-size: var(--fs-1); color: #ccc; }
 
 .vsc-row {
   height: 22px;
@@ -93,12 +93,12 @@
 .vsc-row.on { background: var(--vsc-sel); color: #fff; }
 .vsc-row.on:focus-visible { box-shadow: inset 0 0 0 1px var(--vsc-focus); }
 .vsc-row:focus-visible { outline: 1px solid var(--vsc-focus); outline-offset: -1px; }
-.vsc-row .vsc-tw { width: 12px; flex: none; text-align: center; font-size: 9px; color: #aaa; }
+.vsc-row .vsc-tw { width: 12px; flex: none; text-align: center; font-size: var(--fs-1); color: #aaa; }
 .vsc-row .vsc-g { width: 13px; height: 22px; flex: none; border-left: 1px solid #333; }
 .vsc-row .vsc-ico { width: 15px; height: 15px; flex: none; display: grid; place-items: center; }
 .vsc-row .vsc-folder { color: #dcb67a; fill: currentColor; }
-.vsc-row .vsc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-.vsc-row .vsc-mod { flex: none; margin-left: auto; color: #e2c08d; font-size: 11px; }
+.vsc-row .vsc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-2); }
+.vsc-row .vsc-mod { flex: none; margin-left: auto; color: #e2c08d; font-size: var(--fs-1); }
 .vsc-row .vsc-mod.st-new { color: #5fd391; }
 .vsc-row .vsc-mod.st-del,
 .vsc-row .vsc-mod.st-conf { color: #f14c4c; }
@@ -109,10 +109,10 @@
   margin-left: 6px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: #a0a0a0;
-  font-size: 13px;
+  font-size: var(--fs-3);
   line-height: 14px;
   opacity: 0;
 }
@@ -125,7 +125,7 @@
   width: 15px;
   height: 15px;
   flex: none;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
   color: #1b1b1b;
@@ -142,7 +142,7 @@
 .vsc-fi.img { background: #a074c4; color: #fff; }
 .vsc-fi.gen { background: #7f7f7f; color: #fff; }
 
-.vsc-note { display: flex; align-items: center; gap: 5px; padding-left: 12px; color: var(--vsc-dim); font-size: 11px; }
+.vsc-note { display: flex; align-items: center; gap: 5px; padding-left: 12px; color: var(--vsc-dim); font-size: var(--fs-1); }
 .vsc-note.err { color: #f14c4c; }
 .vsc-new { display: flex; gap: 4px; padding: 4px 8px; flex: none; }
 .vsc-new input {
@@ -151,7 +151,7 @@
   height: 22px;
   padding: 0 6px;
   border: 1px solid #333;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: #2b2b2b;
   color: var(--vsc-fg);
   font: inherit;
@@ -161,12 +161,12 @@
   width: 24px;
   height: 22px;
   border: 1px solid #333;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: #2b2b2b;
   color: var(--vsc-fg);
   cursor: pointer;
 }
-.vsc-err { flex: none; padding: 2px 8px 4px; color: #f14c4c; font-size: 11px; }
+.vsc-err { flex: none; padding: 2px 8px 4px; color: #f14c4c; font-size: var(--fs-1); }
 .vsc-status {
   height: 22px;
   flex: none;
@@ -175,6 +175,6 @@
   align-items: center;
   padding: 0 10px;
   border-top: 1px solid var(--vsc-line);
-  font-size: 10.5px;
+  font-size: var(--fs-1);
   color: var(--vsc-dim);
 }

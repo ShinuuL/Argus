@@ -7,11 +7,10 @@ import { create } from "zustand";
 import type { Owner } from "@/api";
 
 /** Áreas do app. "agents" é a tela cheia de agentes, aberta pelo inspetor ou pela paleta. */
-export type Area = "chat" | "home" | "git" | "servers" | "devices" | "metrics" | "terminal" | "tasks" | "settings" | "agents";
+export type Area = "chat" | "git" | "servers" | "devices" | "metrics" | "terminal" | "tasks" | "settings" | "agents";
 
 export const AREAS: { id: Area; label: string }[] = [
   { id: "chat", label: "Conversas" },
-  { id: "home", label: "Início" },
   { id: "git", label: "Git" },
   { id: "servers", label: "Servidores" },
   { id: "devices", label: "Dispositivos" },

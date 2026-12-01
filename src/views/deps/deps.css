@@ -18,4 +18,4 @@
 .dx-panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .dx-panel select { width: 100%; min-width: 0; }
 .dx-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dep-item .dep-cmd { user-select: text; font: var(--font-mono); font-size: 11px; }
+.dep-item .dep-cmd { user-select: text; font: var(--font-mono); font-size: var(--fs-1); }

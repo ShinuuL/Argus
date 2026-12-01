@@ -3,7 +3,7 @@
 /* `auto-fit`, não três fixas: o cartão da janela do plano some quando a CLI não
    informa nenhuma, e uma grade de três deixaria o buraco dele na fileira. */
 .mxa-cards { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-.mxa-big { font-size: 21px; font-weight: 600; color: var(--text); margin: 2px 0; }
+.mxa-big { font-size: var(--fs-6); font-weight: 600; color: var(--text); margin: 2px 0; }
 .mxa-big.ui-mut { color: var(--text-2); }
 .mxa-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /*
@@ -17,4 +17,4 @@
 .mxa-ct { font-weight: 400; }
 .mxa-err { color: var(--err); margin: 0; }
 .mxa-warn { color: var(--warn); margin: 0; }
-.mxa-sb { flex: none; display: flex; gap: 8px; padding: 4px 12px; font-size: 11px; color: var(--text-2); border-top: 1px solid var(--border); background: var(--surface); }
+.mxa-sb { flex: none; display: flex; gap: 8px; padding: 4px 12px; font-size: var(--fs-1); color: var(--text-2); border-top: 1px solid var(--border); background: var(--surface); }

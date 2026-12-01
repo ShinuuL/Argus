@@ -43,7 +43,7 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 0.8; 
    recuo correspondente (ver as regras de .sh-main abaixo). */
 .tb-lead { position: absolute; top: 0; left: 0; z-index: 20; height: var(--tab-height); display: flex; align-items: center; padding: 0 4px 0 6px; }
 .tb-ctl { position: absolute; top: 0; right: 0; z-index: 20; height: var(--tab-height); display: flex; align-items: center; gap: 2px; }
-.tb-btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px; background: none; border: 0; border-radius: var(--radius); color: var(--text-2); font-size: 12px; }
+.tb-btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px; background: none; border: 0; border-radius: var(--radius); color: var(--text-2); font-size: var(--fs-2); }
 .tb-btn:hover { background: var(--bg-hover); color: var(--text); }
 .tb-btn[aria-pressed="true"] { color: var(--text); background: var(--bg-active); }
 .tb-win { display: flex; align-self: stretch; margin-left: 6px; }
@@ -52,7 +52,7 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 0.8; 
 .tb-wbtn.close:hover { background: var(--win-close-bg); color: var(--win-close-text); }
 .tb-wbtn:focus-visible, .tb-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pj-title { flex: none; display: flex; align-items: center; height: var(--tab-height); padding-left: var(--title-lead-w); }
-.pj-title-name { pointer-events: none; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.pj-title-name { pointer-events: none; font-size: var(--fs-2); font-weight: 600; color: var(--text-2); }
 .rp-title { flex: none; height: var(--tab-height); background: var(--bg-tabs); border-bottom: 1px solid var(--border); }
 .sh-main.no-left .wb-groups > .wb-group:first-child > .wb-tabs { padding-left: var(--title-lead-w); }
 .sh-main:not(.rp-open) .wb-row > .wb-group:last-child > .wb-tabs,
@@ -76,27 +76,27 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 0.8; 
 /* ---------- Painel direito ---------- */
 .rp { width: var(--right-width); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid var(--border); }
 .rp-tabs { display: flex; flex: none; height: var(--tab-height); background: var(--bg-tabs); border-bottom: 1px solid var(--border); }
-.rp-tab { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-2); font-size: 11.5px; }
+.rp-tab { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-2); font-size: var(--fs-2); }
 /* O ícone só aparece na aba ativa: os quatro rótulos precisam caber inteiros. */
 .rp-tab-ic { display: none; }
 .rp-tab.on .rp-tab-ic { display: inline-block; }
 .rp-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-tab:hover { background: var(--bg-hover); color: var(--text); }
 .rp-tab.on { color: var(--text); border-bottom-color: var(--focus); }
-.rp-count { flex: none; min-width: 16px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--bg-control); color: var(--text); font-size: 10px; text-align: center; }
+.rp-count { flex: none; min-width: 16px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--bg-control); color: var(--text); font-size: var(--fs-1); text-align: center; }
 .rp-scroll { flex: 1; min-height: 0; overflow: auto; }
 .rp-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; min-width: 0; }
 .rp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .rp-head .wb-sbtn { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 .rp-actions { display: flex; gap: 6px; }
 .rp-actions button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 8px; }
-.rp-empty { margin: 0; padding: 14px 10px; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+.rp-empty { margin: 0; padding: 14px 10px; color: var(--text-2); font-size: var(--fs-2); line-height: 1.5; }
 .rp-body .rp-empty { padding: 6px 0; }
-.rp-direct { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--surface); font-size: 12px; line-height: 1.45; color: var(--text-2); }
+.rp-direct { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-2); line-height: 1.45; color: var(--text-2); }
 .rp-direct .ic { flex: none; margin-top: 2px; color: var(--accent-text); }
 .rp-direct b { color: var(--text); }
-.rp-hint { margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.45; }
-.rp-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--accent-text); font-size: 12px; }
+.rp-hint { margin: 0; color: var(--text-2); font-size: var(--fs-2); line-height: 1.45; }
+.rp-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--accent-text); font-size: var(--fs-2); }
 .rp-link:hover { background: none; text-decoration: underline; }
 .rp .srv-panel { width: auto; border-left: 0; padding: 10px; overflow: visible; }
 .rp .explorer { padding: 10px 8px 12px 10px; }
@@ -113,9 +113,9 @@ button.df-file:hover { background: var(--bg-hover); }
 .df-group-head .ic { flex: none; color: var(--text-2); }
 .df-group-head .ellipsis { flex: 1; }
 .df-group > .df-file { padding-left: 24px; }
-.df-more { align-self: flex-start; margin: 2px 0 4px 24px; padding: 2px 6px; background: none; border: 0; border-radius: var(--radius-sm); color: var(--accent-text); font-size: 12px; }
+.df-more { align-self: flex-start; margin: 2px 0 4px 24px; padding: 2px 6px; background: none; border: 0; border-radius: var(--radius-sm); color: var(--accent-text); font-size: var(--fs-2); }
 .df-more:hover { background: var(--bg-hover); }
-.df-pre { margin: 0; padding: 8px; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); font: var(--font-mono); font-size: 11.5px; line-height: 1.45; }
+.df-pre { margin: 0; padding: 8px; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); font: var(--font-mono); font-size: var(--fs-2); line-height: 1.45; }
 .df-pre span { display: block; white-space: pre; min-width: max-content; }
 .df-add { color: var(--ok); }
 .df-del { color: var(--err); }
@@ -147,7 +147,7 @@ button.df-file:hover { background: var(--bg-hover); }
 /* ---------- Telas de apoio abertas como aba ---------- */
 .page { height: 100%; overflow: auto; background: var(--bg); }
 .page-col { max-width: 760px; margin: 0 auto; padding: 26px 28px 48px; display: flex; flex-direction: column; gap: 16px; }
-.page-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 600; }
+.page-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: var(--fs-5); font-weight: 600; }
 .page-title .ic { color: var(--text-2); }
 .page-lead { margin: 0; color: var(--text-2); line-height: 1.5; max-width: 62ch; }
 .page .side-pad { padding: 0; gap: 12px; }
@@ -188,7 +188,7 @@ button.df-file:hover { background: var(--bg-hover); }
    ====================================================================== */
 .shell { font-family: var(--font-sans); background: var(--page); }
 /* A busca fica centralizada na janela (não no espaço que sobra), em qualquer área. */
-.tb { position: relative; height: 34px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 0 0 10px; border-bottom: 1px solid var(--border); background: var(--page); font-size: 12.5px; user-select: none; }
+.tb { position: relative; height: 34px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 0 0 10px; border-bottom: 1px solid var(--border); background: var(--page); font-size: var(--fs-3); user-select: none; }
 /* Marca do Argus no lugar do antigo quadrado de acento. */
 .tb-logo { width: 16px; height: 16px; color: var(--accent); flex: none; }
 .tb-app { font-weight: 600; color: var(--text); }
@@ -197,10 +197,10 @@ button.df-file:hover { background: var(--bg-hover); }
 .tb-crumb b { color: var(--text); font-weight: 500; }
 .tb-sp { flex: 1; align-self: stretch; }
 .tb-chat-ctl { display: flex; align-items: center; gap: 2px; }
-.tb-search { position: absolute; left: 50%; transform: translateX(-50%); width: min(420px, 44%); height: 28px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--text-2); font: inherit; font-size: 11.5px; display: flex; align-items: center; padding: 0 12px; gap: 8px; background: var(--surface-2); cursor: pointer; }
+.tb-search { position: absolute; left: 50%; transform: translateX(-50%); width: min(420px, 44%); height: 28px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--text-2); font: inherit; font-size: var(--fs-2); display: flex; align-items: center; padding: 0 12px; gap: 8px; background: var(--surface-2); cursor: pointer; }
 .tb-search:hover { border-color: var(--border-strong); color: var(--text); }
 .tb-search-t { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kbd { font-family: var(--font-mono-family); font-size: 11px; border: 1px solid var(--border-strong); border-radius: 4px; padding: 0 4px; color: var(--text-2); white-space: nowrap; }
+.kbd { font-family: var(--font-mono-family); font-size: var(--fs-1); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0 4px; color: var(--text-2); white-space: nowrap; }
 .tb .tb-btn { height: 24px; }
 .tb .tb-win { margin-left: 4px; }
 
@@ -225,17 +225,17 @@ button.df-file:hover { background: var(--bg-hover); }
 .rp > .ui-tabs { align-items: center; gap: 0; padding: 6px 4px; overflow-x: auto; scrollbar-width: none; }
 .rp > .ui-tabs::-webkit-scrollbar { display: none; }
 /* Cinco abas não cabem em ~300 px: mais justas, e a lista rola (a ativa vem para a vista). */
-.rp > .ui-tabs .ui-tab { flex: none; padding: 3px 6px; font-size: 12px; }
+.rp > .ui-tabs .ui-tab { flex: none; padding: 3px 6px; font-size: var(--fs-2); }
 
 /* Barra de status (.sb) */
-.wb-status { font-size: 11px; color: var(--text-2); background: var(--page); padding: 0 12px; }
+.wb-status { font-size: var(--fs-1); color: var(--text-2); background: var(--page); padding: 0 12px; }
 .wb-status-l { gap: 14px; }
-.wb-status .wb-sbtn { color: var(--text-2); font-size: 11px; }
+.wb-status .wb-sbtn { color: var(--text-2); font-size: var(--fs-1); }
 .wb-status .chat-usage { color: var(--text-2); }
 
 /* Conteúdo da barra de status vindo da área em tela cheia (ui/AreaStatus). */
 .sb-area { display: contents; }
-.sb-area-in { display: flex; align-items: center; gap: 10px; height: 100%; padding: 0 7px; min-width: 0; white-space: nowrap; color: var(--on-status); font-size: 11px; }
+.sb-area-in { display: flex; align-items: center; gap: 10px; height: 100%; padding: 0 7px; min-width: 0; white-space: nowrap; color: var(--on-status); font-size: var(--fs-1); }
 .sb-area-in > * { white-space: nowrap; }
 .sb-area-in .ui-sp, .sb-area-in .sa-grow { flex: 0 0 4px; }
 
@@ -276,5 +276,5 @@ button.df-file:hover { background: var(--bg-hover); }
 
 /* Tela de erro de render (shell/ErrorBoundary.tsx). */
 .err-boundary { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 12px; padding: 32px; background: var(--bg); color: var(--text); overflow: auto; }
-.err-boundary pre { font-family: var(--font-mono, monospace); font-size: 12px; color: var(--text-2); white-space: pre-wrap; }
+.err-boundary pre { font-family: var(--font-mono, monospace); font-size: var(--fs-2); color: var(--text-2); white-space: pre-wrap; }
 .err-boundary button { align-self: flex-start; }

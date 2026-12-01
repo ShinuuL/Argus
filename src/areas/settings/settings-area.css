@@ -1,6 +1,6 @@
 /* Configurações (tela 12). Cores só por tokens. */
 .sa-search { display: flex; align-items: center; gap: 6px; margin: 10px 10px 2px; padding: 0 12px; height: 30px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-2); }
-.sa-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 12px; outline: none; padding: 0; }
+.sa-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-2); outline: none; padding: 0; }
 .sa-search:focus-within { border-color: var(--focus); }
 .sa-main { position: relative; }
 /* Página comum (fora de Permissões): a coluna de conteúdo fica centrada e com
@@ -14,7 +14,7 @@
 .sa-init { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
 .sa-head { display: flex; gap: 16px; align-items: flex-end; padding: 18px 22px 10px; flex-wrap: wrap; }
 .sa-head-text { flex: 1; min-width: 220px; }
-.sa-h { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); }
+.sa-h { margin: 0; font-size: var(--fs-5); font-weight: 600; color: var(--text); }
 .sa-lead { margin: 2px 0 0; }
 .sa-body { padding: 0 22px 16px; display: flex; flex-direction: column; gap: 14px; flex: 1; }
 /* Erro da página: banner com traço de cor e fundo, não texto vermelho solto
@@ -22,20 +22,20 @@
 .sa-page .err[role="alert"] {
   display: block; max-width: 760px; margin-top: 18px; padding: 10px 14px;
   border: 1px solid var(--border); border-left: 3px solid var(--err);
-  border-radius: 8px; background: var(--surface-2);
-  color: var(--text); font-size: 12.5px;
+  border-radius: var(--radius-md); background: var(--surface-2);
+  color: var(--text); font-size: var(--fs-3);
 }
 /* Grupo de opções como cartão (mesmo ritmo das opções de Aparência): o grupo
    ocupa a coluna em vez de flutuar solto e com um rótulo por cima. */
 .sa-group { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; }
-.sa-group-h { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.sa-group-h { margin: 0; font-size: var(--fs-3); font-weight: 600; color: var(--text); }
 /* Bloco de parágrafos de apoio: peso menor que o lead, colados um no outro. */
 .sa-note {
   display: flex; flex-direction: column; gap: 12px; max-width: 760px;
   padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--surface-2);
 }
-.sa-note p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-2); }
+.sa-note p { margin: 0; font-size: var(--fs-3); line-height: 1.55; color: var(--text-2); }
 .sa-note b { color: var(--text); font-weight: 600; }
 .sa-narrow { max-width: 760px; }
 .sa-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -44,7 +44,7 @@
 .sa-off td:first-child { color: var(--text-2); }
 .sa-disabled { opacity: 0.45; pointer-events: none; }
 .sa-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.sa-link { border: 0; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: 11.5px; cursor: pointer; }
+.sa-link { border: 0; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: var(--fs-2); cursor: pointer; }
 .sa-link:hover { text-decoration: underline; }
 .sa-card { margin: 2px 0 0; border-radius: var(--radius-xl); }
 .sa-modes { display: flex; gap: 10px; align-items: center; }
@@ -52,7 +52,7 @@
 .sa-mode { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--text); cursor: pointer; }
 .sa-mode:hover { text-decoration: underline; }
 .sa-mode.on { color: var(--accent-text); }
-.sa-sb { position: sticky; bottom: 0; margin-top: auto; display: flex; gap: 10px; padding: 4px 22px; font-size: 11px; color: var(--text-2); border-top: 1px solid var(--border); background: var(--bg); }
+.sa-sb { position: sticky; bottom: 0; margin-top: auto; display: flex; gap: 10px; padding: 4px 22px; font-size: var(--fs-1); color: var(--text-2); border-top: 1px solid var(--border); background: var(--bg); }
 .sa-panel { width: 270px; flex: none; border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
 .sa-panel-h { padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .sa-panel-h b { font-weight: 600; }
@@ -63,16 +63,16 @@
 .set-appear-rows { margin-top: 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 .set-appear-row { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .set-appear-row > :last-child { margin-top: auto; }
-.set-appear-row b { font-size: 13px; color: var(--text); font-weight: 600; }
+.set-appear-row b { font-size: var(--fs-3); color: var(--text); font-weight: 600; }
 .set-appear-row .small { margin: 2px 0 0; color: var(--text-2); }
 .set-accent-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .set-accent-input {
   width: 48px; height: 30px; padding: 2px; cursor: pointer;
-  border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-2);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-2);
 }
 .set-accent-input::-webkit-color-swatch-wrapper { padding: 0; }
-.set-accent-input::-webkit-color-swatch { border: 0; border-radius: 5px; }
-.set-accent-input::-moz-color-swatch { border: 0; border-radius: 5px; }
+.set-accent-input::-webkit-color-swatch { border: 0; border-radius: var(--radius); }
+.set-accent-input::-moz-color-swatch { border: 0; border-radius: var(--radius); }
 @media (max-width: 900px) { .sa-panel { display: none; } }
 .sa-modes > .sa-grow { flex: 1 1 auto; white-space: nowrap; }
 .sa-modes > :not(.sa-grow) { flex: 0 0 300px; width: 300px; max-width: 50%; }
@@ -107,14 +107,14 @@
 .set-shortcuts table { width: 100%; }
 .set-shortcuts .ui-t td { padding-block: 10px; }
 /* Alvo de clique confortável só onde a página é feita de controles. */
-.sa-page .ui-seg > button { min-height: 32px; padding: 6px 12px; font-size: 12.5px; }
-.sa-page .ui-btn.sm { padding: 4px 10px; font-size: 12px; }
+.sa-page .ui-seg > button { min-height: 32px; padding: 6px 12px; font-size: var(--fs-3); }
+.sa-page .ui-btn.sm { padding: 4px 10px; font-size: var(--fs-2); }
 /* Subagentes: colunas fixas; descrição numa linha só, com reticências. */
 .sa-fixed { table-layout: fixed; width: 100%; }
 .sa-fixed td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sa-mem-search { margin: 0; flex: 1; max-width: 360px; }
 /* Caixa de marcar das páginas de Configurações (Inicialização). */
-.sa-check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); cursor: pointer; }
+.sa-check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-3); color: var(--text); cursor: pointer; }
 .sa-check input { accent-color: var(--accent); margin: 0; }
 .sa-check:has(input:disabled) { color: var(--text-2); cursor: default; }
 .sa-mem-head { flex: none; margin-top: var(--space-5); }
@@ -122,11 +122,11 @@
 /* Ferramentas MCP › servidores da CLI do Claude. */
 .mcp { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; max-width: 980px; }
 .mcp-head { display: flex; align-items: center; gap: 8px; }
-.mcp-head h3 { flex: 1; margin: 0; font-size: 13.5px; }
-.mcp-sub { margin: 10px 0 2px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.mcp-head h3 { flex: 1; margin: 0; font-size: var(--fs-4); }
+.mcp-sub { margin: 10px 0 2px; font-size: var(--fs-2); font-weight: 600; color: var(--text-2); }
 .mcp-target { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-actions { display: flex; gap: 6px; justify-content: flex-end; align-items: center; white-space: nowrap; }
 .mcp-msg { white-space: pre-wrap; }
 .mcp-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); max-width: 640px; }
-.mcp-form label, .mcp-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
-.mcp-form input, .mcp-form textarea { font-size: 12.5px; }
+.mcp-form label, .mcp-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-2); color: var(--text-2); }
+.mcp-form input, .mcp-form textarea { font-size: var(--fs-3); }
