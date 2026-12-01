@@ -1571,6 +1571,41 @@ Pedido do usuário: corrigir os bugs das duas entregas, gerar o fork que não sa
 
 ---
 
+## Deixado em aberto pela sessão de 01/12
+
+Fechados nesta sessão: janela de uso pela conta, remoção da estimativa, trava de
+repetição virando aviso, bloqueio de duas sessões na mesma pasta e a proteção da
+chamada em voo na compactação. O que não foi feito:
+
+- [ ] **`SubagentHandback` não existe no código Rust.** O `tool_result` do
+      `Agent` carrega só um ponteiro — *"This agent's report was delivered to
+      you as a message from `<id>` (its SubagentHandback call)"*. O termo
+      aparece 20× num transcript e 62× em outro, e **0× em todo o core**. Isso
+      reverte em parte a conclusão de 30/11 de que a saída perdida de subagente
+      "não é do Argus": o relatório existe, o Argus é que não o modela. Cuidado
+      com um falso rastro já desarmado: o único subagente sem `finished` tinha
+      terminado em `[Request interrupted by user for tool use]` — interrupção
+      do usuário, não saída perdida.
+- [ ] **`ARGUS_PONTE=1` não funciona, e é a forma documentada.**
+      `crates/core/src/ponte.rs:55-63` trata `"1"|"sim"` como a porta padrão
+      8787; `scripts/ui.mjs:26` trata qualquer sequência de dígitos como a
+      porta, então `1` vira `http://127.0.0.1:1` e falha. `"sim"` funciona por
+      acidente. Documentado assim em `AGENTS.md:60` e `CHANGELOG.md:181`.
+      Nenhum teste cobre o lado do script.
+- [ ] **Sem confirmação antes de descartar o host** na troca de modelo, esforço
+      ou acesso. Agora o aviso diz o que morreu, mas só depois.
+- [ ] **Hook `Stop` saindo com 127** (`impeccable`: sem binário para
+      windows-x64). Aparece em toda sessão e polui o `stream-json`.
+- [ ] **Opencode com 8.558 chamadas para 1.286 saídas** — a suspeita de
+      chamadas repetidas segue sem investigação.
+- [ ] **Renovação do token OAuth** não é tratada: token vencido cai na fonte
+      antiga até a CLI renovar sozinha. Foi decisão, não esquecimento — tentar
+      renovar por fora arriscaria invalidar a sessão da CLI.
+- [ ] **`reqwest` novo no core** (rustls, sem features padrão). Conferir o tempo
+      de build da release antes de publicar a 0.1.7.
+- [ ] **A 0.1.6 já está no CHANGELOG como lançada**, mas o teste real do updater
+      só fecha na 0.1.7.
+
 ## Skills da máquina no menu `/` — 26/11
 
 Pedido: subir o `tauri dev` para validar e fazer as skills instaladas na máquina aparecerem no `/`. Nada foi copiado nem regravado: o Argus lê os `SKILL.md` que as próprias CLIs já leem. Para ligar a ponte foi preciso encerrar a instância anterior do `argus-desktop` (PID 5848) e o `npm run tauri dev` órfão; a janela de dev segue aberta com `ARGUS_PONTE=1`.
