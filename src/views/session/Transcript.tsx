@@ -317,7 +317,7 @@ export function Transcript(props: TranscriptProps) {
    * Sem isto o cartão sabia que fora respondido mas não o que fora escolhido:
    * quem guardava a escolha era o balão de fala do usuário, que saiu.
    */
-  const answerOf = useMemo(() => {
+  const { answerOf, abertaAgora } = useMemo(() => {
     const map = new Map<ChatEntry, Extract<ChatEntry, { type: "answer" }>>();
     let aberto: ChatEntry | null = null;
     for (const e of entries) {
@@ -328,8 +328,23 @@ export function Transcript(props: TranscriptProps) {
         aberto = e;
       }
     }
-    return map;
+    return { answerOf: map, abertaAgora: aberto };
   }, [entries]);
+
+  /**
+   * A pergunta sem resposta continua clicável, mesmo que a conversa tenha
+   * seguido.
+   *
+   * Antes a regra era "está no último turno": bastava escrever qualquer coisa
+   * na caixa para a pergunta morrer calada — opções apagadas, "já respondida" no
+   * canto e nenhuma marcada. Quem tinha acabado de receber a pergunta já não
+   * podia clicar nela, e era preciso responder por escrito.
+   *
+   * Agora quem fecha o cartão é a resposta (`AskAnswered`), não a passagem do
+   * tempo. Só a última pergunta ainda aberta aceita clique: as anteriores que
+   * ficaram sem resposta a conversa já deixou para trás.
+   */
+  const perguntaViva = taskActive ? null : abertaAgora;
 
   const onScroll = () => {
     const el = ref.current;
@@ -339,9 +354,8 @@ export function Transcript(props: TranscriptProps) {
   };
 
   /** `live` = o turno do item ainda roda; `last` = é o último item do turno. */
-  /** `awaiting` = é o último turno e o agente parou: uma pergunta ali espera resposta. */
-  /** `openAsk` = é a última pergunta do último turno, já parado: ainda aceita resposta. */
-  const item = (entry: ChatEntry, key: string, live: boolean, last: boolean, awaiting = false, openAsk = false): ReactNode => {
+  /** Quem decide se uma pergunta aceita clique é `perguntaViva`, não a posição dela. */
+  const item = (entry: ChatEntry, key: string, live: boolean, last: boolean): ReactNode => {
     switch (entry.type) {
       case "user":
         return <MessageView key={key} event={{ User: entry.text }} />;
@@ -355,7 +369,14 @@ export function Transcript(props: TranscriptProps) {
         return (
           <TimelineItem key={key} dot={<Dot status="text" />} className="tl-text">
             {text && <MessageView event={{ Text: text }} />}
-            {ask && <AskCard questions={ask} pending={awaiting && last} answered={answerOf.get(entry)} onAnswer={props.onAnswer} />}
+            {ask && (
+              <AskCard
+                questions={ask}
+                pending={entry === perguntaViva}
+                answered={answerOf.get(entry)}
+                onAnswer={props.onAnswer}
+              />
+            )}
             {quebrado && (
               <div className="tl-alert warn" role="status">
                 <Icon name="circleAlert" size={13} />
@@ -376,7 +397,7 @@ export function Transcript(props: TranscriptProps) {
             <AskCard
               key={key}
               questions={ask}
-              pending={entry.result == null && (live || openAsk)}
+              pending={entry.result == null && (live || entry === perguntaViva)}
               onPick={(groups, extras) => props.onAcpAnswer?.(acp, groups, extras) ?? Promise.resolve()}
             />
           );
@@ -384,7 +405,15 @@ export function Transcript(props: TranscriptProps) {
         if (ask) {
           // No modo sem terminal a CLI recusa a pergunta na hora e o turno termina;
           // a última pergunta do último turno continua respondível (vira mensagem nova).
-          return <AskCard key={key} questions={ask} pending={entry.result == null && (live || openAsk)} answered={answerOf.get(entry)} onAnswer={props.onAnswer} />;
+          return (
+            <AskCard
+              key={key}
+              questions={ask}
+              pending={entry.result == null && (live || entry === perguntaViva)}
+              answered={answerOf.get(entry)}
+              onAnswer={props.onAnswer}
+            />
+          );
         }
         // Plano entregue pelo modo plan da CLI: o texto do plano, não o JSON.
         if (entry.name === "ExitPlanMode") {
@@ -491,11 +520,10 @@ export function Transcript(props: TranscriptProps) {
           // Turno terminado: tudo antes da resposta final vira "N passos".
           // Turno em andamento: só os últimos passos ficam à vista; o resto
           // recolhe, para a conversa não virar uma lista sem fim.
-          // Última pergunta do último turno, com o agente parado: segue clicável e à vista.
-          const openAsk =
-            t === turns.length - 1 && !taskActive && (props.onAnswer || props.onAcpAnswer)
-              ? turn.items.map((e) => e.type === "tool" && e.result == null && isAskTool(e.name) && parseAsk(e.input) != null).lastIndexOf(true)
-              : -1;
+          // A pergunta ainda sem resposta nunca entra no recolhido: para ser
+          // clicada ela precisa estar à vista, mesmo que a conversa já tenha
+          // seguido — e agora ela continua clicável fora do último turno.
+          const openAsk = perguntaViva ? turn.items.indexOf(perguntaViva) : -1;
           const cut0 = group ? (finished ? stepsCut(turn.items) : liveCut(turn.items)) : -1;
           const cut = openAsk >= 0 && cut0 > openAsk ? openAsk : cut0;
           const restItems = cut > 0 ? turn.items.slice(cut) : turn.items;
@@ -541,7 +569,7 @@ export function Transcript(props: TranscriptProps) {
                   {/* Chave = posição do item no turno inteiro (não no recorte): um item novo
                       monta uma vez e os que já estavam não trocam de conteúdo no lugar. */}
                   {rest.map((e, i) =>
-                    item(e, `i${Math.max(cut, 0) + i}`, live, i === lastContent, t === turns.length - 1 && !taskActive, Math.max(cut, 0) + i === openAsk),
+                    item(e, `i${Math.max(cut, 0) + i}`, live, i === lastContent),
                   )}
                   {tail}
                 </div>
