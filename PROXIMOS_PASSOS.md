@@ -220,6 +220,88 @@ Também foi criado `AGENTS.md` na raiz do Argus, no formato usado pelo Claude
 padrão de ponteiro é `CLAUDE.md` com `@AGENTS.md`; não foi criado um `CLAUDE.md`
 porque o pedido cobria só o `AGENTS.md`.
 
+## Cofre de credenciais — a regra "nenhum token" muda (decidido em 2026-11-30)
+
+> **Reversão de uma decisão fixa.** Até hoje a lista de "Decisões fixas" dizia:
+> *"Nada de chave de API, e a IDE não lê tokens."* **Isso deixa de valer**, por
+> decisão do usuário. A regra nova não é "pode token à vontade" — é uma regra
+> diferente, com um lugar só para a credencial morar.
+
+**O que motivou:** a regra antiga vinha de os agentes serem CLIs oficiais, que
+fazem o próprio login. Ela funciona enquanto *existe* uma CLI oficial. Não
+existe para Figma, não existe para quase nenhum serviço alcançável por MCP, e a
+seção "Ver o agente moldando o frontend" acima já tinha batido nesse muro: a
+conclusão lá foi "Figma está fora", e a razão era esta regra. Com um cofre, a
+resposta muda.
+
+### A regra nova
+
+1. **Credencial mora no cofre, nunca no código, no git, na memória ou no
+   prompt.** O que hoje é "não guardamos" passa a ser "guardamos num lugar só,
+   e só ele sabe".
+2. **O agente nunca vê o segredo.** Ele pede uma *ação* ("liste os arquivos do
+   Figma X"); quem tem a credencial é o Argus, que faz a chamada e devolve o
+   resultado. Isso é exatamente o que um servidor MCP faz, e é por isso que o
+   MCP é a peça certa: ele é a fronteira onde o segredo para.
+3. **Continua valendo para CLI:** onde existe CLI oficial (`gh`, `gcloud`,
+   `vercel`, `firebase`), o login dela continua sendo o caminho preferido. O
+   cofre é para o que não tem CLI, não substituto do que tem.
+4. **Nada de segredo em memória nem em nota.** A instrução que vale para os
+   agentes ("não grave segredos na memória") passa a valer também para o banco
+   de memória relacional abaixo — são bancos diferentes, de propósito.
+
+### As três peças, e o que cada uma resolve
+
+**1. Cofre de senhas, com a Cloudflare.** Pedido do usuário. A decidir antes de
+escrever, porque muda tudo:
+
+- [ ] **Onde a chave-mestra mora.** O Windows já tem DPAPI e o Credential
+      Manager; a `keyring` (que o app nativo do Scale usa) resolve isso sem
+      serviço nenhum. Se a Cloudflare entra, entra como **sincronização entre
+      máquinas**, não como dona do segredo — o mínimo honesto é envelope
+      encryption: cifra local, a Cloudflare só guarda o pacote cifrado e nunca
+      vê a chave.
+- [ ] **Qual serviço da Cloudflare.** Workers KV e D1 não são cofre; **Secrets
+      Store** e os *secrets* do Worker são. É uma escolha, não um detalhe.
+- [ ] **Quem pode pedir o quê.** Um cofre sem escopo por projeto é um token de
+      produção ao alcance de um agente consertando CSS.
+
+**2. Banco relacional para a memória do Argus.** Hoje a memória é Markdown num
+vault (`_Argus/Memoria/`), e o `db.rs` já é SQLite. Antes de trocar, vale saber
+o que se ganha e o que se perde:
+
+- O que se ganha: consulta de verdade ("o que decidimos sobre X, em qualquer
+  projeto, nos últimos 60 dias"), que hoje é `grep`; e o `memoria_buscar` da
+  seção do MCP deixa de varrer arquivo.
+- O que se perde: o vault abre no Obsidian, e isso foi **escolha registrada**
+  do usuário (item 14 dos próximos passos). Um banco não abre.
+- **Recomendação: os dois, com o Markdown como fonte.** O arquivo continua
+  sendo a verdade (editável, versionável, legível no Obsidian) e o banco é
+  índice derivado, reconstruível do zero. Perder o índice vira um reindex, não
+  uma perda. Se o banco virar a fonte, o vault morre — e aí é melhor decidir
+  isso de olhos abertos do que por acidente.
+
+**3. MCP como a fronteira.** A seção "Argus como servidor MCP" acima já previa
+a rota `/mcp` em `remote.rs` com a autenticação que já existe. Com o cofre, ela
+ganha o lado que faltava: além de *servir* a memória para fora, o Argus passa a
+**consumir** servidores MCP de terceiros usando credencial do cofre, e a
+oferecer ao agente ferramentas que ele não teria. É assim que as lacunas
+(Figma, e o resto) são supridas sem o agente nunca segurar um segredo.
+
+### O que **não** muda
+
+- Nenhum segredo entra em commit, em log, em evento do orquestrador, na
+  transcrição da conversa ou na web app do celular. O `connections.rs` já
+  descarta linha com "token" ao ler a saída das CLIs; essa postura continua.
+- O remoto continua em `127.0.0.1` por padrão, sem prompt de firewall.
+
+### Ordem sugerida
+
+A ordem importa porque a peça 3 é a que paga as outras duas: **cofre mínimo
+local (keyring) → MCP consumidor usando o cofre → sincronização pela Cloudflare
+→ índice relacional da memória**. Fazer a Cloudflare primeiro é construir a
+sincronização de uma coisa que ainda não existe.
+
 ## Enxame — a nossa versão do Swarm do Google (proposto em 2026-11-30)
 
 Referência lida: [antigravity.google/docs/swarm](https://antigravity.google/docs/swarm/), em preview.
@@ -406,11 +488,15 @@ Metade disto já está montada e ninguém ligou os fios:
 
 ### Figma: por que não, e o que no lugar
 
-- A API do Figma exige **token pessoal**, e a decisão fixa deste projeto é que
+- **Atualizado em 2026-11-30:** o parágrafo abaixo nasceu da regra "o Argus
+  não guarda token", que **mudou** no mesmo dia (ver "Cofre de credenciais").
+  Com cofre e MCP, o Figma deixa de estar bloqueado por princípio e passa a ser
+  só uma questão de prioridade. O registro do raciocínio antigo fica porque a
+  alternativa opensource continua valendo como comparação.
+- A API do Figma exige **token pessoal**, e a decisão fixa deste projeto era que
   o Argus não lê nem guarda token. O Figma também não tem CLI oficial que faça
   o próprio login, que é a saída usada para `gh`, `gcloud`, `vercel` e
-  `firebase`. **Então Figma, pelo caminho de hoje, está fora** — e é melhor
-  dizer isso agora do que descobrir na metade.
+  `firebase`. Era por isso que **Figma estava fora**.
 - Sobra um caminho honesto se o usuário quiser mesmo Figma: **plugin de Figma
   que fala com o Argus**, invertendo quem guarda a credencial (o plugin roda
   logado na sessão do usuário, e o Argus só recebe). Dá trabalho e depende de
@@ -908,7 +994,7 @@ Ficou de fora: checkpoints por turno ("Voltar a este ponto", ref `refs/argus/t<i
 
 ## Decisões fixas
 
-- Os agentes são as CLIs oficiais, com o login da assinatura. Nada de chave de API, e a IDE não lê tokens.
+- Os agentes são as CLIs oficiais, com o login da assinatura. **Revisto em 2026-11-30:** onde existe CLI oficial ela continua sendo o caminho; onde não existe, a credencial vai para o cofre e o agente nunca a vê — ver "Cofre de credenciais", acima. O que continua absoluto é que nenhum segredo entra em commit, log, evento, transcrição ou na web app do celular.
 - O claude roda com `--permission-mode acceptEdits`. O shell (Bash e PowerShell) fica bloqueado, a não ser o conjunto padrão (git de leitura e inspeção), os níveis "Git local" e "Git remoto" quando ligados e o que estiver em "Comandos permitidos" por projeto. Nunca entra shell genérico nem `--add-dir` da pasta original do projeto.
 - Nenhuma marca ou nome de empresa no projeto. O identificador do app é `dev.argus.app`.
 - O custo é sempre exibido como "equivalente em API".
