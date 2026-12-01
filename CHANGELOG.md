@@ -7,7 +7,7 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
-## 0.1.6 (em preparo)
+## 0.1.6 — 2026-12-01
 
 Quatro pendências pedidas para esta versão, mais o que apareceu no caminho: a
 sessão ganha título próprio, a fila de sessões sai, a janela de uso do claude

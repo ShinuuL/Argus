@@ -57,7 +57,20 @@ function executavel(cmd) {
 }
 
 function run(cmd, args, opts = {}) {
-  return execFileSync(executavel(cmd), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+  const exe = executavel(cmd);
+  /*
+   * `shell: true` para `.cmd` e `.bat`.
+   *
+   * A partir do Node 18.20/20.12 (correção da CVE-2024-27980), `execFileSync`
+   * **recusa** executar um `.cmd` sem shell e sai com `EINVAL`. Como no Windows
+   * `npm` é `npm.cmd`, a chamada do build passou a morrer antes de compilar
+   * qualquer coisa — e o `catch` logo abaixo traduzia isso para "o build
+   * falhou", que manda procurar no lugar errado. Os argumentos passados aqui
+   * são fixos (sem espaço nem caractere de shell), então ligar o shell só para
+   * este caso não abre porta para nada.
+   */
+  const shell = exe.endsWith(".cmd") || exe.endsWith(".bat");
+  return execFileSync(exe, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell, ...opts });
 }
 
 function erro(msg) {
@@ -121,8 +134,10 @@ if (pularBuild) {
       env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: chave },
       stdio: ["ignore", "inherit", "inherit"],
     });
-  } catch {
-    erro("o build falhou");
+  } catch (e) {
+    // A mensagem de verdade importa: sem ela, um EINVAL de spawn e um erro de
+    // compilação viram a mesma linha na tela.
+    erro(`o build falhou: ${String(e?.message ?? e).split(/\r?\n/)[0]}`);
   }
 }
 

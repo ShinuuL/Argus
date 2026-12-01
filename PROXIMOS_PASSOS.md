@@ -250,6 +250,65 @@ resposta muda.
    agentes ("não grave segredos na memória") passa a valer também para o banco
    de memória relacional abaixo — são bancos diferentes, de propósito.
 
+### Escopo ampliado em 2026-12-01: cofre de **todas** as senhas
+
+> Decisão do usuário: *"quero armazenar todas as minhas senhas, por isso vai
+> ser necessária uma segurança boa, incluindo auxílio da Cloudflare"*.
+
+Isto é maior do que a seção acima supunha, e a diferença precisa estar escrita
+antes de alguém começar a codar. Um cofre de **credenciais de ferramenta**
+guarda segredos que o próprio usuário poderia regerar numa tarde: um token do
+Figma vazado se revoga. Um cofre de **todas as senhas** é a conta do banco, o
+e-mail que recupera todas as outras contas e o 2FA. O custo de errar deixa de
+ser "reemitir um token" e passa a ser irreversível.
+
+Isso **não é motivo para não fazer** — é motivo para fazer com um desenho
+diferente do que a seção acima descrevia. Quatro exigências novas:
+
+1. **O agente não chega perto, nem por MCP.** Na seção acima o agente pedia uma
+   *ação* e o Argus usava a credencial por baixo. Isso serve para "abrir um PR";
+   não serve para a senha do banco. O cofre nasce com **duas gavetas
+   separadas**: a de *ferramenta* (o agente pode pedir ação, nunca o segredo) e
+   a *pessoal* (nenhuma ferramenta de agente alcança, nem para usar — só a
+   interface, com o usuário presente). Gaveta errada é o modo de falha que
+   mata, e por isso é separação de verdade, não uma flag num campo.
+2. **Zero-knowledge de verdade.** A Cloudflare guarda **só bloco cifrado**, e a
+   chave nunca sai da máquina. Derivação da senha-mestra por Argon2id (não
+   PBKDF2, não SHA), cifra autenticada (XChaCha20-Poly1305 ou AES-GCM), nonce
+   por registro, e o cofre inteiro cifrado **antes** de qualquer rede.
+   Consequência honesta: esquecer a senha-mestra é perder tudo. Isso exige
+   código de recuperação impresso na criação — não um "esqueci minha senha".
+3. **Trancado por padrão, e sozinho.** O cofre começa trancado a cada abertura
+   do app, destranca com a senha-mestra, e volta a trancar por inatividade. Um
+   cofre destrancado o dia inteiro dentro de uma IDE que roda agentes é a
+   mesma coisa que não ter cofre.
+4. **Auditoria legível.** Toda leitura de segredo vira linha no log local: o
+   quê, quando, por quem (interface ou qual ferramenta). Sem isso não há como
+   responder "o que vazou?" depois de um susto.
+
+**O que eu recomendo, e por quê.** A parte em que tenho uma opinião clara: o
+Argus é uma IDE que executa agentes de IA com acesso ao disco e ao shell. É um
+processo de alto risco por natureza, e pôr a senha do banco dentro dele é
+aumentar o valor do alvo sem aumentar na mesma medida a defesa. Fazer vale a
+pena para a gaveta de ferramenta; para a gaveta pessoal, um gerenciador
+dedicado (Bitwarden, KeePassXC — os dois abertos e auto-hospedáveis) já resolve
+com anos de auditoria em cima. Se mesmo assim a gaveta pessoal for para dentro
+do Argus, as quatro exigências acima deixam de ser desejáveis e viram
+bloqueantes — nenhuma entra depois.
+
+**O que a Cloudflare faz aqui, e o que não faz.** Faz: guardar o blob cifrado,
+sincronizar entre máquinas, versionar para dar desfazer, e autenticar o acesso
+(Workers + D1 ou R2, com Access na frente). Não faz: ver conteúdo, guardar
+chave, nem participar da cifra. Se em algum momento o desenho precisar que a
+Cloudflare conheça o segredo para alguma funcionalidade, a funcionalidade está
+errada.
+
+**A decidir antes da primeira linha:** o formato do cofre (inventar é o erro
+clássico — vale olhar o formato do KeePass, que é documentado e interoperável),
+o que acontece quando duas máquinas editam o mesmo registro, e se o
+preenchimento automático no navegador entra no escopo (entra? aí tem extensão,
+e extensão é outro projeto).
+
 ### As três peças, e o que cada uma resolve
 
 **1. Cofre de senhas, com a Cloudflare.** Pedido do usuário. A decidir antes de
@@ -1531,14 +1590,15 @@ instalador só com o ícone do Argus.
 - [x] Mostrar versão atual/nova, notas e confirmação antes de instalar.
 - [x] Baixar, instalar (`downloadAndInstall`) e `relaunch`; erro seguro com link manual para releases.
 - [x] Conferido na janela em 27/11/2026: a página lê a versão instalada (0.1.5), a checagem automática dispara ao abrir e, **sem nenhuma release publicada**, termina em "Could not fetch a valid release JSON from the remote" com o link manual — o caminho de erro funciona e não derruba nada. Corrigido o comentário do topo de `updates.tsx`, que negava a checagem automática que o próprio arquivo faz.
-- [ ] Validar ponta a ponta (assinatura conferida, instalador abrindo e app reiniciando). Depende de publicar a 0.1.6; o `endpoints` já aponta para o gateway. Note que o 0.1.5 instalado hoje ainda aponta para o endpoint antigo do GitHub — a primeira atualização pelo gateway só vale a partir de um app 0.1.6+.
+- [ ] Validar ponta a ponta **dentro do app** (assinatura conferida pelo updater, instalador abrindo e app reiniciando). A publicação da 0.1.6 saiu em 2026-12-01 e o lado do servidor está conferido (manifesto, assinatura e download respondendo); falta o lado do cliente, que **só dá para testar quando sair a 0.1.7** — um app 0.1.6 instalado é que vai perguntar ao gateway e receber a 0.1.7. É este o teste combinado para a próxima versão. O `endpoints` já aponta para o gateway. Note que o 0.1.5 instalado hoje ainda aponta para o endpoint antigo do GitHub — a primeira atualização pelo gateway só vale a partir de um app 0.1.6+.
 
 ### Fase C — publicação (refeita em 27/11 para o gateway)
 
 - [x] `scripts/publicar.mjs`: confere versão nos três arquivos, confere `gh auth`, recusa tag que já existe, compila, monta o `latest.json` a partir do `.sig` e sobe as duas releases (a privada como rascunho até os três assets subirem, para o gateway nunca ler manifesto apontando para `.exe` ausente). `--pular-build` reaproveita o bundle; sem `--publicar` não envia nada.
 - [x] Conferido de ponta a ponta sem publicar: build do 0.1.6 passou, assinatura gerada (`file:Argus_0.1.6_x64-setup.exe version:0.1.6`), e o `latest.json` casa com o que o gateway espera — simulei a reescrita de URL e o nome do asset bateu. O gateway responde `no_updater_manifest` para `argus`, que é o certo antes da primeira publicação.
 - [x] `.github/workflows/ci.yml` no lugar do `release.yml`: só verifica, não publica, não precisa de segredo.
-- [ ] **Publicar a 0.1.6 de verdade** (`node scripts/publicar.mjs --publicar`) e conferir a atualização chegando num Argus instalado.
+- [x] **Publicar a 0.1.6 de verdade.** Feito em 2026-12-01. Conferido depois de subir: o gateway responde `/v1/apps/argus/updater.json` com `version 0.1.6`, a assinatura minisign (comentário confiável com `file:Argus_0.1.6_x64-setup.exe version:0.1.6`) e a URL já reescrita para a rota `/download` dele; essa rota devolve 200 com 10 265 008 bytes. As duas releases saíram publicadas, não rascunho: `ShinuuL/Releases argus-v0.1.6` com `.exe`, `.exe.sig` e `latest.json`, e `ShinuuL/Argus v0.1.6` com o `.exe`.
+  - **Defeito corrigido no caminho**, que teria pegado a 0.1.7 igual: `scripts/publicar.mjs` morria com "o build falhou" antes de compilar. Causa: desde o Node 18.20/20.12 (correção da CVE-2024-27980) o `execFileSync` recusa executar `.cmd` sem shell, e no Windows `npm` é `npm.cmd` — saía `EINVAL`, que o `catch` sem mensagem traduzia para "o build falhou". Agora `run()` liga o shell só para `.cmd`/`.bat` e o erro mostra a primeira linha de verdade.
 - [ ] Opcional: entrar no `apps.json` do portal-geral para ter card e página de download. Precisa também do manifesto Ed25519 do `deploy-base`, que o `publicar.mjs` não gera.
 
 ### Fase C antiga — workflow de release no GitHub (descartada em 27/11)
