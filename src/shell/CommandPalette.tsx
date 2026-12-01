@@ -129,8 +129,8 @@ function commands(): Cmd[] {
     {
       id: "new-schedule",
       group: "Ações",
-      label: "Nova tarefa agendada",
-      keys: "agendar agendamento lembrete cron recorrente tarefas",
+      label: "Nova rotina",
+      keys: "agendar agendamento lembrete cron recorrente tarefa agendada rotinas",
       run: () => (layout.setArea("tasks"), requestNewTask()),
     },
     { id: "mirror", group: "Ações", lead: <Icon name="phone" size={14} className="pal-ic" />, label: "Espelhar celular como aba", keys: "celular espelhamento screen mirror android", run: () => wb.openMirror() },

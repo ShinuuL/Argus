@@ -11,7 +11,7 @@
  * inferior é expandido em tela cheia. As demais áreas montam
  * src/areas/<area>/index.tsx.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { AREA_VIEWS } from "@/areas/registry";
 import TerminalArea from "@/areas/terminal";
@@ -24,6 +24,7 @@ import { CommandPalette } from "./CommandPalette";
 import { Icon } from "./icons";
 import { NavRail } from "./NavRail";
 import { RightPanel } from "./RightPanel";
+import { Splash } from "./Splash";
 import { StatusBar } from "./StatusBar";
 import { TopBar } from "./TopBar";
 import { useSyncActiveProject } from "./useActiveContext";
@@ -38,6 +39,25 @@ export function Shell() {
   const inspectorOpen = useLayout((s) => s.inspectorOpen);
   const ctx = useSyncActiveProject();
   useGlobalShortcuts();
+
+  /*
+   * Abertura: a janela do Tauri aparece com o shell já pintado, e antes ele
+   * simplesmente estava lá — do preto para a interface inteira, num quadro.
+   * Agora abre em dois tempos: o obturador em tela cheia (Splash) e, por baixo
+   * do véu que some, o shell se montando (classe `boot`). Os marcos são os
+   * mesmos do CSS em styles/shell.css. Tudo cai sozinho por tempo para que
+   * montar uma área nova (trocar de tela) não reanime nada.
+   */
+  const [splashing, setSplashing] = useState(true);
+  const [booting, setBooting] = useState(false);
+  useEffect(() => {
+    const ts = [
+      window.setTimeout(() => setBooting(true), 820),
+      window.setTimeout(() => setSplashing(false), 1140),
+      window.setTimeout(() => setBooting(false), 1720),
+    ];
+    return () => ts.forEach(window.clearTimeout);
+  }, []);
 
   // O app abre numa conversa nova: o chat é o lugar principal.
   useEffect(() => {
@@ -55,7 +75,8 @@ export function Shell() {
     // `data-area` é a área à vista, para a ponte de validação conferir que a
     // tela trocou de verdade. Sem isso um clique que não navegou passava por
     // bom: o roteiro só via que "algum" texto apareceu (ver src/dev/ponte.ts).
-    <div className="shell" data-area={area}>
+    <div className={booting ? "shell boot" : "shell"} data-area={area}>
+      {splashing && <Splash />}
       <TopBar />
       {error && (
         <div className="banner" role="alert">

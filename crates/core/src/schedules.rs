@@ -524,7 +524,7 @@ impl Scheduler {
                     Err(e) => {
                         let msg = e.to_string();
                         s.last_status = Some(RunStatus::Failed(msg.clone()));
-                        self.emit(SchedulerSignal::Notify { title: format!("Tarefa agendada não iniciou: {}", s.name), body: msg, task: None });
+                        self.emit(SchedulerSignal::Notify { title: format!("Rotina não iniciou: {}", s.name), body: msg, task: None });
                     }
                 }
             }
@@ -547,9 +547,9 @@ impl Scheduler {
         }
         drop(_g);
         let (title, body) = match &status {
-            RunStatus::Completed => (format!("Tarefa agendada concluída: {}", s.name), "Abra a conversa para ver o resultado.".to_string()),
-            RunStatus::Failed(e) => (format!("Tarefa agendada falhou: {}", s.name), e.clone()),
-            _ => (format!("Tarefa agendada cancelada: {}", s.name), String::new()),
+            RunStatus::Completed => (format!("Rotina concluída: {}", s.name), "Abra a conversa para ver o resultado.".to_string()),
+            RunStatus::Failed(e) => (format!("Rotina falhou: {}", s.name), e.clone()),
+            _ => (format!("Rotina cancelada: {}", s.name), String::new()),
         };
         self.emit(SchedulerSignal::Notify { title, body, task: Some(task) });
         self.emit(SchedulerSignal::Changed);

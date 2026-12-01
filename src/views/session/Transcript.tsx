@@ -194,14 +194,24 @@ export function liveActivity(entries: ChatEntry[], base: string | null): string 
   return "trabalhando…";
 }
 
-/** Linha "o agente está trabalhando…", com o passo atual e as reticências animadas. */
+/**
+ * Linha "o agente está trabalhando…", com o passo atual e o sinal de vida.
+ *
+ * O sinal é a esteira, não os três pontos pulando que todo chat usa: um traço
+ * que se desenha, fica pronto e sai pela esquerda enquanto o próximo entra
+ * pela direita — o gesto conclui, como um passo do agente conclui.
+ *
+ * São duas cópias do mesmo caminho (a segunda com meio ciclo de atraso); o CSS
+ * em session.css cuida do desenho e do deslize.
+ */
 export function WorkingLine({ activity }: { activity?: string }) {
   return (
     <div className="cv-working" role="status" aria-live="polite">
-      <span className="cv-working-wave" aria-hidden="true">
-        <i />
-        <i />
-        <i />
+      <span className="cv-belt" aria-hidden="true">
+        <svg viewBox="0 0 26 18" width="26" height="18" fill="none">
+          <path d="M2 13l4-6 4 4 4-7 4 5" />
+          <path d="M2 13l4-6 4 4 4-7 4 5" />
+        </svg>
       </span>
       <span className="cv-working-text">{activity ?? "trabalhando…"}</span>
     </div>

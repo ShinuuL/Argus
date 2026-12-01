@@ -72,6 +72,7 @@ import { Clock,
   Quote,
   Sparkles,
   MessagesSquare,
+  Bell,
 } from "lucide-react";
 
 const ICONS = {
@@ -137,6 +138,7 @@ const ICONS = {
   brain: Brain,
   circle: Circle,
   clock: Clock,
+  bell: Bell,
   history: History,
   // Estados do agente (AgentState)
   spinner: LoaderCircle,
@@ -176,11 +178,14 @@ export function Icon({ name, size = 16, filled = false, className }: IconProps) 
 }
 
 /**
- * Marca do Argus (seis pontos em anel, de docs/icone/argus.svg) desenhada com
+ * Marca do Argus (o obturador de docs/icone/argus.svg) desenhada com
  * `currentColor`, para seguir o tema — inclusive a cor de destaque escolhida.
+ *
+ * Sem o quadrado de fundo: na barra superior ela está sobre a superfície do
+ * app, e a moldura só engrossaria o desenho em 16 px. O arco de cima fica
+ * opaco e os outros dois a 45%, que é a mesma hierarquia do ícone colorido.
  */
 export function ArgusMark({ size = 16, className }: { size?: number; className?: string }) {
-  const pontos = [[512, 190], [791, 351], [791, 673], [512, 834], [233, 673], [233, 351]];
   return (
     <svg
       className={className ? `ic ${className}` : "ic"}
@@ -190,11 +195,12 @@ export function ArgusMark({ size = 16, className }: { size?: number; className?:
       fill="none"
       aria-hidden="true"
     >
-      <rect x="30" y="30" width="964" height="964" rx="190" stroke="currentColor" strokeOpacity=".45" strokeWidth="56" />
-      {pontos.map(([cx, cy]) => (
-        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="94" fill="currentColor" />
-      ))}
-      <circle cx="512" cy="512" r="188" stroke="currentColor" strokeWidth="104" />
+      <g stroke="currentColor" strokeWidth="120" strokeLinecap="round" strokeDasharray="400 1490">
+        <circle cx="512" cy="512" r="300" strokeOpacity=".45" />
+        <circle cx="512" cy="512" r="300" strokeOpacity=".45" transform="rotate(120 512 512)" />
+        <circle cx="512" cy="512" r="300" transform="rotate(240 512 512)" />
+      </g>
+      <circle cx="512" cy="512" r="142" fill="currentColor" />
     </svg>
   );
 }

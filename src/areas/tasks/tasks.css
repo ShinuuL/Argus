@@ -1,17 +1,58 @@
-/* Área Tarefas (agendadas). Cores e raios só por tokens. */
+/* Área Rotinas (tarefas agendadas). Cores e raios só por tokens. */
 /* Coluna: o estado vazio cresce e ocupa a altura em vez de deixar 630 px de nada embaixo. */
 .tka-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .tka-pad { padding: 12px 22px; }
 .tka-err { margin: 0; color: var(--err); font-size: var(--fs-2); }
-.tka-name { display: grid; gap: 2px; min-width: 0; }
+
+/* ---------------------------------------------------------------- a grade */
+/* Nome da rotina, com a barrinha de ligado à esquerda. */
+.tka-name { display: grid; grid-template-columns: 3px 1fr; column-gap: 10px; align-items: center; min-width: 0; }
+.tka-rail { grid-row: 1 / 3; align-self: stretch; min-height: 26px; border-radius: 2px; background: var(--run); }
+.tka-name.off .tka-rail { background: var(--border-strong); }
+.tka-name-main { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
+.tka-name.off .tka-name-main { color: var(--text-2); }
+.tka-name-sub { grid-column: 2; display: flex; align-items: center; gap: 5px; min-width: 0; margin-top: 1px; font-size: var(--fs-2); color: var(--text-2); }
+.tka-name-sub svg { flex: none; opacity: .7; }
+.tka-dot { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .5; flex: none; }
+
+.tka-when-cell { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fs-2); }
+.tka-when-cell svg { flex: none; opacity: .65; }
+/* Horários alinham coluna a coluna só com largura fixa de dígito. */
+.tka-next { font-variant-numeric: tabular-nums; color: var(--text); }
 .tka-last { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tka-link { border: 0; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: var(--fs-2); cursor: pointer; }
 .tka-link:hover { text-decoration: underline; }
 .tka-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
-.tka-row-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
-.tka-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2); color: var(--text-2); cursor: pointer; white-space: nowrap; }
-.tka-check input { accent-color: var(--accent); margin: 0; }
 
+.tka-row-actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+/* Executar e apagar só na linha sob o mouse (ou alcançada pelo teclado):
+   o interruptor é o único controle que precisa estar sempre legível. */
+.tka-hov { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ui-t tbody tr:hover .tka-hov, .ui-t tbody tr:focus-within .tka-hov { opacity: 1; }
+@media (hover: none) { .tka-hov { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tka-hov { transition: none; } }
+
+/* ---------------------------------------------------- interruptor ligado */
+/* Caixa de marcar nativa some numa grade escura; aqui o estado se lê de longe. */
+.tka-switch { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-2); color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.tka-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.tka-switch i {
+  position: relative; flex: none; width: 30px; height: 18px; border-radius: 999px;
+  background: var(--border-strong); transition: background var(--dur-fast) var(--ease-out);
+}
+.tka-switch i::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--surface); transition: transform var(--dur-fast) var(--ease-out);
+}
+.tka-switch input:checked + i { background: var(--run); }
+.tka-switch input:checked + i::after { transform: translateX(12px); }
+.tka-switch input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tka-switch.sm i { width: 26px; height: 15px; }
+.tka-switch.sm i::after { width: 11px; height: 11px; }
+.tka-switch.sm input:checked + i::after { transform: translateX(11px); }
+@media (prefers-reduced-motion: reduce) { .tka-switch i, .tka-switch i::after { transition: none; } }
+
+/* ----------------------------------------------------------- formulário */
 .tka-panel { width: 360px; flex: none; border-left: 1px solid var(--border); background: var(--surface); overflow-y: auto; }
 .tka-form { display: grid; gap: 14px; padding: 16px; margin: 10px; align-content: start; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-xl); }
 .tka-h { margin: 0 0 2px; font-size: var(--fs-3); font-weight: 600; color: var(--text); }
@@ -29,6 +70,25 @@
 .tka-days button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .tka-note { margin: 0; line-height: 1.45; }
 .tka-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Bloco "Quando": a recorrência e os campos que ela abre num quadro só, para o
+   formulário não mudar de altura no meio sem dizer de onde. */
+.tka-when { display: grid; gap: 12px; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); }
+.tka-when legend { padding: 0 4px; margin-left: -4px; font-size: var(--fs-2); color: var(--text-2); }
+.tka-when-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+/* A frase que a grade vai mostrar, conferível antes de salvar. */
+.tka-when-preview { display: flex; align-items: center; gap: 6px; margin: 0; padding-top: 2px; border-top: 1px solid var(--border); padding-block-start: 10px; color: var(--text); font-size: var(--fs-2); }
+.tka-when-preview svg { flex: none; color: var(--accent-text); }
+
+/* Campo de horário próprio (ver TimeField.tsx). */
+.tka-time { display: grid; gap: 6px; justify-items: start; }
+.tka-time-pick { display: flex; align-items: center; gap: 4px; }
+.tka-time-sep { color: var(--text-2); font-size: var(--fs-3); }
+.tka-time-presets { display: flex; gap: 4px; flex-wrap: wrap; }
+.tka-time-presets button { padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: 999px; background: none; color: var(--text-2); font: inherit; font-size: var(--fs-1); font-variant-numeric: tabular-nums; cursor: pointer; }
+.tka-time-presets button:hover { color: var(--text); }
+.tka-time-presets button.on { background: var(--selection); color: var(--text); border-color: var(--focus); }
+.tka-time-presets button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 /* Apagar: ícone discreto; fica vermelho só ao passar o mouse ou com foco. */
 .tk-del { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--text-2); }

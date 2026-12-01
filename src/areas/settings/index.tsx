@@ -91,7 +91,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
   {
     label: "Este computador",
     items: [
-      { id: "inicializacao", label: "Inicialização", keywords: "iniciar com o windows login abrir sozinho minimizado tarefas agendadas" },
+      { id: "inicializacao", label: "Inicialização", keywords: "iniciar com o windows login abrir sozinho minimizado rotinas tarefas agendadas" },
       { id: "updates", label: "Atualizações", keywords: "update atualizar versão release github instalador nsis reiniciar" },
       { id: "deps", label: "Dependências", keywords: "node npm instalar" },
       { id: "auxiliares", label: "Auxiliares", keywords: "helper elevado uac" },
@@ -375,7 +375,7 @@ function StartupPage() {
   return (
     <PageBody
       title="Inicialização"
-      lead="As tarefas agendadas só rodam com o Argus aberto. Para não depender de lembrar de abri-lo, ele pode iniciar junto com o Windows, minimizado."
+      lead="As rotinas só rodam com o Argus aberto. Para não depender de lembrar de abri-lo, ele pode iniciar junto com o Windows, minimizado."
     >
       {err && <div className="err" role="alert">{err}</div>}
       <div className="ui-card sa-card sa-init">

@@ -202,6 +202,104 @@ button.df-file:hover { background: var(--bg-hover); }
    ícones .rail, áreas em tela cheia, inspetor, paleta e barra de status .sb.
    ====================================================================== */
 .shell { font-family: var(--font-sans); background: var(--page); }
+
+/* ---------------------------------------------------------- abertura
+ * Dois tempos. Primeiro o obturador em tela cheia (`.sp`, Splash.tsx): os três
+ * arcos do ícone chegam girando até o lugar, a pupila acende e tudo abre para
+ * fora. Depois, por baixo do véu que some, a interface se monta na ordem em
+ * que se lê — a marca, a barra de ícones, o conteúdo. Acontece uma vez só
+ * (`splash` e `boot` caem por tempo em Shell.tsx), então trocar de área não
+ * reanima nada.
+ *
+ * Marcos (Shell.tsx usa os mesmos números): 0 ms o obturador entra; 820 ms a
+ * interface começa a se montar e o véu começa a sumir; 1140 ms o véu sai do
+ * DOM; 1720 ms a classe `boot` cai.
+ */
+.sp {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  background: var(--page);
+  pointer-events: none;
+  animation: sp-veil 1140ms linear both;
+}
+.sp-mark { color: var(--run); overflow: visible; }
+.sp-arc {
+  stroke: currentColor;
+  transform-origin: 50% 50%;
+  /* `--r` é o lugar de cada arco no obturador; `--o`, a opacidade final.
+     O arco de cima fica opaco e os outros dois a 45%, como no ícone. */
+  animation: sp-arc 1060ms cubic-bezier(.22, .9, .3, 1) both;
+}
+.sp-a1 { --r: 0deg; --o: .45; animation-delay: 0ms; }
+.sp-a2 { --r: 120deg; --o: .45; animation-delay: 70ms; }
+.sp-a3 { --r: 240deg; --o: 1; animation-delay: 140ms; }
+.sp-pupil { fill: currentColor; transform-origin: 50% 50%; animation: sp-pupil 900ms cubic-bezier(.2, 1.2, .35, 1) 200ms both; }
+
+/* O arco vem de fora, desenhando-se enquanto gira para o lugar (diafragma
+   fechando); passado o repouso curto, gira mais um pouco e abre para fora. */
+@keyframes sp-arc {
+  0% { opacity: 0; stroke-dashoffset: 400; transform: rotate(calc(var(--r) - 85deg)) scale(.78); }
+  25% { opacity: var(--o); }
+  55% { opacity: var(--o); stroke-dashoffset: 0; transform: rotate(var(--r)) scale(1); }
+  68% { opacity: var(--o); stroke-dashoffset: 0; transform: rotate(var(--r)) scale(1); }
+  100% { opacity: 0; stroke-dashoffset: 0; transform: rotate(calc(var(--r) + 30deg)) scale(1.55); }
+}
+@keyframes sp-pupil {
+  0% { opacity: 0; transform: scale(0); }
+  40% { opacity: 1; transform: scale(1); }
+  58% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.2); }
+}
+/* O véu só começa a sumir quando a interface já está se montando por baixo:
+   a troca é uma passagem, não um corte. */
+@keyframes sp-veil {
+  0%, 72% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* Movimento reduzido: o obturador fica parado, inteiro, e o véu some. */
+@media (prefers-reduced-motion: reduce) {
+  .sp-arc { animation: sp-still 1140ms linear both; }
+  .sp-pupil { animation: sp-still 1140ms linear both; }
+  @keyframes sp-still { 0% { opacity: 0; } 20%, 100% { opacity: var(--o, 1); } }
+}
+
+.shell.boot .tb { animation: sh-boot-top 320ms var(--ease-out) both; }
+.shell.boot .tb-logo { animation: sh-boot-mark 460ms cubic-bezier(.2, 1.3, .35, 1) 60ms both; }
+.shell.boot .rail { animation: sh-boot-rail 380ms var(--ease-out) 80ms both; }
+/* O rail se preenche de cima para baixo: cada ícone entra 24 ms depois do de cima. */
+.shell.boot .rail .ri { animation: sh-boot-ri 300ms var(--ease-out) both; }
+.shell.boot .rail .ri:nth-child(1) { animation-delay: 150ms; }
+.shell.boot .rail .ri:nth-child(2) { animation-delay: 174ms; }
+.shell.boot .rail .ri:nth-child(3) { animation-delay: 198ms; }
+.shell.boot .rail .ri:nth-child(4) { animation-delay: 222ms; }
+.shell.boot .rail .ri:nth-child(5) { animation-delay: 246ms; }
+.shell.boot .rail .ri:nth-child(6) { animation-delay: 270ms; }
+.shell.boot .rail .ri:nth-child(n + 7) { animation-delay: 294ms; }
+.shell.boot .sh-body > .ui-area,
+.shell.boot .sh-main { animation: sh-boot-body 420ms var(--ease-out) 140ms both; }
+.shell.boot .wb-status { animation: sh-boot-bottom 320ms var(--ease-out) 260ms both; }
+
+@keyframes sh-boot-top { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes sh-boot-bottom { from { opacity: 0; transform: translateY(6px); } }
+@keyframes sh-boot-rail { from { opacity: 0; transform: translateX(-10px); } }
+@keyframes sh-boot-ri { from { opacity: 0; transform: translateX(-6px); } }
+/* O conteúdo sobe de leve e sai de uma escala quase imperceptível: é o que dá
+   a sensação de a janela ganhar profundidade em vez de piscar na tela. */
+@keyframes sh-boot-body { from { opacity: 0; transform: translateY(8px) scale(.994); } }
+/* A marca é a única coisa que passa do alvo e volta — o olho do Argus abrindo. */
+@keyframes sh-boot-mark { from { opacity: 0; transform: scale(.4) rotate(-25deg); } }
+/* Movimento reduzido: a mesma ordem de entrada, só em opacidade. */
+@media (prefers-reduced-motion: reduce) {
+  .shell.boot .tb, .shell.boot .tb-logo, .shell.boot .rail, .shell.boot .rail .ri,
+  .shell.boot .sh-body > .ui-area, .shell.boot .sh-main, .shell.boot .wb-status {
+    animation-name: sh-boot-fade;
+  }
+  @keyframes sh-boot-fade { from { opacity: 0; } }
+}
+
 /* A busca fica centralizada na janela (não no espaço que sobra), em qualquer área. */
 .tb { position: relative; height: 34px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 0 0 10px; border-bottom: 1px solid var(--border); background: var(--page); font-size: var(--fs-3); user-select: none; }
 /* Marca do Argus no lugar do antigo quadrado de acento. */
@@ -240,7 +338,7 @@ button.df-file:hover { background: var(--bg-hover); }
 /* Inspetor */
 .rp > .ui-tabs { align-items: center; gap: 0; padding: 6px 4px; overflow-x: auto; scrollbar-width: none; }
 .rp > .ui-tabs::-webkit-scrollbar { display: none; }
-/* Cinco abas não cabem em ~300 px: mais justas, e a lista rola (a ativa vem para a vista). */
+/* As abas do inspetor não cabem em ~300 px: mais justas, e a lista rola (a ativa vem para a vista). */
 .rp > .ui-tabs .ui-tab { flex: none; padding: 3px 6px; font-size: var(--fs-2); }
 
 /* Barra de status (.sb) */

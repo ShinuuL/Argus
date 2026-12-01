@@ -427,7 +427,7 @@ export const CENARIOS: Cenario[] = lista([
    */
   { id: "git-cheio", rotulo: "Git · repositórios e inatividade", area: "git", respostas: CHEIO_GIT, esperar: ["6 repositórios", "Inatividade", "2 parados há 30+ dias", "em dia"] },
   { id: "servidores-vazio", rotulo: "Servidores · vazio", area: "servers", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum servidor em execução"] },
-  { id: "agendadas-vazio", rotulo: "Agendadas · vazio", area: "tasks", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhuma tarefa agendada"] },
+  { id: "agendadas-vazio", rotulo: "Agendadas · vazio", area: "tasks", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhuma rotina"] },
   { id: "metricas-vazio", rotulo: "Métricas · sem histórico", area: "metrics", respostas: { ...VAZIO, metrics_report: { valor: { ...RELATORIO, has_db: false, days: [], projects: [], providers: [], models: [], total: linha("total", 0) } } }, esperar: ["Histórico desligado", "Nenhum uso registrado no período"] },
 
   // ---- carregando (a área já prova que a tela montou; o texto muda de tela para tela)
@@ -438,7 +438,7 @@ export const CENARIOS: Cenario[] = lista([
   // ---- erro
   { id: "servidores-erro", rotulo: "Servidores · erro", area: "servers", respostas: ERRO("não consegui listar as portas: acesso negado", "servers_list"), esperar: ["acesso negado"] },
   { id: "metricas-erro", rotulo: "Métricas · erro", area: "metrics", respostas: ERRO("banco de histórico corrompido (database disk image is malformed)", "metrics_report"), esperar: ["banco de histórico corrompido"] },
-  { id: "agendadas-erro", rotulo: "Agendadas · erro", area: "tasks", respostas: ERRO("não consegui ler as tarefas agendadas", "schedules_list"), esperar: ["não consegui ler as tarefas agendadas"] },
+  { id: "agendadas-erro", rotulo: "Agendadas · erro", area: "tasks", respostas: ERRO("não consegui ler as rotinas", "schedules_list"), esperar: ["não consegui ler as rotinas"] },
   { id: "dispositivos-erro", rotulo: "Dispositivos · ADB recusando", area: "devices", respostas: ERRO("adb: device unauthorized. Confirme a depuração USB no aparelho.", "devices_list", "devices_status"), esperar: ["device unauthorized"] },
 
   // ---- cheio
