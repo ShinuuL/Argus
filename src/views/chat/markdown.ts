@@ -144,10 +144,7 @@ function blocks(text: string): string {
 const LANG = /^[\w+#.-]{1,24}$/;
 
 /** Um bloco de código, com o rótulo da linguagem e o botão de copiar. */
-function codeBlock(part: string): string {
-  const nl = part.indexOf("\n");
-  const info = nl >= 0 ? part.slice(0, nl).trim() : "";
-  const code = nl >= 0 ? part.slice(nl + 1) : part;
+function codeBlock(info: string, code: string): string {
   const lang = LANG.test(info) ? info : "";
   return (
     `<div class="chat-code"><div class="chat-code-head"><span class="chat-code-lang">${esc(lang)}</span>` +
@@ -157,12 +154,46 @@ function codeBlock(part: string): string {
 }
 
 /**
+ * Cerca de bloco de código: três crases **no começo da linha** (até 3 espaços
+ * de recuo, como no CommonMark).
+ *
+ * A exigência de começo de linha não é detalhe. Antes isto era
+ * `src.split(/```/)`, que partia em qualquer crase tripla do texto — inclusive
+ * numa escrita no meio de uma frase, ou dentro de um trecho em `código`. Bastava
+ * o agente citar o nome de um bloco no meio de um parágrafo para todo o resto da
+ * resposta virar um bloco de código com destaque de sintaxe, até a próxima crase
+ * tripla.
+ */
+const ABRE = /^ {0,3}```(.*)$/;
+/** Cerca de fechamento: só as crases, sem rótulo depois. */
+const FECHA = /^ {0,3}```\s*$/;
+
+/**
  * Markdown em HTML seguro. O clique nos botões `.chat-copy` e nos links é
  * tratado por quem renderiza (ver `Markdown` em MessageView.tsx).
  */
 export function md(src: string): string {
-  return src
-    .split(/```/)
-    .map((part, i) => (i % 2 === 1 ? codeBlock(part) : blocks(part)))
-    .join("");
+  const linhas = src.split("\n");
+  const out: string[] = [];
+  let prosa: string[] = [];
+  const despeja = () => {
+    if (prosa.length) out.push(blocks(prosa.join("\n")));
+    prosa = [];
+  };
+  for (let i = 0; i < linhas.length; ) {
+    const abre = ABRE.exec(linhas[i]);
+    if (!abre) {
+      prosa.push(linhas[i++]);
+      continue;
+    }
+    despeja();
+    i++;
+    const corpo: string[] = [];
+    while (i < linhas.length && !FECHA.test(linhas[i])) corpo.push(linhas[i++]);
+    // Cerca sem fechamento (resposta ainda sendo escrita): vai até o fim.
+    i++;
+    out.push(codeBlock(abre[1].trim(), corpo.join("\n")));
+  }
+  despeja();
+  return out.join("");
 }
