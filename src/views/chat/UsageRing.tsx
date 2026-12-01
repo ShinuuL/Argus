@@ -30,7 +30,19 @@ type Row = {
   pct: number | null;
   resetAtSec: number | null;
   status: string;
+  /** Quando a leitura foi feita, se não for de agora. */
+  lidoEmSec?: number | null;
 };
+
+/** "há 7 min", "há 2 h". Vazio quando a leitura é de agora. */
+function agoLabel(sec: number | null | undefined): string {
+  if (sec == null) return "";
+  const min = Math.floor((Date.now() / 1000 - sec) / 60);
+  if (min < 1) return "agora";
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `há ${h} h` : `há ${Math.floor(h / 24)} d`;
+}
 
 function tone(u: number, status: string): "ok" | "warn" | "err" {
   if (status === "rejected" || u >= 0.9) return "err";
@@ -87,6 +99,7 @@ export function UsageRing() {
       pct: Math.round((l.utilization ?? 0) * 100),
       resetAtSec: l.resets_at,
       status: l.status,
+      lidoEmSec: l.lido_em,
     }));
   // Sem dados a CLI ainda não informou cota: mostre o anel vazio, com uma
   // explicação honesta, em vez de sumir com o indicador.
@@ -134,7 +147,9 @@ export function UsageRing() {
               <div className="ur-line">
                 <span className="ur-name">{row.name}</span>
                 <span className="ur-meta">
-                  {resetLabel(row.resetAtSec)}
+                  {/* Leitura de antes vem rotulada: um número velho sem aviso
+                      se passa por atual, que é pior do que não mostrar. */}
+                  {row.lidoEmSec != null ? `Lido ${agoLabel(row.lidoEmSec)}` : resetLabel(row.resetAtSec)}
                   <b>{shown == null ? "—" : `${shown}%`}</b>
                 </span>
               </div>
@@ -149,7 +164,11 @@ export function UsageRing() {
           );
         })}
         {!idle && (
-          <p className="ur-note">Estas são as cotas reais da sua conta, não estimativa.</p>
+          <p className="ur-note">
+            {all.some((r) => r.lidoEmSec != null)
+              ? "Cotas reais da sua conta. A consulta ao vivo não respondeu agora, então estes são os últimos valores lidos — ficam aqui até chegar informação nova."
+              : "Estas são as cotas reais da sua conta, não estimativa."}
+          </p>
         )}
       </Popover>
     </span>

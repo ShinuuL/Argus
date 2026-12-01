@@ -1020,6 +1020,12 @@ export interface RateLimitInfo {
   resets_at: number | null;
   /** "allowed", "allowed_warning" ou "rejected". */
   status: string;
+  /**
+   * Segundos desde 1970 em que esta leitura foi feita. Só vem quando o valor
+   * saiu do banco porque a consulta ao vivo falhou (token vencido, rede fora,
+   * app recém-aberto): é um número de antes, não de agora.
+   */
+  lido_em?: number | null;
 }
 
 /** Andamento de um subagente (só ao vivo). */

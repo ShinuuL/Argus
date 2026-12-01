@@ -106,6 +106,55 @@ pub fn parse(body: &Value) -> Vec<Value> {
     out
 }
 
+/// Prefixo das leituras guardadas no `settings`, uma linha por janela.
+pub const GUARDADA_PREFIXO: &str = "conta.";
+
+/// Chave da janela guardada.
+pub fn guardada_key(janela: &str) -> String {
+    format!("{GUARDADA_PREFIXO}{janela}")
+}
+
+/// A janela com a hora em que foi lida, para gravar.
+///
+/// `lido_em` é o que separa "23% agora" de "23% quando deu para perguntar". Sem
+/// ele a leitura guardada se passaria por atual, que é pior do que não mostrar.
+pub fn com_leitura(w: &Value, agora: i64) -> Value {
+    let mut v = w.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("lido_em".into(), Value::from(agora));
+    }
+    v
+}
+
+/// Leituras guardadas que ainda valem, a partir das linhas com o prefixo
+/// `conta.`. `now` em segundos desde 1970.
+///
+/// Mesma régua da fonte antiga: ciclo cujo reinício já passou não volta. O
+/// número seria de um período vencido, e repetir ali o percentual do ciclo
+/// anterior é afirmar um consumo que ninguém mediu. A diferença é que, dentro
+/// do ciclo, a leitura **sobrevive** a reinício do app, rede fora e token
+/// vencido — era aí que a bolinha apagava sozinha.
+pub fn guardadas<I>(rows: I, now: u64) -> Vec<Value>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    let mut out = Vec::new();
+    for (_, s) in rows {
+        let Ok(v) = serde_json::from_str::<Value>(&s) else { continue };
+        if v.get("window").and_then(Value::as_str).is_none() {
+            continue;
+        }
+        if v.get("utilization").and_then(Value::as_f64).is_none() {
+            continue;
+        }
+        if v.get("resets_at").and_then(Value::as_u64).is_some_and(|r| r <= now) {
+            continue;
+        }
+        out.push(v);
+    }
+    out
+}
+
 /// Quanto tempo a última resposta vale. A tela relê a cada 30 s e o cartão das
 /// Métricas também chama: sem isto seriam duas requisições por ciclo, e o
 /// número não muda tão rápido assim.
@@ -234,6 +283,59 @@ mod tests {
         let w = parse(&serde_json::json!({ "five_hour": { "utilization": 10.0, "resets_at": "ontem" } }));
         assert_eq!(w.len(), 1);
         assert_eq!(w[0]["resets_at"], Value::Null);
+    }
+
+    fn guardada(janela: &str, pct: f64, resets: Option<u64>) -> (String, String) {
+        let w = serde_json::json!({ "window": janela, "utilization": pct, "resets_at": resets, "status": "allowed" });
+        (guardada_key(janela), com_leitura(&w, 1_000).to_string())
+    }
+
+    /// O caso que fazia a bolinha apagar: leitura boa, depois falha. A leitura
+    /// guardada responde no lugar, com a hora em que foi lida.
+    #[test]
+    fn leitura_guardada_sobrevive_a_falha() {
+        let linhas = vec![guardada("five_hour", 0.23, Some(2_000))];
+        let out = guardadas(linhas, 1_500);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["utilization"], 0.23);
+        assert_eq!(out[0]["lido_em"], 1_000, "a tela precisa saber que o número é de antes");
+    }
+
+    /// A régua da fonte antiga continua valendo: ciclo vencido não volta.
+    /// Repetir ali o percentual do ciclo anterior inventaria consumo.
+    #[test]
+    fn ciclo_vencido_nao_volta() {
+        let linhas = vec![guardada("five_hour", 0.23, Some(2_000))];
+        assert!(guardadas(linhas, 2_000).is_empty(), "no próprio segundo do reinício já não vale");
+        let linhas = vec![guardada("five_hour", 0.23, Some(2_000))];
+        assert!(guardadas(linhas, 9_999).is_empty());
+    }
+
+    /// Janela sem reinício conhecido não é descartada: o percentual é o que
+    /// importa, e `parse` já aceita `resets_at` ilegível.
+    #[test]
+    fn sem_reinicio_a_leitura_vale() {
+        let linhas = vec![guardada("seven_day", 0.08, None)];
+        assert_eq!(guardadas(linhas, 9_999).len(), 1);
+    }
+
+    #[test]
+    fn linha_ilegivel_ou_sem_percentual_e_ignorada() {
+        let linhas = vec![
+            ("conta.x".to_string(), "não é json".to_string()),
+            ("conta.y".to_string(), r#"{"utilization":0.5}"#.to_string()),
+            ("conta.z".to_string(), r#"{"window":"five_hour"}"#.to_string()),
+        ];
+        assert!(guardadas(linhas, 0).is_empty());
+    }
+
+    /// A chave é por janela: duas leituras da mesma janela substituem, não
+    /// acumulam — senão a bolinha somaria o mesmo limite duas vezes.
+    #[test]
+    fn a_chave_e_por_janela() {
+        assert_eq!(guardada_key("five_hour"), "conta.five_hour");
+        assert_eq!(guardada_key("seven_day"), "conta.seven_day");
+        assert_ne!(guardada_key("five_hour"), guardada_key("seven_day"));
     }
 
     #[test]

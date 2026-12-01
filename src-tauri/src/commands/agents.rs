@@ -327,6 +327,30 @@ pub async fn rate_limits(ctx: State<'_, AppCtx>) -> Result<Vec<serde_json::Value
         .unwrap_or(0);
     let conta = argus_core::account_usage::fetch().await;
     let Some(db) = ctx.orch.db() else { return Ok(conta) };
+    /*
+     * A leitura da conta só vivia num cache de 20 s em memória, e falha não é
+     * guardada de propósito (para a próxima tentar de novo). O efeito colateral
+     * era a bolinha apagar sozinha: app reiniciado, token vencido ou rede fora
+     * devolviam lista vazia, e a fonte antiga quase nunca tem percentual (a CLI
+     * só manda acima de 90%). Agora a última leitura boa fica no banco e
+     * responde até chegar informação nova.
+     */
+    let conta = if conta.is_empty() {
+        argus_core::account_usage::guardadas(
+            db.settings_by_prefix(argus_core::account_usage::GUARDADA_PREFIXO).map_err(err)?,
+            now,
+        )
+    } else {
+        for w in &conta {
+            let Some(janela) = w["window"].as_str() else { continue };
+            let valor = argus_core::account_usage::com_leitura(w, now as i64);
+            let _ = db.set_setting(
+                &argus_core::account_usage::guardada_key(janela),
+                Some(&valor.to_string()),
+            );
+        }
+        conta
+    };
     // A seleção mora no core, ao lado de quem grava: o formato já se separou
     // duas vezes quando leitura e escrita ficaram em arquivos diferentes.
     let gravadas = argus_core::agents::orchestrator::live_rate_limits(db.settings_by_prefix("ratelimit.").map_err(err)?, now);
