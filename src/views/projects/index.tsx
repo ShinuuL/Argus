@@ -77,6 +77,43 @@ function shortModel(task: Task): string {
   return m.replace(/^claude-/, "").replace(/-\d{8}$/, "").replace(/(\d+)-(\d+)$/, "$1.$2");
 }
 
+/** Uma sessão e os ramos que saíram dela. */
+interface SessionNode {
+  task: Task;
+  children: SessionNode[];
+}
+
+/**
+ * Aninha as sessões pelo `fork_of`, que já existia e ninguém usava.
+ *
+ * "Voltar a este ponto" cria uma sessão nova com `fork_of` apontando para a
+ * de origem — o banco guarda isso desde sempre (`tasks.fork_of`), a API
+ * entrega e a barra até desenhava a etiqueta "ramo". Só que a lista era
+ * chapada: o ramo aparecia longe do tronco, às vezes com dez conversas de
+ * outros projetos no meio, e a etiqueta dizia "#41" para o usuário procurar
+ * o #41 com o olho.
+ *
+ * Duas regras que não são óbvias:
+ *
+ * - **Ramo cujo pai não está à vista vira raiz.** O pai pode ter sido escondido
+ *   pelo filtro de encerradas, pelo de arquivadas ou pela busca. Pendurar o
+ *   filho num pai invisível sumiria com ele da lista — e sumir é pior do que
+ *   aparecer sem o tronco. Aí a etiqueta "ramo" continua valendo, e é por isso
+ *   que ela só é desenhada na profundidade 0.
+ * - **A ordem de entrada é preservada.** `tasks` já chega ordenado; reordenar
+ *   aqui mudaria a lista inteira para resolver um caso raro.
+ */
+function branchTree(sessions: Task[]): SessionNode[] {
+  const byId = new Map<number, SessionNode>(sessions.map((t) => [t.id, { task: t, children: [] }]));
+  const roots: SessionNode[] = [];
+  for (const node of byId.values()) {
+    const pai = node.task.fork_of != null ? byId.get(node.task.fork_of) : undefined;
+    if (pai && pai !== node) pai.children.push(node);
+    else roots.push(node);
+  }
+  return roots;
+}
+
 interface SessionRowProps {
   task: Task;
   current: boolean;
@@ -85,9 +122,16 @@ interface SessionRowProps {
   picked: boolean;
   onToggle(id: number): void;
   onMenu(e: MouseEvent, task: Task): void;
+  /** Quantos ramos acima: 0 é a sessão de origem. */
+  depth: number;
+  /** Quantos ramos saem desta sessão; 0 esconde a seta. */
+  branches: number;
+  /** Os ramos estão à vista. */
+  open?: boolean;
+  onToggleOpen?(id: number): void;
 }
 
-function SessionRow({ task, current, picking, picked, onToggle, onMenu }: SessionRowProps) {
+function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, branches, open: aberta, onToggleOpen }: SessionRowProps) {
   const unread = useApp((s) => !!s.unread[task.id]);
   const auto = useApp((s) => s.autowork[task.id]);
   const denied = useApp((s) => s.attention[task.id]);
@@ -103,6 +147,7 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu }: Sessio
     picking && "picking",
     picking && picked && "picked",
     task.archived && "archived",
+    depth > 0 && "branch",
   ]
     .filter(Boolean)
     .join(" ");
@@ -114,6 +159,9 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu }: Sessio
       tabIndex={0}
       aria-current={current}
       aria-selected={picking ? picked : undefined}
+      aria-level={depth + 1}
+      aria-expanded={branches > 0 ? aberta : undefined}
+      style={depth > 0 ? { marginLeft: 6 + depth * 12 } : undefined}
       title={`#${task.id} · ${agentStateTitle(agentStateOf(task.state, denied), task.state, denied)}${task.fork_of != null ? ` · ramo de #${task.fork_of}` : ""}${task.archived ? " · arquivada" : ""}\n${task.provider}${task.model ? ` · ${task.model}` : ""}\n${task.prompt}`}
       onClick={open}
       onKeyDown={(e) => onActivateKey(e, open)}
@@ -124,9 +172,28 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu }: Sessio
           {picked && <Icon name="check" size={10} />}
         </span>
       )}
+      {branches > 0 ? (
+        <button
+          type="button"
+          className="pj-caret"
+          aria-label={aberta ? `Recolher os ${branches} ramos` : `Mostrar os ${branches} ramos`}
+          title={aberta ? "Recolher os ramos" : `${branches} ramo${branches === 1 ? "" : "s"} desta sessão`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleOpen?.(task.id);
+          }}
+        >
+          <Icon name={aberta ? "chevronDown" : "chevronRight"} size={12} />
+        </button>
+      ) : (
+        /* Sem ramo, o lugar da seta continua reservado: senão o título de
+           cada linha começa numa coluna diferente e a lista vira serrote. */
+        <span className="pj-caret empty" aria-hidden="true" />
+      )}
       <StatusDot tone={DOT_TONE[agentStateOf(task.state, denied)]} title={agentStateLabel(agentStateOf(task.state, denied))} />
       <span className="pj-session-title ellipsis">{taskTitle(task)}</span>
-      {task.fork_of != null && (
+      {/* A etiqueta "ramo" só aparece solta: aninhada, o recuo já diz isso. */}
+      {task.fork_of != null && depth === 0 && (
         <span className="pj-tag fork" title={`Ramo da sessão #${task.fork_of}`}>
           ramo
         </span>
@@ -178,6 +245,19 @@ export default function ProjectsView() {
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  /*
+   * Ramos recolhidos, por id da sessão de origem. O padrão é **aberto**: quem
+   * tem ramo tem poucos, e o motivo de aninhar era justamente poder ver o
+   * tronco e o ramo juntos. Guardar o que está fechado (e não o que está
+   * aberto) é o que faz uma sessão nova já nascer visível.
+   */
+  const [foldedBranches, setFoldedBranches] = useState<Set<number>>(new Set());
+  const toggleBranch = (id: number) =>
+    setFoldedBranches((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   const q = query.trim().toLowerCase();
   const rows = useMemo(() => {
@@ -191,7 +271,7 @@ export default function ProjectsView() {
           if (!showArchived && t.archived) return false;
           return nameHit || t.prompt.toLowerCase().includes(q) || `#${t.id}` === q;
         });
-        return { project: p, sessions, total: all.length, show: nameHit || sessions.length > 0 };
+        return { project: p, sessions, tree: branchTree(sessions), total: all.length, show: nameHit || sessions.length > 0 };
       })
       .filter((r) => r.show);
   }, [projects, tasks, q, hideClosed, showArchived]);
@@ -206,6 +286,28 @@ export default function ProjectsView() {
   const canUnarchive = pickedTasks.some((t) => !!t.archived);
 
   const fail = (e: unknown) => useApp.getState().setError(errorMessage(e));
+
+  /** Desenha a sessão e, se os ramos dela estiverem abertos, os ramos abaixo. */
+  const renderBranches = (nodes: SessionNode[], depth: number): JSX.Element[] =>
+    nodes.flatMap((n) => {
+      const aberta = !foldedBranches.has(n.task.id);
+      const linha = (
+        <SessionRow
+          key={n.task.id}
+          task={n.task}
+          current={n.task.id === currentTask}
+          picking={picking}
+          picked={picked.has(n.task.id)}
+          onToggle={togglePick}
+          onMenu={sessionMenu}
+          depth={depth}
+          branches={n.children.length}
+          open={aberta}
+          onToggleOpen={toggleBranch}
+        />
+      );
+      return aberta ? [linha, ...renderBranches(n.children, depth + 1)] : [linha];
+    });
 
   const togglePick = (id: number) =>
     setPicked((p) => {
@@ -399,7 +501,7 @@ export default function ProjectsView() {
                 : "Nenhuma sessão neste filtro."}
           </div>
         )}
-        {rows.map(({ project: p, sessions, total }) => {
+        {rows.map(({ project: p, sessions, tree, total }) => {
           const open = q ? true : !collapsed[p.path];
           const isSel = samePath(p.path, selected);
           const toggle = () => {
@@ -439,17 +541,7 @@ export default function ProjectsView() {
               </h4>
               {open && (
                 <div className="pj-sessions" role="group">
-                  {sessions.map((t) => (
-                    <SessionRow
-                      key={t.id}
-                      task={t}
-                      current={t.id === currentTask}
-                      picking={picking}
-                      picked={picked.has(t.id)}
-                      onToggle={togglePick}
-                      onMenu={sessionMenu}
-                    />
-                  ))}
+                  {renderBranches(tree, 0)}
                   {/* Projeto sem nenhuma sessão: só o cabeçalho (o "+" dele começa uma conversa). */}
                   {sessions.length === 0 && total > 0 && !p.missing && (
                     <button className="pj-none" onClick={() => newChat(p.path)}>

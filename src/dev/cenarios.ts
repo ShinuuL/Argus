@@ -100,12 +100,19 @@ const tarefa = (id: number, prompt: string, state: Task["state"], project: strin
   fork_of: null,
 });
 
+/*
+ * Duas sessões são **ramo** (`fork_of`), que é o que a barra esquerda aninha:
+ * a 28 saiu da 27 e a 26 saiu da 28, para a foto ter dois níveis e não só um.
+ * Sem isso a árvore de ramos nunca aparecia na galeria — era o caso que
+ * existia no banco desde o "Voltar a este ponto" e nenhum cenário cobria.
+ */
 const TAREFAS: Task[] = [
   tarefa(31, "Corrigir o cálculo de ICMS ST na emissão", "Running", "integracao-fiscal"),
   tarefa(30, "Migrar o painel para a nova paleta", "Running", "painel"),
   tarefa(29, "Teste de ponta a ponta do checkout", "Queued", "loja-web"),
-  tarefa(28, "Subir o servidor de desenvolvimento", "Completed", "loja-api"),
   tarefa(27, "Revisar o contrato da API de estoque", { Failed: "a CLI saiu com código 1" }, "loja-api"),
+  { ...tarefa(28, "Subir o servidor de desenvolvimento", "Completed", "loja-api"), fork_of: 27 },
+  { ...tarefa(26, "Servidor na porta livre mais próxima", "Completed", "loja-api"), fork_of: 28 },
 ];
 
 const servidor = (pid: number, name: string, port: number, cwd: string): ServerInfo => ({
@@ -439,6 +446,12 @@ export const CENARIOS: Cenario[] = lista([
   { id: "agendadas-cheio", rotulo: "Agendadas · cheio", area: "tasks", respostas: CHEIO, esperar: ["Testes da manhã", "Varredura de dependências"] },
   { id: "metricas-cheio", rotulo: "Métricas · 14 dias", area: "metrics", respostas: CHEIO, esperar: ["Tokens por dia", "66%"] },
   { id: "conversas-cheio", rotulo: "Conversas · com histórico", area: "chat", sessao: 31, respostas: CONVERSA, esperar: ["Corrigir o cálculo de ICMS ST", "Os 34 testes do módulo fiscal passam"] },
+  /*
+   * A barra esquerda com ramos aninhados. `esperar` cobra as três linhas da
+   * cadeia 27 → 28 → 26: se a árvore pendurasse um ramo no pai errado, ou
+   * sumisse com ele, uma delas faltaria no texto da tela.
+   */
+  { id: "conversas-ramos", rotulo: "Conversas · ramos aninhados", area: "chat", respostas: CHEIO, esperar: ["Revisar o contrato da API de estoque", "Subir o servidor de desenvolvimento", "Servidor na porta livre mais próxima"] },
   { id: "conversas-ask-quebrado", rotulo: "Conversas · pergunta ilegível", area: "chat", sessao: 31, respostas: ASK_QUEBRADO, esperar: ["não deu para ler"] },
   { id: "dispositivos-cheio", rotulo: "Dispositivos · três aparelhos", area: "devices", respostas: DISPOSITIVOS, esperar: ["Galaxy S23", "Redmi Note 12"] },
 

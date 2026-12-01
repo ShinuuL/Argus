@@ -38,6 +38,25 @@
 .pj-session.closed .pj-session-title { text-decoration: line-through; text-decoration-color: var(--border-strong); }
 .pj-session-title { flex: 1; min-width: 0; }
 .pj-provider { display: none; }
+
+/*
+ * Seta dos ramos (sessões criadas por "Voltar a este ponto", ligadas pelo
+ * `fork_of`). O espaço dela é reservado mesmo quando não há ramo: sem isso o
+ * título de cada linha começaria numa coluna diferente e a lista viraria
+ * serrote — o recuo deixaria de significar "é ramo de quem está acima".
+ */
+.pj-caret {
+  flex: none; width: 14px; height: 14px; padding: 0; border: 0; background: none;
+  display: inline-grid; place-items: center; color: var(--text-2); border-radius: var(--radius-sm);
+}
+.pj-caret.empty { visibility: hidden; }
+.pj-caret:hover { background: var(--bg-control-hover); color: var(--text); }
+.pj-caret:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/*
+ * O filete à esquerda do ramo é o que liga visualmente o filho ao tronco —
+ * o recuo sozinho some quando a sessão de cima rola para fora da vista.
+ */
+.pj-session.branch { border-left: 1px solid var(--border-strong); border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .pj-tag { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--text-2); font-size: var(--fs-1); font-weight: 400; }
 .pj-tag.run { color: var(--run); border-color: color-mix(in srgb, var(--run) 45%, transparent); }
 .pj-tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
