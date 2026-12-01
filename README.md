@@ -1,178 +1,125 @@
 # Argus
 
-**Um centro de comando local para projetos, agentes de IA e ferramentas de desenvolvimento.**
+Uma IDE de desktop para trabalhar com agentes de linha de comando — Claude Code,
+OpenCode, Codex e Gemini — no Windows. Cada conversa roda num processo da CLI
+escolhida, dentro de um projeto, e o Argus cuida do que a CLI sozinha não cuida:
+onde o trabalho acontece, quanto custou, o que foi alterado na pasta, e o que um
+agente precisa saber sobre o que o outro está fazendo.
 
-O Argus é uma IDE desktop que reúne projetos de uma pasta raiz e orquestra agentes de programação por meio de suas CLIs oficiais. Seu objetivo é permitir que o desenvolvedor distribua trabalho entre agentes, acompanhe execuções, revise alterações e mantenha controle sobre o que será aplicado ao projeto.
+Tauri 2 por fora, `argus-core` em Rust por dentro, interface em React 18 e
+TypeScript.
 
-> O Argus está em desenvolvimento ativo. Recursos descritos neste README devem ser interpretados conforme o estado indicado no repositório; propostas futuras estão documentadas em `docs/ESPECIFICACAO_EVOLUCAO.md`.
+## O que ele faz
 
-## Visão geral
+**Conversas em cópia isolada.** Por padrão cada conversa trabalha num worktree
+do git, só com o que está commitado; você revisa o diff e aplica. O modo direto,
+quando escolhido, mexe na pasta de verdade.
 
-- Gerenciamento de múltiplos projetos em uma única interface.
-- Orquestração de Claude Code, OpenCode, Codex e Gemini por suas CLIs.
-- Sessões, histórico, anexos e acompanhamento de execução.
-- Revisão de alterações com diff, aplicação ou descarte.
-- Trabalho direto na pasta ou isolado em Git worktrees.
-- Terminais, servidores, métricas e ferramentas de desenvolvimento.
-- Acompanhamento remoto pelo celular, com evolução planejada para registro offline de pendências.
+**Mural de arquivos.** Toda ferramenta de arquivo que passa vira uma anotação de
+quem está mexendo em quê, agora. Duas conversas na mesma pasta não se bloqueiam:
+cada uma recebe no começo do turno seguinte o aviso do que a outra está tocando,
+e o painel "Arquivos em uso" mostra o estado. Um agente pode também **declarar o
+terreno antes de começar** e mandar recado para outro — anotação é lembrete,
+declaração é reserva.
 
-## Arquitetura
+**Custo e uso à vista.** Tokens, custo equivalente em API por turno e por dia, e
+a janela de uso do plano lida da própria conta.
 
-| Camada | Tecnologia |
+**Ponto de retorno.** Antes de cada pedido o Argus fotografa a pasta: dá para
+desfazer o que um pedido mudou em disco sem mexer na conversa.
+
+**Servidores, terminal e arquivos** no mesmo lugar — o que o agente abriu
+aparece com o processo e um botão para derrubar.
+
+**Acesso pelo celular.** O computador serve uma web app da conversa. O servidor
+escuta em `127.0.0.1`; quem publica para fora, quando você pede, é o Tailscale.
+
+**Rotinas** (tarefas agendadas), com notificação do sistema.
+
+**MCP.** O Argus também é servidor: `POST /mcp` entrega memória, projetos e
+mural por JSON-RPC, com o mesmo token das outras rotas. Nenhuma ferramenta
+exposta cria turno, tarefa ou subagente — dá para ler e avisar, não para
+multiplicar.
+
+## Como rodar
+
+Requisitos: Rust (stable, MSVC), Node.js 20 ou mais novo e o WebView2 (já vem no
+Windows 11).
+
+```powershell
+npm install                                   # uma vez, ou quando o package.json mudar
+npm run app:dev                               # abre a IDE com recarga automática da interface
+npm run tauri build -- --debug --no-bundle    # gera target\debug\argus-desktop.exe, sem instalador
+```
+
+Os dados ficam em `%APPDATA%\argus\`: `argus.db`, `pricing.json`,
+`allowed_tools.json` e a pasta `anexos\`, limpa depois de um dia.
+
+Variáveis úteis:
+
+| Variável | O que faz |
 |---|---|
-| Desktop | Tauri 2 |
-| Interface | React + TypeScript |
-| Core | Rust (`argus-core`) |
-| Persistência | SQLite |
-| Mobile | Tauri 2 / Android |
-| Agentes | CLIs oficiais dos provedores |
-| Acesso remoto | Axum |
+| `ARGUS_ROOT` | abre essa pasta raiz automaticamente |
+| `ARGUS_DB` | usa outro banco SQLite |
+| `ARGUS_ALLOWED_TOOLS` | usa outro arquivo de comandos permitidos |
+| `ARGUS_PONTE` | liga a ponte de validação (ver abaixo) |
 
-O core Rust concentra a lógica de orquestração, processos, permissões, isolamento e persistência. A interface se comunica com o backend por comandos Tauri tipados e eventos.
+## Verificações
 
-### Princípios
+Rodadas nesta ordem antes de fechar qualquer mudança:
 
-- As CLIs oficiais cuidam da autenticação dos respectivos provedores.
-- O Argus não deve extrair nem armazenar tokens de autenticação dos agentes.
-- Alterações feitas por agentes devem permanecer revisáveis.
-- Processos e tarefas precisam manter relação com projeto e sessão de origem.
-- Ações sensíveis devem passar pela política de permissões.
-
-## Requisitos
-
-Para desenvolvimento no Windows:
-
-- Rust stable (MSVC).
-- Node.js 20 ou superior.
-- WebView2.
-- CLIs dos agentes que você pretende utilizar, instaladas e autenticadas separadamente.
-- Android SDK/NDK para compilar o aplicativo mobile.
-
-## Desenvolvimento
-
-Clone o repositório:
-
-```bash
-git clone https://github.com/ShinuuL/Argus.git
-cd Argus
-npm install
-```
-
-Executar somente o frontend:
-
-```bash
-npm run dev
-```
-
-Executar o aplicativo desktop com recarga:
-
-```bash
-npm run app:dev
-```
-
-Verificar tipos e build:
-
-```bash
-npm run typecheck
+```powershell
+npm run typecheck                                 # tipos da interface
+cargo test --workspace                            # core + desktop
+cargo check -p argus-desktop
+npm run teste:celular                             # web app do celular
 npm run build
+node --check crates/core/assets/remote/app.js     # sintaxe da web app
 ```
 
-Testes do core:
+### Ponte de validação
 
-```bash
-cargo test --workspace
+Com `ARGUS_PONTE=1` o app abre uma porta local que deixa conferir a janela de
+verdade, sem clicar:
+
+```powershell
+$env:ARGUS_PONTE=1; npm run app:dev
+node scripts/ui.mjs ver
+node scripts/ui.mjs clicar "Configurações"
+node scripts/ui.mjs tecla Enter --seletor "textarea.chat-input"
+node scripts/ui.mjs erros
 ```
 
-## Aplicativo Android
+Sem `--seletor`, a tecla vai para quem tem o foco — e com a janela sem foco do
+Windows isso é o `body`. Se um pedido estourar o tempo, a saída diz qual lado
+caiu: o servidor da ponte ou a página.
 
-O projeto mobile fica em `src-mobile` e não faz parte do workspace Cargo principal.
+## Estrutura
 
-Inicializar o ambiente Android, quando necessário:
-
-```bash
-npm run celular:init
+```
+src/              interface em React 18 + TypeScript + zustand
+  api/            uma função tipada por comando Tauri, eventos e tipos que espelham o serde
+  store/          estado global e a ligação dos eventos do core com a tela
+  shell/          layout, barras, atalhos e ícones
+  styles/         tokens.css (todas as cores por tema), components.css, shell.css
+  views/          conversa, chat, workbench, explorer, servidores, provedores, configurações…
+  dev/            ponte de validação e galeria de estados
+src-tauri/        crate argus-desktop (Tauri 2) — comandos e repasse de eventos
+src-mobile/       crate argus-celular (Tauri 2 Android): só a tela de pareamento
+crates/core/      crate argus-core — orquestrador, provedores de agente, mural, banco,
+                  servidor remoto, MCP, métricas, rotinas, permissões
+scripts/          publicação, validação da janela, prints e testes da web app
 ```
 
-Executar no dispositivo/emulador:
+Monaco e xterm entram por npm e são empacotados pelo vite; nada vem de CDN.
 
-```bash
-npm run celular:dev
-```
+## Release
 
-Gerar APK:
+A versão fica em cinco lugares, que precisam andar juntos: `package.json`,
+`src-tauri/tauri.conf.json`, `[workspace.package]` no `Cargo.toml`,
+`src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag
+`vX.Y.Z` e o instalador `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
-```bash
-npm run celular:apk
-```
-
-A geração e assinatura de releases devem seguir os scripts e instruções do repositório. Não armazene keystores, senhas ou arquivos de assinatura no Git.
-
-## Estrutura do projeto
-
-```text
-Argus/
-├── crates/
-│   └── core/          # Lógica principal em Rust
-├── docs/              # Documentação do projeto
-├── public/            # Recursos estáticos
-├── scripts/           # Scripts de desenvolvimento e validação
-├── src/               # Interface React + TypeScript
-├── src-mobile/        # Aplicativo Android Tauri
-├── src-tauri/         # Aplicação desktop e comandos Tauri
-├── AGENTS.md          # Regras para agentes e colaboradores
-├── CHANGELOG.md       # Histórico de versões
-├── DESIGN.md          # Sistema visual
-├── PENDENCIAS.md      # Integrações e pendências
-├── PRODUCT.md         # Direção de produto
-└── PROXIMOS_PASSOS.md # Estado e roadmap de trabalho
-```
-
-## Segurança
-
-- O acesso remoto permanece desativado por padrão.
-- O servidor remoto exige autenticação.
-- As CLIs mantêm suas próprias credenciais.
-- Permissões e isolamento são tratados no core.
-- Não coloque tokens, senhas, keystores ou dados pessoais em issues, commits ou logs.
-- Revise `AGENTS.md` antes de solicitar alterações a agentes de código.
-
-## Documentação
-
-- [Especificação de evolução](docs/ESPECIFICACAO_EVOLUCAO.md) — tarefas em segundo plano, APK offline, integração Claude CLI, auditoria, segurança e roadmap.
-- [AGENTS.md](AGENTS.md) — regras obrigatórias para agentes que trabalham no repositório.
-- [PRODUCT.md](PRODUCT.md) — propósito e posicionamento do produto.
-- [DESIGN.md](DESIGN.md) — sistema visual.
-- [PROXIMOS_PASSOS.md](PROXIMOS_PASSOS.md) — estado atual e próximos passos.
-- [PENDENCIAS.md](PENDENCIAS.md) — integração de outros projetos.
-
-## Roadmap de evolução
-
-As próximas frentes propostas estão detalhadas na especificação:
-
-1. Fortalecer o lifecycle de turnos, hosts e tarefas assíncronas; implementar um painel Tasks por sessão inspirado no Claude Code Desktop.
-2. Construir a tela de auditoria.
-3. Adicionar caixa de saída offline no APK e sincronização idempotente.
-4. Ampliar a experiência Claude Code exclusivamente pela CLI.
-5. Medir e diagnosticar a lentidão de inicialização antes de otimizar.
-6. Reforçar segurança, recuperação e testes.
-
-Esses itens são propostas, não promessas de disponibilidade em uma versão específica.
-
-## Contribuição e fluxo de trabalho
-
-Antes de alterar código:
-
-1. Leia `AGENTS.md`.
-2. Confirme o escopo e os arquivos envolvidos.
-3. Não adicione dependências sem autorização.
-4. Não faça commit ou push sem solicitação explícita.
-5. Atualize `PROXIMOS_PASSOS.md` e `PENDENCIAS.md` quando aplicável.
-6. Execute os gates de validação definidos em `AGENTS.md`.
-
-## Licença
-
-Consulte o arquivo `LICENSE` do repositório. Se ainda não houver uma licença publicada, os termos de uso e redistribuição devem ser definidos antes de distribuir o projeto.
-
----
-
-**Argus — O Vigia de Muitos Olhos.**
+A publicação sai de `node scripts/publicar.mjs`, rodado na máquina: a chave de
+assinatura do atualizador nunca sai dela. O CI só confere. O histórico de cada
+versão está no [CHANGELOG](CHANGELOG.md).

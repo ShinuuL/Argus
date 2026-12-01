@@ -7,6 +7,63 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
+## 0.1.7 — 2026-12-01
+
+Dois agentes trabalhando na mesma pasta deixam de depender de sorte: um conta
+ao outro o que está fazendo, e pode reservar o terreno antes de escrever a
+primeira linha. O Argus também passa a servir o que sabe por MCP, e a janela
+ganha a área Rotinas, o ícone novo e as duas animações. Nenhuma mudança no
+formato dos dados salvos.
+
+- **Recado de um agente para outro** (`crates/core/src/mural.rs`). O mural já
+  anotava arquivos; agora leva mensagens na mesma linha do tempo, endereçadas a
+  um agente, a um grupo ou a todos, com marca de leitura por destinatário. Um
+  recado **não vence por tempo** como a anotação de arquivo — quem dormiu duas
+  horas tem de acordar com o que lhe disseram —, então o freio é de tamanho. O
+  aviso entra no começo do turno seguinte, e chega já no primeiro turno de uma
+  sessão nova.
+- **Terreno declarado antes, não depois.** A anotação conta o que já aconteceu;
+  o `Brief` conta o que vai acontecer. `Mural::declarar` **recusa e não registra
+  nada** quando os padrões colidem — o único caso em que o Argus se nega a
+  dividir trabalho — e a recusa diz qual padrão invadiu qual, e de quem, senão o
+  agente só sabe que falhou e repete o mesmo padrão. O casador de glob é
+  próprio, sem dependência nova: `*` não atravessa barra, `**` atravessa, e com
+  curinga dos dois lados a comparação erra para mais de propósito, porque
+  colisão falsa custa uma recusa que se conserta estreitando o padrão, e colisão
+  que passa batido custa trabalho sobrescrito.
+- **O Argus serve MCP** em `POST /mcp`, com o mesmo token das outras rotas e no
+  mesmo `127.0.0.1`: memória, projetos, mural e declaração de terreno por
+  JSON-RPC. A recursão (um agente do Argus chamando o Argus) está resolvida por
+  omissão de poder — nenhuma ferramenta daqui cria turno, tarefa ou subagente,
+  então dá para ler e avisar, não para multiplicar.
+- **Trabalho em segundo plano deixa de morrer calado.** O core passa a contar o
+  que está vivo em cada conversa, de duas fontes que contam coisas diferentes: a
+  lista corrente da CLI e os subagentes soltos, guardados por id e não por
+  contagem — senão o fim de um subagente comum descontava um solto. Todo
+  descarte do processo do agente avisa **no histórico** o que morreu junto, e
+  não só na tela: o descarte costuma acontecer entre turnos, quando ninguém está
+  olhando.
+- **Rotinas.** "Tarefas agendadas" disputava o nome com a sessão de worktree,
+  que no Argus também se chama tarefa. A grade repetia três controles por linha
+  e só dizia ligado/desligado pelo cinza do texto; agora tem barra de estado,
+  interruptor desenhado e ações no hover. O campo de hora nativo abria a lista
+  do Windows por cima do formulário inteiro e saiu.
+- **Ícone novo.** O anterior empilhava anel, seis olhos e íris, e em 32 px
+  virava borrão: agora são três arcos girados 120 graus em volta de uma pupila,
+  com variante de traço grosso para os tamanhos pequenos.
+- **Duas animações.** Os três pontinhos pulando viraram a esteira — um traço se
+  desenha, conclui e sai pela esquerda enquanto o próximo entra pela direita,
+  que é o que o agente faz. E a janela não abre mais no seco: um obturador em
+  tela cheia fecha e abre enquanto a interface se monta por baixo.
+- **Aba Prévia** no inspetor, embutindo o servidor de desenvolvimento do
+  projeto.
+- **A ponte de validação diz qual lado caiu.** O "a janela não respondeu em 30s"
+  servia para página morta, página ocupada e ação demorada; agora o `ui.mjs`
+  consulta o `/saude`, que responde sem passar pela página, e separa os dois. A
+  ação `tecla` passou a aceitar de verdade o `--seletor` que a ajuda anunciava:
+  com a janela sem foco do Windows o alvo era o `body`, e a tecla nunca chegava
+  ao campo.
+
 ## 0.1.6 — 2026-12-01
 
 Quatro pendências pedidas para esta versão, mais o que apareceu no caminho: a
