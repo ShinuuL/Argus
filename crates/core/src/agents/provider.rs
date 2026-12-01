@@ -170,6 +170,15 @@ pub enum AgentEvent {
 /// Máximo de caracteres guardados da saída de uma ferramenta (`ToolResult`).
 pub const TOOL_OUTPUT_MAX: usize = 4000;
 
+/// Os primeiros `max` caracteres de `t`, com "…" quando cortado. Mora aqui, e
+/// não num provedor, porque o corte da saída de ferramenta vale para todos.
+pub fn truncate_chars(t: &str, max: usize) -> String {
+    match t.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &t[..i]),
+        None => t.to_string(),
+    }
+}
+
 /// Opções de um turno, escolhidas por tarefa.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TurnOptions {

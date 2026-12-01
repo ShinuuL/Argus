@@ -262,17 +262,28 @@ pub fn parse_json_event(line: &str, model: Option<&str>) -> Vec<AgentEvent> {
             });
             evs.push(AgentEvent::ToolUse { name, input });
             evs.extend(start);
-            if let Some(id) = sub {
-                let state = part.get("state");
-                let status = state.and_then(|s| s.get("status")).and_then(Value::as_str).unwrap_or("completed");
-                if status == "completed" || status == "error" {
-                    let result = state
-                        .and_then(|s| s.get(if status == "error" { "error" } else { "output" }))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    evs.push(AgentEvent::SubagentEnd { id, ok: status == "completed", result });
-                }
+            let state = part.get("state");
+            let status = state.and_then(|s| s.get("status")).and_then(Value::as_str).unwrap_or("completed");
+            let terminou = status == "completed" || status == "error";
+            let saida = || {
+                state
+                    .and_then(|s| s.get(if status == "error" { "error" } else { "output" }))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            match sub {
+                Some(id) if terminou => evs.push(AgentEvent::SubagentEnd { id, ok: status == "completed", result: saida() }),
+                Some(_) => {}
+                // Ferramenta comum: o `state.output` era lido só para o subagente
+                // e descartado para todo o resto. Resultado: no opencode a
+                // conversa inteira ficava com chamadas sem saída nenhuma — 8.558
+                // chamadas para 1.286 saídas no banco, contra 95% no claude.
+                None if terminou => evs.push(AgentEvent::ToolResult {
+                    ok: status == "completed",
+                    output: truncate_chars(&saida(), TOOL_OUTPUT_MAX),
+                }),
+                None => {}
             }
             evs
         }
@@ -342,7 +353,8 @@ mod tests {
         assert_eq!(parse_json_event(START, None), vec![AgentEvent::Session("ses_e288325f7ffe".into())]);
         assert!(matches!(
             parse_json_event(TOOL, None).as_slice(),
-            [AgentEvent::ToolUse { name, input }] if name == "patch" && input["patchText"] == "*** Begin Patch"
+            [AgentEvent::ToolUse { name, input }, AgentEvent::ToolResult { ok: true, output }]
+                if name == "patch" && input["patchText"] == "*** Begin Patch" && output == "Success."
         ));
         let e = parse_json_event(STEP_TOOLS, Some("openai/x"));
         assert_eq!(e.len(), 2);
@@ -368,9 +380,13 @@ mod tests {
 
     #[test]
     fn parses_real_tool_line_of_v2() {
+        // A saída da ferramenta vem junto: era ela que se perdia, e a conversa
+        // do opencode ficava só com chamadas sem resultado nenhum.
         assert!(matches!(
             parse_json_event(READ, Some("openai/x")).as_slice(),
-            [AgentEvent::ToolUse { name, input }] if name == "read" && input["path"] == "README.md" && input["limit"] == 20
+            [AgentEvent::ToolUse { name, input }, AgentEvent::ToolResult { ok: true, output }]
+                if name == "read" && input["path"] == "README.md" && input["limit"] == 20
+                    && output == "Read file README.md, lines 1-3"
         ));
         // A mesma forma com a ferramenta "task": o subagente recebe o id da chamada (`part.id`).
         let task = READ.replace(r#""tool":"read""#, r#""tool":"task""#);
@@ -399,8 +415,11 @@ mod tests {
             }
         );
         assert_eq!(e[2], AgentEvent::SubagentEnd { id: "call_7".into(), ok: true, result: "a.txt".into() });
-        // Outras ferramentas continuam gerando um único evento.
-        assert_eq!(parse_json_event(TOOL, None).len(), 1);
+        // Ferramenta comum: chamada e saída, sem virar subagente.
+        assert!(matches!(
+            parse_json_event(TOOL, None).as_slice(),
+            [AgentEvent::ToolUse { .. }, AgentEvent::ToolResult { ok: true, .. }]
+        ));
     }
 
     #[test]

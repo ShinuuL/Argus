@@ -532,14 +532,6 @@ fn is_subagent_tool(name: &str) -> bool {
 
 /// Junta os blocos de texto de um `content` (string ou lista de blocos),
 /// sem o rodapé técnico "agentId: ..." que a CLI anexa para o modelo.
-/// Os primeiros `max` caracteres de `t`, com "…" quando cortado.
-fn truncate_chars(t: &str, max: usize) -> String {
-    match t.char_indices().nth(max) {
-        Some((i, _)) => format!("{}…", &t[..i]),
-        None => t.to_string(),
-    }
-}
-
 fn content_text(c: Option<&Value>) -> String {
     match c {
         Some(Value::String(t)) => t.clone(),
