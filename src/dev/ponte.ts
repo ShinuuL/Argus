@@ -16,7 +16,7 @@
  * | `ver`     | —                     | título, área, texto visível e o que é clicável |
  * | `clicar`  | `texto` ou `seletor`  | o que foi clicado                          |
  * | `digitar` | `texto`, `seletor?`   | o valor que ficou no campo                 |
- * | `tecla`   | `tecla`, `ctrl`…      | —                                          |
+ * | `tecla`   | `tecla`, `seletor?`, `ctrl`… | a tecla e para quem ela foi         |
  * | `esperar` | `texto`, `ms?`        | quanto tempo levou                         |
  * | `janela`  | `largura?`, `altura?` | traz à frente (e redimensiona) para fotografar |
  * | `cenario` | `cenario` (ou vazio)  | monta um estado fabricado e recarrega      |
@@ -132,11 +132,22 @@ async function executar(p: Pedido): Promise<unknown> {
         altKey: !!p.alt,
         bubbles: true,
       };
-      const alvo = document.activeElement ?? document.body;
+      // Com `seletor`, a tecla vai para aquele elemento, e não para quem tem o
+      // foco: a janela do Windows costuma estar sem foco durante a validação, e
+      // aí `activeElement` é o `body` — o Enter não chega ao compositor e o
+      // envio parece não disparar. O `focus()` vem antes para o React ver o
+      // mesmo alvo nos dois eventos.
+      let alvo: Element = document.activeElement ?? document.body;
+      if (p.seletor) {
+        const el = document.querySelector(String(p.seletor));
+        if (!el) throw new Error(`não achei "${p.seletor}" na tela`);
+        if (el instanceof HTMLElement) el.focus();
+        alvo = el;
+      }
       alvo.dispatchEvent(new KeyboardEvent("keydown", init));
       alvo.dispatchEvent(new KeyboardEvent("keyup", init));
       await dormir(50);
-      return { tecla: init.key };
+      return { tecla: init.key, alvo: alvo === document.body ? "body" : rotulo(alvo) || alvo.tagName.toLowerCase() };
     }
 
     case "esperar": {

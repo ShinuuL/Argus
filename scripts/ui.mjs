@@ -31,7 +31,9 @@ const AJUDA = `uso: node scripts/ui.mjs <ação> [args]
   ver                          o que está na tela (texto e o que é clicável)
   clicar <texto>               clica pelo rótulo (ou --seletor <css>)
   digitar <texto>              escreve no campo com foco (ou --seletor <css>)
-  tecla <tecla> [--ctrl] [--shift] [--alt]
+  tecla <tecla> [--seletor <css>] [--ctrl] [--shift] [--alt]
+                               sem --seletor vai para quem tem o foco (com a
+                               janela sem foco, isso é o body)
   esperar <texto> [--ms N]     espera o texto aparecer
   erros                        erros de console desde que a janela abriu
   js <expressão>               avalia na página e devolve o valor
@@ -89,6 +91,21 @@ try {
 
 if (resposta?.erro) {
   console.error(resposta.erro);
+  // "a janela não respondeu" cobre três coisas muito diferentes: a página
+  // morreu, a página está ocupada, ou a ação em si demorou. O `/saude` responde
+  // sem passar pela página, então ele separa o lado Rust do lado da janela — e
+  // sem isso dá para perder meia hora caçando um defeito que não existe.
+  if (String(resposta.erro).startsWith("a janela não respondeu")) {
+    const vivo = await fetch(`${BASE}/saude`, { signal: AbortSignal.timeout(5000) })
+      .then((r) => r.json())
+      .catch(() => null);
+    if (vivo?.ok) {
+      console.error(`o servidor da ponte está de pé (versão ${vivo.versao}): quem não respondeu foi a página.`);
+      console.error("se ela não voltar no próximo pedido, o WebView caiu — feche e abra o Argus com ARGUS_PONTE.");
+    } else {
+      console.error("o servidor da ponte também não responde: o Argus inteiro saiu do ar.");
+    }
+  }
   process.exit(1);
 }
 console.log(JSON.stringify(resposta?.resultado ?? resposta, null, 2));
