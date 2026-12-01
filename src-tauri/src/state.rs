@@ -92,6 +92,13 @@ impl AppCtx {
             Some((db, p)) => (Some(db), Some(p)),
             None => (None, None),
         };
+        // Trilha de auditoria no mesmo arquivo, em conexão própria: o `Db` acima
+        // vai para dentro do orquestrador e não chega aos comandos de
+        // servidores, remoto e configuração, que também registram. Sem banco o
+        // app sobe sem auditoria — `audit::log` vira no-op.
+        if let Some(p) = &db_path {
+            argus_core::audit::init_global(p);
+        }
         let orch = Orchestrator::with_db(providers.clone(), db);
         let autowork = AutoWork::start(orch.clone());
         let scheduler = Scheduler::new(orch.clone());

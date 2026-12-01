@@ -1031,3 +1031,88 @@ export interface SubagentProgress {
   tool_uses: number | null;
   duration_ms: number | null;
 }
+
+// ----------------------------------------------------------------- auditoria
+
+/** Um evento da trilha de auditoria (`audit` no banco; modelo do 7.3 da spec). */
+export interface AuditRecord {
+  /** Posição na cadeia. É por ela que a paginação e a verificação andam. */
+  seq: number;
+  event_id: string;
+  /** Segundos desde 1970. */
+  occurred_at: number;
+  /** "user" | "agent" | "system" | "device". */
+  actor_type: string;
+  actor_id: string | null;
+  /** Ação padronizada ("tarefa.iniciou", "ferramenta.negada"...). */
+  action: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  project_id: string | null;
+  session_id: string | null;
+  task_id: number | null;
+  /** "desktop" | "mobile" | "cli" | "remote" | "module". */
+  origin: string;
+  /** "allowed" | "denied" | "not_applicable". */
+  decision: string;
+  /** "success" | "failure" | "partial". */
+  result: string;
+  correlation_id: string | null;
+  /** Metadados, já redigidos na gravação. */
+  details: Record<string, unknown> | null;
+  schema_version: number;
+  prev_hash: string;
+  hash: string;
+}
+
+/** Filtros da tela. Campo ausente ou vazio = sem filtro. */
+export interface AuditFilter {
+  from?: number | null;
+  to?: number | null;
+  project_id?: string | null;
+  session_id?: string | null;
+  task_id?: number | null;
+  actor_type?: string | null;
+  origin?: string | null;
+  action?: string | null;
+  decision?: string | null;
+  result?: string | null;
+  correlation_id?: string | null;
+  /** Busca livre: id do evento, da correlação, ação, recurso e metadados. */
+  q?: string | null;
+  /** Cursor: só o que vier antes deste `seq`. */
+  before?: number | null;
+  limit?: number | null;
+}
+
+export interface AuditPage {
+  rows: AuditRecord[];
+  /** `before` da próxima chamada; null = acabou. */
+  next: number | null;
+  /** Total que casa com o filtro, ignorando cursor e limite. */
+  total: number;
+}
+
+/** Valores distintos para montar os seletores sem adivinhar. */
+export interface AuditFacets {
+  actions: string[];
+  origins: string[];
+  actor_types: string[];
+  projects: string[];
+}
+
+/** Resultado da verificação da cadeia de hash. */
+export interface AuditIntegrity {
+  checked: number;
+  /** `seq` do primeiro evento que não bate; null = íntegra. */
+  broken_at: number | null;
+  problem: string | null;
+}
+
+export interface AuditExportResult {
+  /** null = o usuário fechou o diálogo sem escolher arquivo. */
+  path: string | null;
+  count: number;
+  /** Bateu no teto: saíram só os `count` eventos mais novos do filtro. */
+  truncated: boolean;
+}

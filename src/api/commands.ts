@@ -16,6 +16,11 @@ import { ensurePtyListeners, forgetPty } from "./events";
  */
 const invoke = invokeDaGaleria(invokeReal);
 import type {
+  AuditExportResult,
+  AuditFacets,
+  AuditFilter,
+  AuditIntegrity,
+  AuditPage,
   RateLimitInfo,
   MuralClaim,
   AccessMode,
@@ -739,3 +744,18 @@ export const autostartGet = (): Promise<AutostartInfo> => invoke("autostart_get"
 
 /** Liga ou desliga "Iniciar com o Windows" (indisponível na cópia de desenvolvimento). */
 export const autostartSet = (enabled: boolean): Promise<AutostartInfo> => invoke("autostart_set", { enabled });
+
+// ----------------------------------------------------------------- auditoria
+
+/** Uma página da trilha, do mais novo para o mais velho. */
+export const auditList = (filter: AuditFilter): Promise<AuditPage> => invoke("audit_list", { filter });
+
+/** Valores distintos (ações, origens, atores, projetos) para os filtros. */
+export const auditFacets = (): Promise<AuditFacets> => invoke("audit_facets");
+
+/** Refaz a cadeia de hash do começo ao fim. */
+export const auditVerify = (): Promise<AuditIntegrity> => invoke("audit_verify");
+
+/** Exporta o que casa com o filtro no arquivo que o usuário escolher. */
+export const auditExport = (filter: AuditFilter, format: "jsonl" | "csv"): Promise<AuditExportResult> =>
+  invoke("audit_export", { filter, format });

@@ -2,6 +2,7 @@
 //! o erro chega à interface como a mensagem (em português) da exceção rejeitada.
 pub mod agentdefs;
 pub mod agents;
+pub mod audit;
 pub mod autowork;
 pub mod caveman;
 pub mod connections;

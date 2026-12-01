@@ -246,6 +246,11 @@ fn main() {
             deps::deps_analyze,
             deps::deps_detect_missing_command,
             deps::deps_install_plan,
+            // auditoria
+            audit::audit_list,
+            audit::audit_facets,
+            audit::audit_verify,
+            audit::audit_export,
             // métricas
             metrics::metrics_report,
             metrics::metrics_today,
