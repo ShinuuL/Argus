@@ -246,6 +246,9 @@ fn main() {
             deps::deps_analyze,
             deps::deps_detect_missing_command,
             deps::deps_install_plan,
+            // enxame
+            agents::task_set_elenco,
+            agents::task_elenco,
             // auditoria
             audit::audit_list,
             audit::audit_facets,

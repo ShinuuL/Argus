@@ -2,6 +2,7 @@ pub mod acp;
 pub mod claude;
 pub mod codex;
 pub mod context;
+pub mod elenco;
 pub mod gemini;
 pub mod handoff;
 pub mod loop_guard;

@@ -139,6 +139,10 @@ pub struct Task {
     /// primeira linha do primeiro pedido, como sempre fez.
     #[serde(default)]
     pub title: Option<String>,
+    /// Elenco do Enxame desta conversa. Vazio = conversa comum, e nada muda:
+    /// o `--agents` não é passado e a CLI fica com os subagentes dela.
+    #[serde(default)]
+    pub elenco: Vec<crate::agents::elenco::Papel>,
 }
 
 /// Aviso de ambiente para o agente que roda numa cópia isolada. Uma linha só, sem
@@ -630,6 +634,10 @@ impl Orchestrator {
                                 archived: r.archived,
                                 fork_of: r.fork_of.map(|v| v as u64),
                                 title: r.title.clone(),
+                                // O elenco vive enquanto o app está aberto: um
+                                // brief retomado depois de reiniciar seguraria
+                                // terreno de subagente que não existe mais.
+                                elenco: Vec::new(),
                                 others: r
                                     .provider_state
                                     .as_deref()
@@ -853,6 +861,7 @@ impl Orchestrator {
             fork_of: None,
             others: HashMap::new(),
             title: None,
+            elenco: Vec::new(),
         };
         if let Some(db) = &self.inner.db {
             db.insert_task(
@@ -1185,6 +1194,7 @@ impl Orchestrator {
             max_budget_usd: self.limits(t.id).max_budget_usd,
             fallback_model: self.limits(t.id).fallback_model,
             fork: self.inner.db.as_ref().is_some_and(|db| db.get_setting(&super::todos::fork_key(t.id)).ok().flatten().is_some()),
+            elenco: t.elenco.clone(),
         }
     }
 
@@ -1588,6 +1598,7 @@ impl Orchestrator {
             }
         }
         audit_agent_event(id, task, &ev);
+        self.enxame_brief(id, task, &ev);
         // Chamada em voo do turno principal: `ToolUse` abre, `ToolResult`
         // fecha, `Result` zera. Só o agente principal conta — subagente que
         // morre é o caso do `bg_live`, e um `Scoped` traz `subagent_id`.
@@ -1728,6 +1739,76 @@ impl Orchestrator {
             let _ = db.insert_event_sub(id as i64, ev.kind(), &json(&ev), ev.subagent_id());
         }
         let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+    }
+
+    /// Define o elenco do Enxame desta conversa. Vale do próximo turno em
+    /// diante: o `--agents` é argumento de processo, e o turno em andamento já
+    /// subiu com o elenco de antes.
+    ///
+    /// Não é persistido de propósito — ver o comentário em `Task::elenco`.
+    pub fn set_elenco(&self, id: TaskId, papeis: Vec<crate::agents::elenco::Papel>) -> Result<(), OrchestratorError> {
+        let mut tasks = self.inner.tasks.lock().unwrap();
+        let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+        t.elenco = papeis;
+        Ok(())
+    }
+
+    /// O elenco da conversa, como está agora.
+    pub fn elenco(&self, id: TaskId) -> Vec<crate::agents::elenco::Papel> {
+        self.inner.tasks.lock().unwrap().get(&id).map(|t| t.elenco.clone()).unwrap_or_default()
+    }
+
+    /// Declara e encerra o `Brief` do papel conforme o subagente nasce e morre.
+    ///
+    /// É aqui, e não ao montar o `--agents`, porque declarar os papéis todos de
+    /// uma vez seguraria terreno de quem nunca foi chamado: o principal pode
+    /// usar dois de cinco, e os outros três bloqueariam arquivos sem ninguém
+    /// trabalhando neles. O `subagent_type` do `SubagentStart` é o que liga o
+    /// papel ao subagente que de fato nasceu.
+    ///
+    /// Choque não derruba o subagente — ele já está rodando, e matá-lo aqui
+    /// seria pior que deixar a colisão aparecer. Vira recado no mural, que é
+    /// onde o enxame resolve.
+    fn enxame_brief(&self, id: TaskId, task: &Task, ev: &AgentEvent) {
+        let elenco = &task.elenco;
+        if elenco.is_empty() {
+            return;
+        }
+        let m = crate::mural::global();
+        let agora = crate::mural::agora();
+        match ev {
+            AgentEvent::SubagentStart { id: sub, subagent_type, .. } => {
+                let Some(papel) = crate::agents::elenco::papel_de(elenco, subagent_type) else { return };
+                if papel.arquivos.is_empty() {
+                    return;
+                }
+                let quem = crate::mural::Quem::sub(id as i64, sub);
+                let brief = crate::mural::Brief {
+                    de: quem.clone(),
+                    arquivos: papel.arquivos.clone(),
+                    criterio: papel.criterio.clone(),
+                    at: agora,
+                };
+                // O recado (brief aceito ou choque) não vira evento de tela: a
+                // Fase 4 do Enxame, que desenha o mural, ainda não existe. Ele
+                // chega a quem interessa pelo `aviso` do turno seguinte, que é
+                // o caminho que já funciona.
+                if let Err(choques) = m.declarar(brief) {
+                    let texto = choques
+                        .iter()
+                        .map(|c| format!("{} invade {} de {}", c.meu, c.dele, c.com.nome()))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    m.postar(quem, vec![crate::mural::Alvo::Todos], &format!("terreno em disputa: {texto}"), agora);
+                }
+            }
+            // O brief vale até o trabalho sair, não até o turno acabar — mas
+            // subagente que terminou não segura mais nada.
+            AgentEvent::SubagentEnd { id: sub, .. } => {
+                m.encerrar_brief(&crate::mural::Quem::sub(id as i64, sub));
+            }
+            _ => {}
+        }
     }
 
     /// Grava um evento do processo do turno: preenche o modelo do uso que veio
@@ -3878,7 +3959,54 @@ mod tests {
         }
     }
 
+    /// O ciclo do Enxame no fluxo real: o papel do elenco vira `Brief` quando o
+    /// subagente nasce e some quando ele termina. Usa a mesma gravação de um
+    /// turno de verdade do claude, cujo `subagent_type` é `general-purpose`.
     #[tokio::test]
+    async fn o_papel_do_elenco_vira_brief_e_sai_no_fim() {
+        use crate::agents::elenco::Papel;
+        const SUB: &str = "toolu_01CsNFNQqgKLL88nwZezfZRE";
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("claude_subagent.jsonl");
+        let prov: Arc<dyn AgentProvider> = Arc::new(Replay(fixture, Default::default()));
+        let o = Orchestrator::new(vec![prov]);
+        let id = o.submit(dir.path(), "replay", "liste com um subagente").unwrap();
+        o.set_elenco(
+            id,
+            vec![Papel {
+                nome: "general-purpose".into(),
+                descricao: "varre".into(),
+                arquivos: vec!["src/varredura/**".into()],
+                criterio: "a lista sai completa".into(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+
+        let quem = crate::mural::Quem::sub(id as i64, SUB);
+        // Terminou: o brief saiu junto. Enquanto rodava ele existiu — é o que o
+        // `dono` abaixo prova não valer mais.
+        assert!(
+            crate::mural::global().briefs().iter().all(|b| b.de != quem),
+            "brief de subagente encerrado não pode segurar terreno"
+        );
+        assert_ne!(crate::mural::global().dono("src/varredura/a.rs"), Some(quem));
+    }
+
+    /// Conversa sem elenco não muda de comportamento: nenhum brief aparece.
+    #[tokio::test]
+    async fn conversa_sem_elenco_nao_declara_nada() {
+        let antes = crate::mural::global().briefs().len();
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("claude_subagent.jsonl");
+        let prov: Arc<dyn AgentProvider> = Arc::new(Replay(fixture, Default::default()));
+        let o = Orchestrator::new(vec![prov]);
+        let id = o.submit(dir.path(), "replay", "liste com um subagente").unwrap();
+        assert!(o.elenco(id).is_empty());
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        assert_eq!(crate::mural::global().briefs().len(), antes, "sem elenco, nada é declarado");
+    }
+
     async fn subagent_events_are_persisted_and_read_back() {
         const SUB: &str = "toolu_01CsNFNQqgKLL88nwZezfZRE";
         let dir = tempfile::tempdir().unwrap();

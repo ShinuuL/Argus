@@ -202,6 +202,9 @@ pub struct TurnOptions {
     pub fallback_model: Option<String>,
     /// Retoma a sessão numa cópia nova (claude: `--fork-session`): a original fica como estava.
     pub fork: bool,
+    /// Elenco do Enxame (claude: `--agents`). Vazio = sem enxame, e a opção não
+    /// é passada: a CLI fica com os subagentes dela, como sempre.
+    pub elenco: Vec<crate::agents::elenco::Papel>,
 }
 
 /// Um modelo que a CLI aceita.

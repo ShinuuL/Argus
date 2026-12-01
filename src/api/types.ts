@@ -1122,3 +1122,23 @@ export interface AuditExportResult {
   /** Bateu no teto: saíram só os `count` eventos mais novos do filtro. */
   truncated: boolean;
 }
+
+// -------------------------------------------------------------------- enxame
+
+/**
+ * Um papel do elenco do Enxame: um pedaço de trabalho com nome, fronteira e
+ * critério de pronto.
+ *
+ * O nome sai do pedaço de trabalho (`mural-core`, `git-area`), não da
+ * criatividade do coordenador: é por ele que o agente é mencionado e acordado,
+ * e nome instável quebra a menção.
+ */
+export interface Papel {
+  nome: string;
+  /** O que o agente principal lê para decidir chamá-lo. */
+  descricao: string;
+  /** Padrões dos arquivos por que ele responde (`src/core/**`). */
+  arquivos: string[];
+  /** Como se sabe que terminou. Texto livre. */
+  criterio: string;
+}

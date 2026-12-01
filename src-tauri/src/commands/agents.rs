@@ -293,6 +293,27 @@ pub async fn task_set_title(ctx: State<'_, AppCtx>, id: TaskId, title: Option<St
     ctx.orch.set_title(id, title.as_deref()).map_err(err)
 }
 
+/// Define o elenco do Enxame da conversa: quem existe, com que nome e sobre
+/// que terreno (ver `argus_core::agents::elenco`).
+///
+/// Vale do próximo turno em diante — o `--agents` é argumento de processo, e o
+/// turno em andamento já subiu com o elenco de antes. Lista vazia desliga o
+/// enxame: a CLI volta a usar os subagentes dela.
+#[tauri::command]
+pub async fn task_set_elenco(
+    ctx: State<'_, AppCtx>,
+    id: TaskId,
+    papeis: Vec<argus_core::agents::elenco::Papel>,
+) -> Result<(), String> {
+    ctx.orch.set_elenco(id, papeis).map_err(err)
+}
+
+/// O elenco da conversa, como está agora.
+#[tauri::command]
+pub async fn task_elenco(ctx: State<'_, AppCtx>, id: TaskId) -> Result<Vec<argus_core::agents::elenco::Papel>, String> {
+    Ok(ctx.orch.elenco(id))
+}
+
 /// Mural de arquivos: quem está mexendo em quê agora (ver `argus_core::mural`).
 ///
 /// A tela também recebe cada anotação ao vivo no evento `orch`; este comando é

@@ -85,6 +85,7 @@ import type {
   Checklist,
   CavemanResult,
   CavemanStatus,
+  Papel,
 } from "./types";
 
 // ------------------------------------------------------------------ workspace
@@ -759,3 +760,15 @@ export const auditVerify = (): Promise<AuditIntegrity> => invoke("audit_verify")
 /** Exporta o que casa com o filtro no arquivo que o usuário escolher. */
 export const auditExport = (filter: AuditFilter, format: "jsonl" | "csv"): Promise<AuditExportResult> =>
   invoke("audit_export", { filter, format });
+
+// -------------------------------------------------------------------- enxame
+
+/**
+ * Define o elenco do Enxame da conversa. Vale do próximo turno em diante;
+ * lista vazia desliga o enxame e a CLI volta aos subagentes dela.
+ */
+export const taskSetElenco = (id: TaskId, papeis: Papel[]): Promise<void> =>
+  invoke("task_set_elenco", { id, papeis });
+
+/** O elenco da conversa, como está agora. */
+export const taskElenco = (id: TaskId): Promise<Papel[]> => invoke("task_elenco", { id });

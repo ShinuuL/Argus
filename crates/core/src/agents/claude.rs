@@ -31,10 +31,13 @@ pub struct CliFlags {
     pub effort: bool,
     /// `--max-budget-usd` e `--fallback-model`.
     pub limits: bool,
+    /// `--agents <json>`: define o elenco de subagentes da sessão. É por onde o
+    /// Enxame põe nome próprio e terreno no prompt de sistema de cada papel.
+    pub agents: bool,
 }
 
 impl CliFlags {
-    pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true };
+    pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true, agents: true };
 
     /// Lê do texto do `claude --help`.
     pub fn from_help(help: &str) -> Self {
@@ -45,6 +48,7 @@ impl CliFlags {
             bypass: help.contains("bypassPermissions"),
             effort: help.contains("--effort"),
             limits: help.contains("--max-budget-usd") && help.contains("--fallback-model"),
+            agents: help.contains("--agents"),
         }
     }
 }
@@ -99,6 +103,14 @@ impl ClaudeProvider {
         // O aviso de ambiente também vale por processo (todo turno o repete).
         if let Some(n) = opts.system_note.as_deref().filter(|n| !n.is_empty()) {
             c = c.arg("--append-system-prompt").arg(n);
+        }
+        // Elenco do Enxame: nome próprio, terreno e o mural no prompt de
+        // sistema de cada papel. O Argus não cria o subagente — quem chama é o
+        // agente principal; o que define é quem existe e o que ele já sabe.
+        if flags.agents {
+            if let Some(j) = crate::agents::elenco::agents_json(&opts.elenco) {
+                c = c.arg("--agents").arg(j);
+            }
         }
         // Em `-p` não há quem aprove permissões: sem isto toda edição de arquivo
         // é negada. `acceptEdits` libera só edições (Bash continua bloqueado).
@@ -1260,9 +1272,30 @@ mod tests {
     fn old_cli_gets_no_new_flags() {
         let old = CliFlags::from_help("--model <model>
 --verbose");
-        assert_eq!(old, CliFlags { exclude_dynamic: false, partial_messages: false, plan: false, bypass: false, effort: false, limits: false });
+        assert_eq!(old, CliFlags { exclude_dynamic: false, partial_messages: false, plan: false, bypass: false, effort: false, limits: false, agents: false });
         let c = ClaudeProvider::with_flags(old).task_command("oi", Path::new("."), None, &TurnOptions::default());
         assert!(!c.args.iter().any(|a| a == "--include-partial-messages" || a == "--exclude-dynamic-system-prompt-sections"));
+        // CLI sem `--agents` não recebe o elenco: ela recusaria a opção e todo
+        // turno falharia.
+        let com_elenco = TurnOptions {
+            elenco: vec![crate::agents::elenco::Papel {
+                nome: "mural-core".into(),
+                descricao: "d".into(),
+                arquivos: vec!["src/**".into()],
+                criterio: "c".into(),
+            }],
+            ..Default::default()
+        };
+        let c = ClaudeProvider::with_flags(old).task_command("oi", Path::new("."), None, &com_elenco);
+        assert!(!c.args.iter().any(|a| a == "--agents"));
+        // Com a opção disponível, o elenco vai junto.
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &com_elenco);
+        let i = c.args.iter().position(|a| a == "--agents").expect("o elenco tem de ir");
+        let v: serde_json::Value = serde_json::from_str(&c.args[i + 1]).unwrap();
+        assert!(v["mural-core"]["prompt"].as_str().unwrap().contains("@mural-core"));
+        // Conversa sem enxame não ganha a opção.
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &TurnOptions::default());
+        assert!(!c.args.iter().any(|a| a == "--agents"), "sem elenco, sem opção");
     }
 
     #[test]
