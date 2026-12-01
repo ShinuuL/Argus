@@ -506,6 +506,91 @@ async fn create_task(State(st): State<AppState>, Json(b): Json<NewTask>) -> Resp
 }
 
 #[derive(Deserialize)]
+struct OutboxLote {
+    items: Vec<crate::db::OutboxIncoming>,
+}
+
+#[derive(Deserialize)]
+struct CursorQuery {
+    cursor: Option<String>,
+}
+
+/// Recebe pendências escritas no celular sem rede.
+///
+/// Difere de `POST /api/tasks` no essencial: **não submete nada**. A pendência
+/// entra em `awaiting_review` e espera alguém olhar no computador. O celular
+/// escreve sem saber qual projeto nem qual agente; decidir isso é revisão, não
+/// transporte.
+///
+/// O ACK é por item, nunca do lote: um título vazio no meio de dez recusa só
+/// aquele, e o aparelho não precisa reenviar os nove que entraram.
+async fn outbox_receber(State(st): State<AppState>, Json(lote): Json<OutboxLote>) -> Response {
+    use crate::outbox;
+    let Some(db) = st.orch.db() else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "sem banco");
+    };
+    if lote.items.len() > outbox::LOTE_MAX {
+        return err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("envie no máximo {} por vez", outbox::LOTE_MAX),
+        );
+    }
+    let agora = crate::db::now();
+    let mut results = Vec::with_capacity(lote.items.len());
+    for p in &lote.items {
+        // O `local_id` volta sempre, mesmo na recusa: é por ele que o aparelho
+        // acha a linha na própria caixa de saída.
+        let eco = json!({ "local_id": p.local_id, "idempotency_key": p.idempotency_key });
+        let mut linha = eco.as_object().unwrap().clone();
+        match outbox::conferir(p) {
+            Err(r) => {
+                linha.insert("ok".into(), false.into());
+                linha.insert("error".into(), r.motivo().into());
+            }
+            Ok(()) => match db.outbox_receive(p, agora) {
+                Ok(r) => {
+                    linha.insert("ok".into(), true.into());
+                    linha.insert("id".into(), r.id.into());
+                    linha.insert("state".into(), r.state.clone().into());
+                    linha.insert("received_at".into(), r.received_at.into());
+                }
+                Err(e) => {
+                    tracing::warn!("outbox: falha ao gravar pendência do celular: {e}");
+                    linha.insert("ok".into(), false.into());
+                    linha.insert("error".into(), "falha ao gravar".into());
+                }
+            },
+        }
+        results.push(Value::Object(linha));
+    }
+    (StatusCode::OK, Json(json!({ "results": results }))).into_response()
+}
+
+/// O que mudou desde o cursor do aparelho — para ele pintar o estado de cada
+/// pendência sem rebaixar tudo de novo.
+async fn outbox_novidades(State(st): State<AppState>, Query(q): Query<CursorQuery>) -> Response {
+    use crate::outbox;
+    let Some(db) = st.orch.db() else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "sem banco");
+    };
+    match db.outbox_since(outbox::ler_cursor(q.cursor.as_deref()), outbox::LOTE_MAX) {
+        Ok(itens) => {
+            // Cursor só avança com o que foi entregue: sem item, o antigo vale.
+            let cursor = itens
+                .last()
+                .map(outbox::escrever_cursor)
+                .or(q.cursor)
+                .unwrap_or_else(|| "0.0".into());
+            Json(json!({ "items": itens, "cursor": cursor })).into_response()
+        }
+        Err(e) => {
+            tracing::warn!("outbox: falha ao ler novidades: {e}");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "falha ao ler")
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct AllowDenied {
     project: String,
     tool: String,
@@ -810,6 +895,7 @@ fn router(st: AppState) -> Router {
         // Anexo do celular: base64 de até 8 MB cabe em ~11 MB de corpo.
         .route("/api/uploads", post(upload).layer(DefaultBodyLimit::max(12 * 1024 * 1024)))
         .route("/api/permissions/allow", post(allow_denied))
+        .route("/api/v1/mobile/outbox", get(outbox_novidades).post(outbox_receber))
         .route_layer(middleware::from_fn_with_state(st.clone(), auth));
     // Fora do `auth`: `/pair` cria o cookie, e a tela inicial é por onde se chega
     // até ele (colando o link ou lendo o QR code) quando ainda não há cookie.
@@ -1108,6 +1194,7 @@ mod tests {
         let gets = [
             "/", "/app.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/api/tasks", "/api/tasks/1", "/api/projects",
             "/api/providers", "/api/pricing", "/api/servers", "/api/autowork", "/api/stream",
+            "/api/v1/mobile/outbox",
         ];
         for path in gets {
             for extra in ["", "Authorization: Bearer errado\r\n", "Cookie: argus_token=errado\r\n"] {
@@ -1118,7 +1205,7 @@ mod tests {
         }
         let posts = [
             "/api/tasks", "/api/tasks/1/reply", "/api/tasks/1/cancel", "/api/autowork", "/api/tasks/1/autowork/pause", "/api/servers/1/kill",
-            "/api/uploads", "/api/permissions/allow", "/mcp",
+            "/api/uploads", "/api/permissions/allow", "/mcp", "/api/v1/mobile/outbox",
         ];
         for path in posts {
             let r = http(port, post(path, "", "{}")).await;
@@ -1128,6 +1215,45 @@ mod tests {
         assert!(ws_status(port, "").await.starts_with("HTTP/1.1 401"));
         assert!(ws_status(port, "Cookie: argus_token=errado\r\n").await.starts_with("HTTP/1.1 401"));
         assert!(ws_status(port, &format!("Cookie: {COOKIE}={token}\r\n")).await.starts_with("HTTP/1.1 101"));
+        srv.stop();
+    }
+
+    /// A caixa de saída do celular pelo fio: ACK por item, reenvio que não
+    /// duplica e — o que mais importa — pendência recebida **não vira tarefa**.
+    #[tokio::test]
+    async fn the_mobile_outbox_acks_each_item_and_starts_nothing() {
+        let srv = RemoteServer::new();
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let orch = Orchestrator::with_db(vec![], Some(db));
+        let port = srv.start(orch.clone(), 0, Exposure::Lan).await.unwrap().port;
+        let auth = format!("Cookie: {}={}\r\n", COOKIE, srv.token.read().unwrap());
+
+        let corpo = r#"{"items":[
+            {"idempotency_key":"k1","local_id":"l1","device_id":"d1","payload_version":1,
+             "title":"arrumar o rodapé","body":"no celular","created_at_device":1},
+            {"idempotency_key":"k2","local_id":"l2","device_id":"d1","payload_version":1,
+             "title":"   "}
+        ]}"#;
+        let r = http(port, post("/api/v1/mobile/outbox", &auth, corpo)).await;
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+        // O item bom entrou aguardando revisão; o de título vazio foi recusado
+        // sozinho, sem derrubar o lote.
+        assert!(r.contains(r#""local_id":"l1""#) && r.contains(r#""state":"awaiting_review""#), "{r}");
+        assert!(r.contains(r#""local_id":"l2""#) && r.contains("sem título"), "{r}");
+
+        // Nada foi submetido: a caixa de entrada não executa.
+        assert!(orch.tasks().is_empty(), "a pendência virou tarefa sozinha");
+
+        // Reenvio do mesmo lote (rede caiu no ACK): continua uma só pendência.
+        let r2 = http(port, post("/api/v1/mobile/outbox", &auth, corpo)).await;
+        assert!(r2.starts_with("HTTP/1.1 200"), "{r2}");
+        let guardadas = orch.db().unwrap().outbox_list(None, 10).unwrap();
+        assert_eq!(guardadas.len(), 1);
+        assert_eq!(guardadas[0].title, "arrumar o rodapé");
+
+        // As novidades a partir do zero trazem a pendência e um cursor novo.
+        let n = http(port, get("/api/v1/mobile/outbox?cursor=0.0", &auth)).await;
+        assert!(n.starts_with("HTTP/1.1 200"), "{n}");
         srv.stop();
     }
 

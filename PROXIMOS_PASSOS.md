@@ -1575,7 +1575,46 @@ Pedido do usuário: corrigir os bugs das duas entregas, gerar o fork que não sa
 
 Fechados nesta sessão: janela de uso pela conta, remoção da estimativa, trava de
 repetição virando aviso, bloqueio de duas sessões na mesma pasta e a proteção da
-chamada em voo na compactação. O que não foi feito:
+chamada em voo na compactação. Depois, na mesma sessão: a porta da ponte, a
+apuração do hook `Stop`, a investigação do opencode e a **metade servidor da
+caixa de saída do celular**. O que não foi feito:
+
+### Caixa de saída do celular — o que falta (servidor pronto em 01/12)
+
+Base: `C:\Users\kinga\Downloads\Argus_Documentacao\docs\ESPECIFICACAO_EVOLUCAO.md`
+§5. Já existe e está coberto por teste: tabela `outbox` no banco, módulo
+`crates/core/src/outbox.rs` (versão do formato, limites, máquina de estados,
+cursor) e a rota `GET|POST /api/v1/mobile/outbox` com ACK por item. Falta:
+
+- [ ] **O aplicativo não funciona offline hoje.** `src-mobile/src/lib.rs` leva a
+      webview para o servidor do computador logo depois do pareamento; sem rede
+      não há tela nenhuma. A casca precisa ficar numa página local e falar com o
+      servidor por HTTP, em vez de navegar para ele.
+- [ ] **Caixa de saída no aparelho:** gravação durável (arquivo no diretório de
+      dados do app pelo lado Rust, não `localStorage` da webview), com
+      `local_id`, `idempotency_key`, tentativas e último erro.
+- [ ] **Reenvio com recuo exponencial e `Retry-After`**, disparado ao recuperar
+      a rede. O servidor já tolera repetição; quem ainda não tenta é o aparelho.
+- [ ] **Tela de revisão no computador:** a caixa de entrada que lista
+      `awaiting_review` e despacha para projeto/agente. Sem ela a pendência
+      chega e fica parada — o `outbox_set_state` existe e ninguém chama.
+- [ ] **Anexos** (§5.4): envio separado, com hash e limite. Fora desta etapa.
+- [ ] **Revogar aparelho** (§5.2): hoje o token do remoto é um só para todos.
+
+### Agrupar processos no gerenciador de tarefas
+
+Base: a mesma especificação, §4.2–4.6. Nada foi feito ainda. Decisão que vem
+antes do código: no Windows o agrupamento visual no Gerenciador de Tarefas sai
+de **Job Object** por árvore de execução, não de nome de processo — a própria
+especificação (§4.3) proíbe atribuir processo ao Argus por heurística de nome.
+
+- [ ] Camada `BackgroundTask` no core com `root_task_id`/`parent_task_id` e
+      `origin`, reaproveitando `procs`, `autowork`, `schedules` e `agents`.
+- [ ] Processo detectado e não iniciado pelo Argus entra como `external`.
+- [ ] Pai que morre não conclui filho por inferência.
+- [ ] Painel "Tarefas em segundo plano" com expansão e cancelamento cooperativo.
+
+### O resto
 
 - [ ] **`SubagentHandback` não existe no código Rust.** O `tool_result` do
       `Agent` carrega só um ponteiro — *"This agent's report was delivered to
@@ -1603,8 +1642,20 @@ chamada em voo na compactação. O que não foi feito:
       segundo plano de uma sessão antiga ("Sobe a câmera falsa em 8766", "Sobe o
       servidor com o espaçamento corrigido"): comando não encontrado, sem
       relação com o hook nem com o Argus. Nada a corrigir.
-- [ ] **Opencode com 8.558 chamadas para 1.286 saídas** — a suspeita de
-      chamadas repetidas segue sem investigação.
+- [x] **Opencode com 8.558 chamadas para 1.286 saídas** — investigado em 01/12,
+      **não há chamadas repetidas**. Medido sobre os 204 logs
+      `%APPDATA%\argus\logs\opencode-*.log` (19.437 linhas `out`): 6.508 eventos
+      `tool_use`, **6.508 ids `call_` distintos** — nenhum id aparece duas
+      vezes, então o Argus não está reemitindo evento nem a CLI reenviando
+      chamada. Agrupando por ferramenta+entrada dentro do mesmo turno sobram
+      6.381 combinações: **2% de repetição idêntica**, e as maiores são
+      legítimas (8× `node scripts/ui.mjs ver` num roteiro de validação, 4×
+      `npm run typecheck` entre correções). Mediana de 10 chamadas por turno,
+      42 turnos sem nenhuma. Distribuição: `shell` 2.274, `read` 1.601,
+      `edit` 1.070, `grep` 829, `execute` 350, `write` 124, `glob` 101.
+      O número original de 8.558 contava ocorrências do texto `"type":"tool"`
+      no log bruto, que aparece aninhado dentro do próprio evento — contagem
+      inflada, não chamada a mais. Nada a corrigir.
 - [ ] **Renovação do token OAuth** não é tratada: token vencido cai na fonte
       antiga até a CLI renovar sozinha. Foi decisão, não esquecimento — tentar
       renovar por fora arriscaria invalidar a sessão da CLI.

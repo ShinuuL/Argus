@@ -49,6 +49,74 @@ pub struct TaskRecord {
 
 const TASK_COLS: &str = "id, project, provider, prompt, state, created_at, workdir, session_id, model, mode, provider_state, handoff, context, access, archived, fork_of, title";
 
+/// Pendência registrada no celular, do jeito que ela chega pela rede.
+///
+/// Não tem estado nem id do servidor: quem decide os dois é o computador. O
+/// aparelho só traz o que ele sabe — o texto, o palpite de projeto e a chave
+/// que impede o mesmo item de entrar duas vezes quando a rede faz o envio
+/// repetir.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutboxIncoming {
+    pub idempotency_key: String,
+    pub local_id: String,
+    pub device_id: String,
+    pub payload_version: i64,
+    /// Projeto sugerido pelo aparelho — palpite, não decisão.
+    #[serde(default)]
+    pub project_hint: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    /// Relógio do aparelho. Guardado para mostrar, nunca para ordenar.
+    #[serde(default)]
+    pub created_at_device: Option<i64>,
+}
+
+/// Uma pendência do celular já no banco do computador.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutboxRecord {
+    pub id: i64,
+    pub idempotency_key: String,
+    pub local_id: String,
+    pub device_id: String,
+    pub payload_version: i64,
+    pub project_hint: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub created_at_device: Option<i64>,
+    /// Quando o computador recebeu. É esta a hora que ordena.
+    pub received_at: i64,
+    pub updated_at: i64,
+    pub state: String,
+    /// Tarefa criada ao despachar; None enquanto ninguém despachou.
+    pub task_id: Option<i64>,
+    /// Motivo da recusa ou observação da revisão.
+    pub note: Option<String>,
+}
+
+const OUTBOX_SELECT: &str = "SELECT id, idempotency_key, local_id, device_id, payload_version, \
+     project_hint, title, body, created_at_device, received_at, updated_at, state, task_id, note \
+     FROM outbox";
+
+fn outbox_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRecord> {
+    Ok(OutboxRecord {
+        id: r.get(0)?,
+        idempotency_key: r.get(1)?,
+        local_id: r.get(2)?,
+        device_id: r.get(3)?,
+        payload_version: r.get(4)?,
+        project_hint: r.get(5)?,
+        title: r.get(6)?,
+        body: r.get(7)?,
+        created_at_device: r.get(8)?,
+        received_at: r.get(9)?,
+        updated_at: r.get(10)?,
+        state: r.get(11)?,
+        task_id: r.get(12)?,
+        note: r.get(13)?,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventRecord {
     pub id: i64,
@@ -237,7 +305,23 @@ impl Db {
              CREATE INDEX IF NOT EXISTS idx_build_runs ON build_runs(project, started_at);
              CREATE TABLE IF NOT EXISTS schedules(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                data TEXT NOT NULL);",
+                data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS outbox(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                local_id TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                payload_version INTEGER NOT NULL,
+                project_hint TEXT,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                created_at_device INTEGER,
+                received_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                task_id INTEGER,
+                note TEXT);
+             CREATE INDEX IF NOT EXISTS idx_outbox_cursor ON outbox(updated_at, id);",
         )?;
         // Migração de bancos antigos: colunas novas em `tasks`.
         for col in [
@@ -626,6 +710,92 @@ impl Db {
         Ok(self.c().execute("DELETE FROM schedules WHERE id=?1", [id])? > 0)
     }
 
+    /// Grava uma pendência vinda do celular, ou devolve a que já está lá.
+    ///
+    /// A `idempotency_key` é única: o aparelho pode reenviar o mesmo item quantas
+    /// vezes a rede obrigar sem duplicar nada. O segundo envio não atualiza a
+    /// linha — devolve o estado em que ela está, que é justamente o que o
+    /// celular precisa saber. O `received_at` é do computador de propósito: o
+    /// relógio do aparelho entra como `created_at_device` e não ordena nada.
+    pub fn outbox_receive(&self, p: &OutboxIncoming, now: i64) -> rusqlite::Result<OutboxRecord> {
+        // O `c()` sai de escopo antes do `outbox_by_key`: o mutex do banco não é
+        // reentrante, e segurá-lo aqui trava o processo em vez de dar erro.
+        self.c().execute(
+            "INSERT OR IGNORE INTO outbox(idempotency_key, local_id, device_id, payload_version,
+                 project_hint, title, body, created_at_device, received_at, updated_at, state)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,'awaiting_review')",
+            params![
+                p.idempotency_key,
+                p.local_id,
+                p.device_id,
+                p.payload_version,
+                p.project_hint,
+                p.title,
+                p.body,
+                p.created_at_device,
+                now
+            ],
+        )?;
+        self.outbox_by_key(&p.idempotency_key)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)
+    }
+
+    pub fn outbox_by_key(&self, key: &str) -> rusqlite::Result<Option<OutboxRecord>> {
+        self.c()
+            .query_row(&format!("{OUTBOX_SELECT} WHERE idempotency_key=?1"), [key], outbox_row)
+            .optional()
+    }
+
+    pub fn outbox_get(&self, id: i64) -> rusqlite::Result<Option<OutboxRecord>> {
+        self.c().query_row(&format!("{OUTBOX_SELECT} WHERE id=?1"), [id], outbox_row).optional()
+    }
+
+    /// Pendências alteradas depois do cursor `(updated_at, id)`, em ordem.
+    ///
+    /// O cursor é o par, não só o tempo: duas linhas podem ser atualizadas no
+    /// mesmo segundo, e paginar só por tempo pularia uma delas.
+    pub fn outbox_since(&self, depois_de: (i64, i64), limite: usize) -> rusqlite::Result<Vec<OutboxRecord>> {
+        let c = self.c();
+        let mut st = c.prepare(&format!(
+            "{OUTBOX_SELECT} WHERE (updated_at, id) > (?1, ?2) ORDER BY updated_at, id LIMIT ?3"
+        ))?;
+        let rows = st.query_map(params![depois_de.0, depois_de.1, limite as i64], outbox_row)?;
+        rows.collect()
+    }
+
+    /// Pendências em um estado, da mais recente para a mais antiga.
+    pub fn outbox_list(&self, state: Option<&str>, limite: usize) -> rusqlite::Result<Vec<OutboxRecord>> {
+        let c = self.c();
+        match state {
+            Some(s) => {
+                let mut st =
+                    c.prepare(&format!("{OUTBOX_SELECT} WHERE state=?1 ORDER BY id DESC LIMIT ?2"))?;
+                let v = st.query_map(params![s, limite as i64], outbox_row)?.collect();
+                v
+            }
+            None => {
+                let mut st = c.prepare(&format!("{OUTBOX_SELECT} ORDER BY id DESC LIMIT ?1"))?;
+                let v = st.query_map(params![limite as i64], outbox_row)?.collect();
+                v
+            }
+        }
+    }
+
+    /// Muda o estado de uma pendência. `false` quando ela não existe.
+    pub fn outbox_set_state(
+        &self,
+        id: i64,
+        state: &str,
+        task_id: Option<i64>,
+        note: Option<&str>,
+        now: i64,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.c().execute(
+            "UPDATE outbox SET state=?2, task_id=COALESCE(?3, task_id), note=?4, updated_at=?5 WHERE id=?1",
+            params![id, state, task_id, note, now],
+        )? > 0)
+    }
+
     /// Configuração do auto-work de um projeto (JSON).
     pub fn get_autowork(&self, project: &str) -> rusqlite::Result<Option<String>> {
         self.c().query_row("SELECT settings FROM autowork WHERE project=?1", [project], |r| r.get(0)).optional()
@@ -888,6 +1058,57 @@ mod tests {
         let by = db.usage_by_project(TimeRange::all()).unwrap();
         let turns = |m: &str| by.iter().find(|r| r.model.as_deref() == Some(m)).unwrap().turns;
         assert_eq!((turns("opus"), turns("haiku")), (2, 1));
+    }
+
+    fn pendencia(chave: &str, titulo: &str) -> OutboxIncoming {
+        OutboxIncoming {
+            idempotency_key: chave.into(),
+            local_id: format!("local-{chave}"),
+            device_id: "aparelho".into(),
+            payload_version: 1,
+            project_hint: None,
+            title: titulo.into(),
+            body: String::new(),
+            created_at_device: Some(1),
+        }
+    }
+
+    /// O celular reenvia o mesmo item quando a rede cai no meio do envio. O
+    /// segundo envio tem que devolver a linha que já existe, não criar outra —
+    /// e não pode reabrir uma pendência que já foi despachada.
+    #[test]
+    fn reenvio_da_mesma_pendencia_nao_duplica_nem_reabre() {
+        let db = Db::open_in_memory().unwrap();
+        let a = db.outbox_receive(&pendencia("k1", "arrumar o rodapé"), 100).unwrap();
+        assert_eq!(a.state, "awaiting_review");
+        assert_eq!(a.received_at, 100);
+
+        db.outbox_set_state(a.id, "dispatched", Some(42), None, 200).unwrap();
+
+        // Mesmo chave, título diferente, hora diferente: nada muda.
+        let b = db.outbox_receive(&pendencia("k1", "outro texto"), 300).unwrap();
+        assert_eq!(b.id, a.id);
+        assert_eq!(b.title, "arrumar o rodapé");
+        assert_eq!(b.state, "dispatched");
+        assert_eq!(b.task_id, Some(42));
+        assert_eq!(db.outbox_list(None, 10).unwrap().len(), 1);
+    }
+
+    /// Duas pendências atualizadas no mesmo segundo: paginar só pelo tempo
+    /// pularia uma. O cursor é o par `(updated_at, id)`.
+    #[test]
+    fn o_cursor_nao_pula_linha_atualizada_no_mesmo_segundo() {
+        let db = Db::open_in_memory().unwrap();
+        let a = db.outbox_receive(&pendencia("k1", "um"), 100).unwrap();
+        let b = db.outbox_receive(&pendencia("k2", "dois"), 100).unwrap();
+        let c = db.outbox_receive(&pendencia("k3", "três"), 101).unwrap();
+
+        let tudo = db.outbox_since((0, 0), 10).unwrap();
+        assert_eq!(tudo.iter().map(|r| r.id).collect::<Vec<_>>(), vec![a.id, b.id, c.id]);
+
+        // Parando no primeiro, o segundo (mesmo segundo) ainda vem.
+        let resto = db.outbox_since((a.updated_at, a.id), 10).unwrap();
+        assert_eq!(resto.iter().map(|r| r.id).collect::<Vec<_>>(), vec![b.id, c.id]);
     }
 
     /// Banco antigo, sem a coluna `turn`: migra e as linhas antigas contam pelo segundo.

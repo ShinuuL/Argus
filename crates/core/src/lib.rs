@@ -21,6 +21,7 @@ pub mod memory;
 pub mod metrics;
 pub mod monitor;
 pub mod mural;
+pub mod outbox;
 pub mod paths;
 pub mod permissions;
 pub mod polish;
