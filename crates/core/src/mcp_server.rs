@@ -78,6 +78,23 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {}, "required": [] }
         },
         {
+            "name": "brief_declarar",
+            "description": "Declara, ANTES de começar, por quais arquivos você responde e quando se considera pronto. Se algum padrão invadir o terreno já declarado por outro agente, a declaração é RECUSADA e nada é registrado — estreite o padrão e tente de novo. Declarar de novo substitui o seu próprio brief.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "de": { "type": "string", "description": "Seu nome (ex.: 'parser')." },
+                    "arquivos": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Padrões dos arquivos por que você responde. '*' não atravessa barra, '**' atravessa."
+                    },
+                    "criterio_de_pronto": { "type": "string", "description": "Como se sabe que você terminou." }
+                },
+                "required": ["de", "arquivos"]
+            }
+        },
+        {
             "name": "mural_postar",
             "description": "Posta um recado no mural, endereçado a um agente, a uma conversa ou a todos. Não existe mensagem privada: tudo que é postado fica legível para quem abrir o mural.",
             "inputSchema": {
@@ -170,6 +187,21 @@ fn chamar(params: &Value, ctx: &McpCtx) -> Result<Value, Erro> {
             }
             mural_postar(&t, &s("de"), args.get("para").and_then(Value::as_array))
         }
+        "brief_declarar" => {
+            let de = s("de");
+            if de.is_empty() {
+                return Ok(falha("falta `de`: um brief sem dono não endereça nada."));
+            }
+            let globs: Vec<String> = args
+                .get("arquivos")
+                .and_then(Value::as_array)
+                .map(|v| v.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+                .unwrap_or_default();
+            if globs.is_empty() {
+                return Ok(falha("falta `arquivos`: declare ao menos um padrão."));
+            }
+            brief_declarar(&de, globs, &s("criterio_de_pronto"))
+        }
         outro => falha(format!("ferramenta desconhecida: {outro}")),
     })
 }
@@ -252,10 +284,23 @@ fn mural_ver() -> Value {
     let now = crate::mural::agora();
     let claims = m.list(now);
     let recados = m.recados();
-    if claims.is_empty() && recados.is_empty() {
+    let briefs = m.briefs();
+    if claims.is_empty() && recados.is_empty() && briefs.is_empty() {
         return texto("O mural está vazio: ninguém mexendo em arquivo e nenhum recado.");
     }
     let mut partes: Vec<String> = Vec::new();
+    // Os briefs vêm primeiro: dizem de quem é o quê antes de dizer o que
+    // aconteceu, que é a ordem em que a informação serve.
+    if !briefs.is_empty() {
+        let linhas: Vec<String> = briefs
+            .iter()
+            .map(|b| match b.criterio.is_empty() {
+                true => format!("- {} responde por {}", b.de.nome(), b.arquivos.join(", ")),
+                false => format!("- {} responde por {} (pronto quando: {})", b.de.nome(), b.arquivos.join(", "), b.criterio),
+            })
+            .collect();
+        partes.push(format!("Terreno declarado:\n{}", linhas.join("\n")));
+    }
     if !claims.is_empty() {
         let linhas: Vec<String> = claims
             .iter()
@@ -275,6 +320,32 @@ fn mural_ver() -> Value {
         partes.push(format!("Recados:\n{}", linhas.join("\n")));
     }
     texto(partes.join("\n\n"))
+}
+
+fn brief_declarar(de: &str, arquivos: Vec<String>, criterio: &str) -> Value {
+    let b = crate::mural::Brief {
+        de: Quem::sub(0, de),
+        arquivos: arquivos.clone(),
+        criterio: criterio.to_string(),
+        at: crate::mural::agora(),
+    };
+    match crate::mural::global().declarar(b) {
+        Ok(_) => texto(format!(
+            "Terreno declarado para {de}: {}. O brief foi postado no mural para todos.",
+            arquivos.join(", ")
+        )),
+        Err(choques) => {
+            let linhas: Vec<String> = choques
+                .iter()
+                .map(|c| format!("- `{}` invade `{}`, que já é de {}", c.meu, c.dele, c.com.nome()))
+                .collect();
+            // Recusa é o ponto da ferramenta, então ela explica o que estreitar.
+            falha(format!(
+                "Declaração recusada: o terreno choca com o de outro agente.\n{}\n\nEstreite os padrões e declare de novo. Nada foi registrado.",
+                linhas.join("\n")
+            ))
+        }
+    }
 }
 
 fn mural_postar(texto_recado: &str, de: &str, para: Option<&Vec<Value>>) -> Value {
@@ -335,7 +406,7 @@ mod tests {
 
         let r = pedir("tools/list", json!({}));
         let nomes: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(nomes, ["memoria_buscar", "projetos_listar", "mural_ver", "mural_postar"]);
+        assert_eq!(nomes, ["memoria_buscar", "projetos_listar", "mural_ver", "brief_declarar", "mural_postar"]);
         // Toda ferramenta tem esquema de entrada: sem isso o cliente não chama.
         assert!(r["result"]["tools"].as_array().unwrap().iter().all(|t| t["inputSchema"]["type"] == "object"));
     }
@@ -397,6 +468,35 @@ mod tests {
         // E chega a quem foi endereçado.
         let q = crate::mural::Quem::sub(3, "qualquer-um");
         assert!(crate::mural::global().receber(&q).iter().any(|r| r.texto == "parei no mural.rs"));
+    }
+
+    /// A recusa é o ponto da ferramenta: ela tem de dizer o que invadiu o quê,
+    /// senão o agente só sabe que falhou e repete o mesmo padrão.
+    #[test]
+    fn brief_recusado_explica_o_que_estreitar() {
+        let eu = Quem::sub(0, "mcp-dono");
+        crate::mural::global().encerrar_brief(&eu);
+        let t = chamar_tool("brief_declarar", json!({ "de": "mcp-dono", "arquivos": ["mcp/teste/**"], "criterio_de_pronto": "verde" }));
+        assert!(t.contains("Terreno declarado"), "{t}");
+
+        let r = pedir("tools/call", json!({ "name": "brief_declarar", "arguments": { "de": "mcp-intruso", "arquivos": ["mcp/teste/a.rs"] } }));
+        assert_eq!(r["result"]["isError"], true);
+        let t = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(t.contains("mcp/teste/a.rs") && t.contains("mcp/teste/**") && t.contains("mcp-dono"), "{t}");
+        assert!(t.contains("Nada foi registrado"), "{t}");
+
+        // O brief aceito aparece no mural, com o critério.
+        let visto = chamar_tool("mural_ver", json!({}));
+        assert!(visto.contains("mcp-dono responde por mcp/teste/** (pronto quando: verde)"), "{visto}");
+        crate::mural::global().encerrar_brief(&eu);
+    }
+
+    #[test]
+    fn brief_sem_dono_ou_sem_arquivo_e_recusado() {
+        for args in [json!({ "arquivos": ["a.rs"] }), json!({ "de": "x", "arquivos": [] })] {
+            let r = pedir("tools/call", json!({ "name": "brief_declarar", "arguments": args }));
+            assert_eq!(r["result"]["isError"], true, "{r}");
+        }
     }
 
     #[test]

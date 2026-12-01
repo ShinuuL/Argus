@@ -155,6 +155,100 @@ impl Recado {
     }
 }
 
+/// O que um agente declara **antes** de começar: por quais arquivos ele
+/// responde e quando se considera pronto.
+///
+/// A `Claim` conta o que já aconteceu; o `Brief` conta o que vai acontecer. É a
+/// diferença entre avisar duas horas depois que dois agentes escreveram no
+/// mesmo arquivo e recusar a divisão antes de alguém escrever uma linha.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Brief {
+    pub de: Quem,
+    /// Padrões dos arquivos por que ele responde (`src/core/**`, `a.rs`).
+    pub arquivos: Vec<String>,
+    /// Como se sabe que ele terminou. Texto livre, lido por gente.
+    pub criterio: String,
+    pub at: u64,
+}
+
+/// Dois briefs disputando o mesmo terreno.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Choque {
+    pub com: Quem,
+    /// O padrão de quem está declarando agora.
+    pub meu: String,
+    /// O padrão já declarado que ele invade.
+    pub dele: String,
+}
+
+/// Casa um caminho com um padrão estilo glob: `*` não atravessa `/`, `**`
+/// atravessa, `?` é um caractere. Comparação pela [`chave`], então `\` e `/` dão
+/// no mesmo e, no Windows, a caixa não importa.
+pub fn casa_glob(padrao: &str, caminho: &str) -> bool {
+    fn casa(p: &[u8], c: &[u8]) -> bool {
+        match p.first() {
+            None => c.is_empty(),
+            Some(b'*') => {
+                // `**` atravessa separador; `*` para no primeiro `/`.
+                let (resto, atravessa) = match p.get(1) {
+                    Some(b'*') => (&p[2..], true),
+                    _ => (&p[1..], false),
+                };
+                // `**/` também casa com nenhum nível: `src/**/a.rs` pega `src/a.rs`.
+                if atravessa && resto.first() == Some(&b'/') && casa(&resto[1..], c) {
+                    return true;
+                }
+                for i in 0..=c.len() {
+                    if !atravessa && c[..i].contains(&b'/') {
+                        break;
+                    }
+                    if casa(resto, &c[i..]) {
+                        return true;
+                    }
+                }
+                false
+            }
+            Some(&b'?') => !c.is_empty() && c[0] != b'/' && casa(&p[1..], &c[1..]),
+            Some(&ch) => !c.is_empty() && c[0] == ch && casa(&p[1..], &c[1..]),
+        }
+    }
+    casa(chave(padrao).as_bytes(), chave(caminho).as_bytes())
+}
+
+/// O pedaço do padrão antes do primeiro curinga (`src/core/**` → `src/core/`).
+fn prefixo_literal(padrao: &str) -> String {
+    let k = chave(padrao);
+    let corte = k.find(['*', '?']).unwrap_or(k.len());
+    match k[..corte].rfind('/') {
+        Some(i) => k[..=i].to_string(),
+        None => String::new(),
+    }
+}
+
+/// Dois padrões disputam algum arquivo?
+///
+/// Quando um deles não tem curinga, a pergunta é exata: o outro casa com ele.
+/// Com curinga dos dois lados, decidir de verdade é caro, então a conta é pelo
+/// prefixo literal — e **erra para mais** de propósito. Uma colisão falsa custa
+/// uma recusa que o coordenador conserta estreitando o padrão; uma colisão que
+/// passa batido custa trabalho sobrescrito, que é o que isto existe para evitar.
+pub fn padroes_colidem(a: &str, b: &str) -> bool {
+    let (ca, cb) = (chave(a), chave(b));
+    if ca == cb {
+        return true;
+    }
+    let curinga = |s: &str| s.contains(['*', '?']);
+    match (curinga(&ca), curinga(&cb)) {
+        (false, false) => false,
+        (true, false) => casa_glob(&ca, &cb),
+        (false, true) => casa_glob(&cb, &ca),
+        (true, true) => {
+            let (pa, pb) = (prefixo_literal(&ca), prefixo_literal(&cb));
+            pa.starts_with(&pb) || pb.starts_with(&pa)
+        }
+    }
+}
+
 /// Chave de comparação: no Windows `src\a.rs` e `SRC/A.RS` são o mesmo arquivo.
 fn chave(path: &str) -> String {
     let p = path.replace('\\', "/");
@@ -191,6 +285,9 @@ pub struct Mural {
     /// Sem isto, o aviso do turno repetiria a conversa inteira toda vez.
     lidos: Mutex<HashMap<String, u64>>,
     proximo: AtomicU64,
+    /// Um brief por agente, pela chave de [`Quem`]. Declarar de novo substitui:
+    /// um agente que redefine o próprio terreno não colide consigo mesmo.
+    briefs: Mutex<HashMap<String, Brief>>,
 }
 
 /// Mural do processo.
@@ -252,6 +349,63 @@ impl Mural {
     /// endereçado a outro agente, não ao mural.
     pub fn clear_task(&self, task: i64) {
         self.itens.lock().unwrap().retain(|c| c.task != task);
+    }
+
+    /// Declara o terreno de um agente antes de ele começar.
+    ///
+    /// `Err` com os choques quando algum padrão invade o de outro agente — e aí
+    /// **nada é registrado**. É o único caso em que o Argus recusa dividir: é
+    /// barato recusar antes e caro desfazer depois. Dando certo, o brief vira
+    /// recado para todos, que é o "brief público no começo": uma mensagem por
+    /// agente, e a tela inteira passa a ter contexto.
+    pub fn declarar(&self, b: Brief) -> Result<Recado, Vec<Choque>> {
+        let mut briefs = self.briefs.lock().unwrap();
+        let choques: Vec<Choque> = briefs
+            .values()
+            .filter(|o| o.de != b.de)
+            .flat_map(|o| {
+                b.arquivos.iter().flat_map(move |meu| {
+                    o.arquivos
+                        .iter()
+                        .filter(move |dele| padroes_colidem(meu, dele))
+                        .map(move |dele| Choque { com: o.de.clone(), meu: meu.clone(), dele: dele.clone() })
+                })
+            })
+            .collect();
+        if !choques.is_empty() {
+            return Err(choques);
+        }
+        let (de, arquivos, criterio, at) = (b.de.clone(), b.arquivos.join(", "), b.criterio.clone(), b.at);
+        briefs.insert(b.de.chave(), b);
+        drop(briefs);
+        let texto = match criterio.is_empty() {
+            true => format!("assumo {arquivos}"),
+            false => format!("assumo {arquivos} — pronto quando: {criterio}"),
+        };
+        Ok(self.postar(de, vec![Alvo::Todos], &texto, at))
+    }
+
+    /// Os briefs de pé, por nome de quem declarou.
+    pub fn briefs(&self) -> Vec<Brief> {
+        let mut v: Vec<Brief> = self.briefs.lock().unwrap().values().cloned().collect();
+        v.sort_by_key(|b| b.de.nome());
+        v
+    }
+
+    /// Quem declarou responder por este arquivo, se alguém declarou.
+    pub fn dono(&self, path: &str) -> Option<Quem> {
+        self.briefs
+            .lock()
+            .unwrap()
+            .values()
+            .find(|b| b.arquivos.iter().any(|g| casa_glob(g, path)))
+            .map(|b| b.de.clone())
+    }
+
+    /// Devolve o terreno: o agente acabou. Diferente de `clear_task`, isto é
+    /// chamado por agente, não por turno — um brief vale até o trabalho sair.
+    pub fn encerrar_brief(&self, q: &Quem) {
+        self.briefs.lock().unwrap().remove(&q.chave());
     }
 
     /// Posta um recado. Devolve o que foi postado (com o `id` que lhe coube).
@@ -505,6 +659,84 @@ mod tests {
         let rs = m.recados();
         assert_eq!(rs.len(), RECADOS_MAX);
         assert_eq!(rs[0].texto, "r5", "esquece os mais antigos, não os novos");
+    }
+
+    #[test]
+    fn glob_respeita_a_barra() {
+        assert!(casa_glob("src/*.rs", "src/a.rs"));
+        assert!(!casa_glob("src/*.rs", "src/core/a.rs"), "`*` não atravessa separador");
+        assert!(casa_glob("src/**", "src/core/a.rs"));
+        assert!(casa_glob("src/**/a.rs", "src/core/fundo/a.rs"));
+        assert!(casa_glob("src/**/a.rs", "src/a.rs"), "`**/` também casa com nenhum nível");
+        assert!(casa_glob("a?.rs", "ab.rs") && !casa_glob("a?.rs", "ab c.rs"));
+        // Barra invertida e caixa: o mesmo arquivo (a chave normaliza).
+        assert!(casa_glob("src/**", "src\\core\\a.rs"));
+        assert_eq!(casa_glob("SRC/*.RS", "src/a.rs"), cfg!(windows));
+    }
+
+    #[test]
+    fn colisao_entre_padroes_erra_para_mais() {
+        assert!(padroes_colidem("src/a.rs", "src/a.rs"));
+        assert!(padroes_colidem("src/**", "src/a.rs"), "glob contra literal é exato");
+        assert!(padroes_colidem("src/core/**", "src/**"), "prefixo contido: colide");
+        assert!(!padroes_colidem("src/a.rs", "src/b.rs"));
+        assert!(!padroes_colidem("src/core/*.rs", "docs/*.md"));
+        // Erra para mais, e de propósito: estes dois não disputam arquivo
+        // nenhum, mas compartilham o prefixo `src/` e são recusados.
+        assert!(padroes_colidem("src/*.rs", "src/*.md"));
+    }
+
+    /// O único caso em que o Argus recusa dividir. Recusar é barato; desfazer,
+    /// não — e em caso de recusa nada fica registrado pela metade.
+    #[test]
+    fn brief_que_invade_terreno_alheio_e_recusado() {
+        let m = Mural::default();
+        let brief = |q: Quem, globs: Vec<&str>| Brief {
+            de: q,
+            arquivos: globs.into_iter().map(str::to_string).collect(),
+            criterio: "testes passando".into(),
+            at: 10,
+        };
+        let parser = Quem::sub(1, "parser");
+        let docs = Quem::sub(1, "docs");
+
+        assert!(m.declarar(brief(parser.clone(), vec!["crates/core/src/agents/**"])).is_ok());
+        assert!(m.declarar(brief(docs.clone(), vec!["docs/**"])).is_ok());
+
+        // Terceiro agente pedindo um arquivo que já é do parser.
+        let intruso = brief(Quem::sub(1, "intruso"), vec!["crates/core/src/agents/claude.rs", "docs/**"]);
+        let erro = m.declarar(intruso).unwrap_err();
+        assert_eq!(erro.len(), 2, "um choque por par de padrões: {erro:#?}");
+        assert!(erro.iter().any(|c| c.com == parser && c.dele == "crates/core/src/agents/**"));
+        assert!(erro.iter().any(|c| c.com == docs));
+        assert_eq!(m.briefs().len(), 2, "recusa não registra nada pela metade");
+
+        // Redeclarar o próprio terreno não colide consigo mesmo.
+        assert!(m.declarar(brief(parser.clone(), vec!["crates/core/src/agents/**", "crates/core/src/mural.rs"])).is_ok());
+        assert_eq!(m.briefs().len(), 2);
+        assert_eq!(m.dono("crates/core/src/mural.rs").as_ref(), Some(&parser));
+        assert_eq!(m.dono("README.md"), None);
+
+        // Terreno devolvido: o arquivo fica livre e o intruso agora entra.
+        m.encerrar_brief(&parser);
+        assert_eq!(m.dono("crates/core/src/mural.rs"), None);
+        assert!(m.declarar(brief(Quem::sub(1, "intruso"), vec!["crates/core/src/agents/claude.rs"])).is_ok());
+    }
+
+    /// Brief que passa vira recado para todos: é o "brief público no começo".
+    #[test]
+    fn brief_aceito_vira_recado_para_todos() {
+        let m = Mural::default();
+        m.declarar(Brief {
+            de: Quem::sub(1, "parser"),
+            arquivos: vec!["src/parser/**".into()],
+            criterio: "cargo test -p parser verde".into(),
+            at: 1,
+        })
+        .unwrap();
+        let r = m.receber(&Quem::sub(1, "outro"));
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].texto, "assumo src/parser/** — pronto quando: cargo test -p parser verde");
     }
 
     #[test]

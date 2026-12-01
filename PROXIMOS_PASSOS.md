@@ -477,13 +477,31 @@ tempo.
 
 **Fase 2 — dono declarado antes, não depois**
 
-- [ ] `Brief { agente, arquivos: Vec<Glob>, criterio_de_pronto: String }`
-      postado no mural quando o subagente começa. O `mural.rs` passa a saber
-      distinguir **colisão prevista** (dois briefs com o mesmo glob — erro do
-      coordenador, avisa na hora de dividir) de **colisão de fato** (o que ele
-      já detecta hoje, tarde demais).
-- [ ] Conflito de brief é o único caso em que o Argus **recusa** dividir:
-      é barato recusar antes e caro desfazer depois.
+- [x] (2026-12-01) `Brief { de, arquivos, criterio, at }` no `mural.rs`, um por
+      agente. A `Claim` conta o que já aconteceu; o `Brief` conta o que vai —
+      é a diferença entre avisar duas horas depois e recusar antes de alguém
+      escrever uma linha. `Mural::declarar` devolve `Err(Vec<Choque>)` e
+      **nada registra** quando há colisão; `briefs()`, `dono(path)` e
+      `encerrar_brief(&Quem)` completam o ciclo (o brief vale até o trabalho
+      sair, não até o turno acabar). Declarar de novo substitui o próprio
+      brief: ninguém colide consigo mesmo.
+- [x] (2026-12-01) Conflito de brief **recusa** a divisão, e a recusa diz o que
+      invadiu o quê — senão o agente só sabe que falhou e repete o padrão.
+- [x] (2026-12-01) Casador de glob próprio (`casa_glob`), sem dependência nova:
+      `*` não atravessa `/`, `**` atravessa, `**/` também casa com nenhum nível,
+      `?` é um caractere, e a comparação passa pela mesma `chave` das `Claim`
+      (barra invertida e, no Windows, caixa). `padroes_colidem` decide exato
+      quando um dos lados não tem curinga; com curinga dos dois lados compara o
+      prefixo literal e **erra para mais de propósito** — colisão falsa custa
+      uma recusa que o coordenador conserta estreitando o padrão, colisão que
+      passa batido custa trabalho sobrescrito.
+- [x] (2026-12-01) `brief_declarar` exposto por MCP, e `mural_ver` mostra o
+      terreno declarado **antes** dos arquivos e recados: de quem é o quê vem
+      antes do que aconteceu. Brief aceito vira recado para todos — é o "brief
+      público no começo" da tabela acima.
+- [ ] Ninguém declara sozinho ainda: o `Brief` nasce de um agente chamando a
+      ferramenta, não do orquestrador ao criar o subagente. Fechar isso é o
+      mesmo nó do fim da Fase 1 — o prompt do subagente quem monta é a CLI.
 
 **Fase 3 — estados e custo**
 
@@ -1190,6 +1208,26 @@ com trabalho em voo**:
   Playwright foi relançado às 20:22:53 e não voltou.
 - linha 766, **01/12 10:50:47** — `/compact` às 10:50:53 e `Compacted` às
   10:51:32; a compactação derrubou o trabalho em voo.
+
+**Correção deste diagnóstico (2026-12-01, com o transcript completo em mãos):
+a proteção do segundo plano não cobre nenhum dos três casos.** Contado no
+`sessao-principal.jsonl` (1404 linhas): **zero** `"subtype":"background_tasks_changed"`
+— não havia shell em segundo plano em momento algum da sessão. Dos 28
+subagentes, 4 ficaram sem `finished`, e só **um** foi lançado solto
+(`requestShape: "background"`). Os dois `async_launched` da sessão são de
+**11:03:00** e **11:41:50**, os dois **depois** da compactação das 10:51. Ou
+seja, no instante em que a compactação rodou, `bg_live` valia 0, `decide_compactar`
+teria devolvido `Agora` e o `/compact` teria acontecido do mesmo jeito.
+
+O que foi interrompido às 10:50 era uma chamada de ferramenta **do turno
+principal**, não trabalho de fundo — e `discard_host` mata isso junto, sem
+aparecer no contador. Os outros dois casos nem são do Argus: reinício de
+máquina (30/11 19:04) e interrupção do usuário num agente travado (30/11 20:22).
+
+A proteção do segundo plano continua certa e vale manter: ela evita um jeito
+real de perder trabalho. Só não é a correção **destes** incidentes, e o texto
+acima dava a entender que era. **Fica aberto:** proteger a chamada de ferramenta
+em voo do turno principal quando a compactação automática descarta o host.
 
 Também há 4 subagentes em `subagents/` sem `finished` e 74 `task-notification`
 duplicadas (o log em dobro foi corrigido no commit `719a3f6`). O gatilho da
