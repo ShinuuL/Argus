@@ -25,7 +25,8 @@ const AREAS = [
   ["devices", "Dispositivos"],
   ["metrics", "Métricas"],
   ["terminal", "Terminal"],
-  ["tasks", "Tarefas agendadas"],
+  ["tasks", "Rotinas"],
+  ["audit", "Auditoria"],
   ["settings", "Configurações"],
 ];
 

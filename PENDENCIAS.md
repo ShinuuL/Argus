@@ -232,6 +232,23 @@ vencido é descartado e a bolinha cai na fonte antiga.
 - [ ] **Chamada repetida no opencode (suspeita, não confirmada).** Mesmo com a saída de volta, 8.558 chamadas ainda parece muito. A hipótese é que o opencode reemita a mesma ferramenta a cada mudança de estado (pendente → rodando → concluída) e o Argus conte cada uma como chamada nova — o parser não tem estado e não deduplica por id. Confirmar num log real antes de mexer; a correção pede um conjunto de ids já anunciados, como o `StreamParser` do claude faz.
 - [ ] **Hook `Stop` falhando a cada turno.** Todo turno grava `Notice: "Stop hook error occurred"`, e o `SessionStart:resume` falha com código 127 (`impeccable: no engine binary for windows-x64 found`, procurando em `bin/windows-x64/impeccable.exe`). Não afeta a release; polui toda sessão retomada.
 
+### 7.8 Trilha e tela de auditoria (01/12/2026)
+
+_Base: seção 7 do `ESPECIFICACAO_EVOLUCAO.md`. Decidido com o usuário: tabela no
+SQLite do Argus, encadeamento de hash desde já, trilha e tela na mesma entrega._
+
+- [x] `crates/core/src/audit.rs`: tabela `audit` no banco do orquestrador, em conexão própria (o `Db` vive dentro do orquestrador e não chega aos comandos de servidores, remoto e configuração). Os 14 campos do 7.3 mais `seq`, `prev_hash` e `hash`. Só `INSERT` e `SELECT` na API; não existe update nem delete de evento. Filtro, paginação por cursor, facetas, verificação da cadeia e exportação JSONL/CSV. 18 testes.
+- [x] **Redação do `details`.** `Event::detail` é a única porta de entrada e passa por `redact()`: chave com cara de credencial (token, senha, authorization, cookie, chave…) vira `[removido]` em qualquer profundidade, texto acima de 512 caracteres é cortado e o JSON inteiro tem teto de 4 KB, dizendo o que removeu. Coberto por teste, inclusive o aninhado.
+- [x] **Integridade por encadeamento.** `hash = sha256(prev_hash · seq · campos)`, elo zero num genesis fixo, tudo dentro da mesma transação do insert. `verify()` refaz a cadeia e acusa linha alterada, elo errado ou `seq` faltando. **Não é imutabilidade criptográfica** e o texto da tela diz isso: quem tiver o arquivo e refizer a cadeia passa. É o que o 7.5 manda não prometer.
+- [x] **Emissores.** Ciclo de vida da tarefa (`set_state`, cobrindo começo, fim, falha, cancelamento, aplicar e descartar worktree); ferramenta negada e comando executado (no `record()` do orquestrador, que é o funil dos quatro provedores); encerrar processo, reiniciar servidor e alterar os comandos liberados (`procs.rs`); ligar, desligar, parear, revogar e falha de autenticação do remoto (`remote.rs`).
+- [x] Comandos `audit_list`, `audit_facets`, `audit_verify` e `audit_export` (só leitura; `prune` não está exposto).
+- [x] Área **Auditoria** (`src/areas/audit/`): timeline com separador de dia, busca com atraso de 300 ms, filtros por período, origem, ator, ação, decisão, resultado e projeto, painel lateral de detalhe com metadados e cadeia, link para abrir a conversa, exportação com aviso de dados sensíveis e faixa de integridade. Ícone novo na barra; quatro cenários na galeria.
+- [ ] **Ler e editar arquivo não entram como "execução de ferramenta".** São milhares por conversa e afogariam a trilha; quem as guarda é a transcrição e o mural. Decidir se vale um nível de verbosidade por configuração.
+- [ ] **`harmful.rs` não emite evento.** `is_harmful` hoje só existe nos testes e como referência para a lista da CLI — não há ponto de execução em que o Argus barre o comando, então não há o que registrar. Quando houver (o caso 11 da 7.3), emitir `comando.bloqueado`.
+- [ ] **Emissores que faltam do 7.2:** criação/retomada/troca de sessão e provedor, criação e aplicação de worktree/diff (hoje só o estado final), pendência mobile (depende da Fase 2) e instalação de APK.
+- [ ] **Retenção.** `Trail::prune` existe e corta por data, mas ninguém o chama e ele quebra a cadeia de propósito. Falta a rotina de limpeza, a configuração do prazo e o "exportar antes de descartar" do 7.5.
+- [ ] **Alerta de falhas repetidas** de autenticação e de integridade (8.6). Hoje a falha vira evento; nada avisa.
+
 ### 7.7 Rotinas, animação de trabalho e marca (01/12/2026)
 
 - [x] **"Tarefas agendadas" virou "Rotinas".** "Tarefa" no Argus já é a sessão com worktree, e a área disputava o nome com ela em todo menu, paleta e notificação. Trocado no rail, no layout, na paleta ("Nova rotina"), no cabeçalho, no vazio, na confirmação de apagar, na barra de estado, em Configurações → Inicialização e nas notificações do `schedules.rs`. Ids internos (`tasks`, `argus:nova-tarefa-agendada`, `Schedule`) ficaram como estavam.
