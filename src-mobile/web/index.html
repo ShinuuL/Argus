@@ -26,6 +26,21 @@
     <button id="ok" type="submit">Conectar</button>
   </form>
 
+  <button id="abrir-caixa" type="button" class="ghost" hidden>Anotar pendência</button>
+
+  <section id="caixa" hidden>
+    <p class="hint">Escreva agora, mesmo sem o computador. Sobe sozinho quando o Argus responder.</p>
+    <label for="p-titulo">Pendência</label>
+    <input id="p-titulo" type="text" autocomplete="off" placeholder="o que precisa ser feito">
+    <label for="p-corpo">Detalhes (opcional)</label>
+    <textarea id="p-corpo" rows="3" placeholder="contexto, link, o que você lembrar"></textarea>
+    <label for="p-projeto">Projeto (opcional)</label>
+    <input id="p-projeto" type="text" autocomplete="off" placeholder="palpite; dá para decidir no computador">
+    <button id="p-salvar" type="button">Guardar no aparelho</button>
+    <p id="p-aviso" class="hint" role="status" hidden></p>
+    <div id="p-lista"></div>
+  </section>
+
   <section id="ultimo" hidden>
     <p class="hint">Último computador usado:</p>
     <button id="voltar" type="button" class="ghost"></button>
@@ -40,6 +55,6 @@
 
   <p class="rodape">A conexão vai direto para o seu computador: pela rede local, pelo Tailscale ou pelo endereço HTTPS que o Argus mostra. O aplicativo não manda nada para mais ninguém.</p>
 </main>
-<script src="pair.js"></script>
+<script type="module" src="pair.js"></script>
 </body>
 </html>

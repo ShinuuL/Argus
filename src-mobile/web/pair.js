@@ -7,7 +7,13 @@
  *
  * A navegação usa `location.assign` de propósito: a tela de pareamento continua
  * no histórico, e é para cá que o botão "Trocar de servidor" dos Ajustes volta.
+ *
+ * Esta tela é também a única que existe quando o computador não responde — por
+ * isso ela carrega a caixa de saída (`caixa.js`): anotar pendência sem rede, e
+ * subir o que estiver guardado assim que o Argus atender.
  */
+
+import { sincronizar, mostrarCaixa } from "./caixa.js";
 
 const KEY = "argus.celular.url";
 /** Marca de "esta tela já mandou a webview para o computador" (ver `voltouDoServidor`). */
@@ -84,7 +90,19 @@ async function conectar(entrada, guardar) {
     ok.disabled = false;
     ok.textContent = "Conectar";
     mostraErro("O computador não respondeu. Confira se o servidor do Argus está ligado e se o aparelho está na mesma rede.");
+    // Sem rede ainda dá para trabalhar: a pendência fica guardada no aparelho.
+    mostrarCaixa();
     return;
+  }
+
+  // O computador atendeu: é a única hora em que se sabe disso. Sobe o que
+  // estava na caixa antes de a webview sair daqui. Falhar não segura o
+  // pareamento — a pendência continua guardada e tenta na próxima abertura.
+  try {
+    const subiram = await sincronizar(new URL(url).origin, new URL(url).searchParams.get("token"));
+    if (subiram) console.info(`caixa de saída: ${subiram} pendência(s) entregues`);
+  } catch (e) {
+    console.warn("caixa de saída: não deu para sincronizar agora", e);
   }
   if (guardar) {
     try {

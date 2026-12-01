@@ -1586,15 +1586,29 @@ Base: `C:\Users\kinga\Downloads\Argus_Documentacao\docs\ESPECIFICACAO_EVOLUCAO.m
 `crates/core/src/outbox.rs` (versão do formato, limites, máquina de estados,
 cursor) e a rota `GET|POST /api/v1/mobile/outbox` com ACK por item. Falta:
 
-- [ ] **O aplicativo não funciona offline hoje.** `src-mobile/src/lib.rs` leva a
-      webview para o servidor do computador logo depois do pareamento; sem rede
-      não há tela nenhuma. A casca precisa ficar numa página local e falar com o
-      servidor por HTTP, em vez de navegar para ele.
-- [ ] **Caixa de saída no aparelho:** gravação durável (arquivo no diretório de
-      dados do app pelo lado Rust, não `localStorage` da webview), com
-      `local_id`, `idempotency_key`, tentativas e último erro.
+- [x] **O aplicativo não funciona offline hoje.** Resolvido em 01/12: a tela de
+      pareamento passou a ser também a caixa de saída. Quando o computador não
+      responde, em vez de só avisar, ela abre o formulário. **Conferido no
+      aparelho** (SM-M556B, Android 16, APK 0.1.7 assinado): modo avião,
+      partida fria, pendência escrita, app morto e reaberto — continuou lá.
+- [x] **Caixa de saída no aparelho:** `src-mobile/src/caixa.rs`, JSONL no
+      diretório de dados do app (não `localStorage`), escrita atômica por
+      arquivo-ao-lado-e-rename, linha ilegível pulada em vez de derrubar o
+      arquivo. Quatro comandos: listar, gravar, marcar, limpar enviadas.
 - [ ] **Reenvio com recuo exponencial e `Retry-After`**, disparado ao recuperar
-      a rede. O servidor já tolera repetição; quem ainda não tenta é o aparelho.
+      a rede. Hoje a sincronização só acontece quando o app é aberto e acha o
+      computador — não há nada em segundo plano. O servidor já tolera
+      repetição; quem ainda não tenta sozinho é o aparelho.
+- [ ] **Cenário 2 nunca foi conferido ponta a ponta.** Tentado em 01/12 e
+      impedido por um detalhe que vale lembrar: o Argus que roda no computador
+      era anterior à mudança e o banco dele **não tinha a tabela `outbox`** —
+      ela nasce no `Db::init`, que só roda quando o app sobe com o core novo.
+      O pareamento funcionou, a gravação não. Refazer depois de reiniciar o
+      Argus: a pendência tem que chegar em `awaiting_review` sem virar tarefa.
+      Dessa tentativa saíram dois defeitos, já corrigidos: `ok:false` do
+      servidor virava `rejected` (final) mesmo quando a falha era passageira, e
+      item `rejected` era reenviado para sempre porque o filtro só excluía
+      `received`. O servidor agora devolve `retryable`.
 - [ ] **Tela de revisão no computador:** a caixa de entrada que lista
       `awaiting_review` e despacha para projeto/agente. Sem ela a pendência
       chega e fica parada — o `outbox_set_state` existe e ninguém chama.

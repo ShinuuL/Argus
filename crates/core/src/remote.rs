@@ -543,8 +543,10 @@ async fn outbox_receber(State(st): State<AppState>, Json(lote): Json<OutboxLote>
         let eco = json!({ "local_id": p.local_id, "idempotency_key": p.idempotency_key });
         let mut linha = eco.as_object().unwrap().clone();
         match outbox::conferir(p) {
+            // Recusa de conteúdo: reenviar o mesmo texto daria o mesmo não.
             Err(r) => {
                 linha.insert("ok".into(), false.into());
+                linha.insert("retryable".into(), false.into());
                 linha.insert("error".into(), r.motivo().into());
             }
             Ok(()) => match db.outbox_receive(p, agora) {
@@ -554,10 +556,14 @@ async fn outbox_receber(State(st): State<AppState>, Json(lote): Json<OutboxLote>
                     linha.insert("state".into(), r.state.clone().into());
                     linha.insert("received_at".into(), r.received_at.into());
                 }
+                // Falha deste lado (banco velho sem a tabela, disco cheio) não é
+                // recusa da pendência: o aparelho tem que tentar de novo, senão
+                // um tropeço passageiro aqui apaga a anotação de alguém.
                 Err(e) => {
                     tracing::warn!("outbox: falha ao gravar pendência do celular: {e}");
                     linha.insert("ok".into(), false.into());
-                    linha.insert("error".into(), "falha ao gravar".into());
+                    linha.insert("retryable".into(), true.into());
+                    linha.insert("error".into(), "o computador não conseguiu gravar agora".into());
                 }
             },
         }
@@ -1240,6 +1246,8 @@ mod tests {
         // sozinho, sem derrubar o lote.
         assert!(r.contains(r#""local_id":"l1""#) && r.contains(r#""state":"awaiting_review""#), "{r}");
         assert!(r.contains(r#""local_id":"l2""#) && r.contains("sem título"), "{r}");
+        // Recusa de conteúdo é final: o aparelho não deve reenviar para sempre.
+        assert!(r.contains(r#""retryable":false"#), "{r}");
 
         // Nada foi submetido: a caixa de entrada não executa.
         assert!(orch.tasks().is_empty(), "a pendência virou tarefa sozinha");
