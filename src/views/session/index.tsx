@@ -1111,7 +1111,8 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
             project={project}
             onRetry={current || closed || noSession || busy ? undefined : (text) => send(text)}
             hideDenied={task?.access === "plan"}
-            onQuote={current || closed ? undefined : (q) => composer.current?.insertText(q)}
+            onQuote={current || closed ? undefined : (trecho) => composer.current?.setQuote(trecho)}
+            onInsert={current || closed ? undefined : (t) => composer.current?.insertText(t)}
             checkpoints={current || closed ? undefined : checkpoints}
             onRestore={current || closed ? undefined : (n) => void restore(n)}
             onAnswer={

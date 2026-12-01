@@ -10,6 +10,7 @@
  */
 import { create } from "zustand";
 import { api, errorMessage, isTaskActive, isTauri, onTaskState, variantOf, type TaskId, type TaskState } from "@/api";
+import { asQuote } from "@/views/session/quote";
 import { buildPrompt, discard, type ChatAttachment } from "./attachments";
 
 /**
@@ -30,6 +31,8 @@ export interface QueueItem {
   id: string;
   text: string;
   attachments: ChatAttachment[];
+  /** Trecho citado que ia junto da mensagem (vai ao agente só no envio). */
+  quote?: string;
 }
 
 interface ChatState {
@@ -38,8 +41,19 @@ interface ChatState {
   queue: Record<ChatKey, QueueItem[]>;
   /** Fila parada (turno falhou ou foi cancelado); o valor é o motivo mostrado. */
   paused: Record<ChatKey, string>;
+  /**
+   * Trecho da conversa que o "Responder" trouxe, ainda sem enviar.
+   *
+   * É estado à parte e não texto no rascunho: como citação colada na caixa, um
+   * trecho longo tomava a caixa inteira e a pessoa perdia de vista o que estava
+   * escrevendo — e ainda dava para editar o `>` até deixar de ser citação. Aqui
+   * ele fica numa bolha, como os anexos, e só entra no pedido no envio.
+   */
+  quotes: Record<ChatKey, string>;
 
   setDraft(key: ChatKey, text: string): void;
+  /** Põe (ou tira, com null) a citação da caixa. Uma por vez: a última vence. */
+  setQuote(key: ChatKey, text: string | null): void;
   addAttachment(key: ChatKey, att: ChatAttachment): void;
   updateAttachment(key: ChatKey, att: ChatAttachment): void;
   removeAttachment(key: ChatKey, id: string): void;
@@ -65,8 +79,17 @@ export const useChat = create<ChatState>()((set, get) => ({
   attachments: {},
   queue: {},
   paused: {},
+  quotes: {},
 
   setDraft: (key, text) => set((s) => (s.drafts[key] === text ? s : { drafts: { ...s.drafts, [key]: text } })),
+
+  setQuote: (key, text) =>
+    set((s) => {
+      const quotes = { ...s.quotes };
+      if (text) quotes[key] = text;
+      else delete quotes[key];
+      return { quotes };
+    }),
 
   addAttachment: (key, att) =>
     set((s) => ({ attachments: { ...s.attachments, [key]: [...(s.attachments[key] ?? []), att] } })),
@@ -106,14 +129,20 @@ export const useChat = create<ChatState>()((set, get) => ({
 
   forget: (key) =>
     set((s) => {
-      if (!(key in s.drafts || key in s.attachments || key in s.queue || key in s.paused)) return s;
+      if (!(key in s.drafts || key in s.attachments || key in s.queue || key in s.paused || key in s.quotes)) return s;
       const drop = <T,>(r: Record<ChatKey, T>) => {
         const out = { ...r };
         delete out[key];
         return out;
       };
       (s.attachments[key] ?? []).forEach(discard);
-      return { drafts: drop(s.drafts), attachments: drop(s.attachments), queue: drop(s.queue), paused: drop(s.paused) };
+      return {
+        drafts: drop(s.drafts),
+        attachments: drop(s.attachments),
+        queue: drop(s.queue),
+        paused: drop(s.paused),
+        quotes: drop(s.quotes),
+      };
     }),
 }));
 
@@ -141,10 +170,11 @@ export async function sendNextQueued(task: TaskId): Promise<boolean> {
   if (!item) return false;
   useChat.getState().setPaused(key, null);
   try {
-    await api.taskReply(task, buildPrompt(item.text, item.attachments));
+    // A citação vira markdown aqui, como no envio direto da caixa.
+    await api.taskReply(task, buildPrompt(item.quote ? asQuote(item.quote) + item.text : item.text, item.attachments));
     return true;
   } catch (e) {
-    useChat.getState().enqueue(key, { text: item.text, attachments: item.attachments }, true);
+    useChat.getState().enqueue(key, { text: item.text, attachments: item.attachments, quote: item.quote }, true);
     useChat.getState().setPaused(key, errorMessage(e));
     return false;
   }

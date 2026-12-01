@@ -13,7 +13,8 @@ import {
 import { api, errorMessage, type Path, type SkillDef, type TaskId } from "@/api";
 import { Popover } from "@/shell/Popover";
 import { Icon } from "@/shell/icons";
-import { AttachmentChips } from "./AttachmentChips";
+import { asQuote, cutQuote } from "@/views/session/quote";
+import { AttachmentChips, QuoteChip } from "./AttachmentChips";
 import {
   buildPrompt,
   discard,
@@ -69,6 +70,8 @@ export interface ComposerHandle {
   focus(): void;
   /** Acrescenta texto ao rascunho. */
   insertText(text: string): void;
+  /** Põe o trecho marcado como citação (bolha acima da caixa); troca a anterior. */
+  setQuote(text: string): void;
 }
 
 export interface ComposerProps {
@@ -157,6 +160,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const attachments = useChat(selectAttachments(key));
   const queue = useChat(selectQueue(key));
   const paused = useChat((s) => s.paused[key] ?? null);
+  const quote = useChat((s) => s.quotes[key] ?? "");
 
   const [notice, setNotice] = useState<Notice | null>(null);
   const [suggest, setSuggest] = useState<Suggest | null>(null);
@@ -328,6 +332,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     () => ({
       addFiles,
       focus: () => input.current?.focus(),
+      setQuote: (trecho: string) => {
+        useChat.getState().setQuote(key, cutQuote(trecho));
+        input.current?.focus();
+      },
       insertText: (extra: string) => {
         const current = useChat.getState().drafts[key] ?? "";
         // Texto de várias linhas (citação de um trecho da conversa) entra em
@@ -494,7 +502,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const send = async (now: boolean) => {
     const raw = text.trim();
-    if (disabled || sending || (!raw && !attachments.length)) return;
+    if (disabled || sending || (!raw && !attachments.length && !quote)) return;
     if (attachments.some((a) => a.status === "saving")) {
       setNotice({ tone: "info", text: "Aguarde: os anexos ainda estão sendo gravados." });
       return;
@@ -533,9 +541,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           .systemConfirm("Parar e enviar", "Interromper o turno em andamento e enviar esta mensagem agora?")
           .catch(() => false);
         if (!ok) return;
-        store.enqueue(key, { text: raw, attachments }, true);
+        store.enqueue(key, { text: raw, attachments, quote }, true);
         store.setDraft(key, "");
         store.setAttachments(key, []);
+        store.setQuote(key, null);
         markUrgent(taskId);
         try {
           await onStop();
@@ -544,19 +553,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
         return;
       }
-      store.enqueue(key, { text: raw, attachments });
+      store.enqueue(key, { text: raw, attachments, quote });
       store.setDraft(key, "");
       store.setAttachments(key, []);
+      store.setQuote(key, null);
       setBeforePolish(null);
       return;
     }
 
-    const prompt = buildPrompt(raw, attachments);
+    // A citação só vira texto aqui, na saída: enquanto está na caixa ela é uma
+    // bolha, e assim não dá para editá-la até deixar de ser citação.
+    const prompt = buildPrompt(quote ? asQuote(quote) + raw : raw, attachments);
     const sent: SentAttachment[] = attachments
       .filter((a) => a.path)
       .map((a) => ({ kind: a.kind, name: a.name, path: a.path! }));
     store.setDraft(key, "");
     store.setAttachments(key, []);
+    store.setQuote(key, null);
     setBeforePolish(null);
     setSending(true);
     try {
@@ -565,6 +578,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       // devolve o rascunho (se o usuário ainda não começou outro)
       const s = useChat.getState();
       if (!(s.drafts[key] ?? "")) s.setDraft(key, raw);
+      if (quote && !s.quotes[key]) s.setQuote(key, quote);
       s.setAttachments(key, [...attachments, ...(s.attachments[key] ?? [])]);
       setNotice({ tone: "err", text: errorMessage(e) });
     } finally {
@@ -660,6 +674,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (!taken) return;
     store.setDraft(key, text ? `${text}\n${taken.text}` : taken.text);
     store.setAttachments(key, [...attachments, ...taken.attachments]);
+    if (taken.quote) store.setQuote(key, taken.quote);
     input.current?.focus();
   };
 
@@ -679,7 +694,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     void sendNextQueued(taskId);
   };
 
-  const canSend = !disabled && !sending && (!!text.trim() || attachments.length > 0);
+  const canSend = !disabled && !sending && (!!text.trim() || attachments.length > 0 || !!quote);
   const hint = busy
     ? "Enter põe na fila · Ctrl+Enter para o turno e envia agora"
     : `Enter envia · Shift+Enter quebra a linha · ↑ recupera o último pedido${mode !== "off" ? " · Ctrl+I melhora o pedido" : ""}`;
@@ -706,6 +721,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </button>
         </div>
       )}
+      <QuoteChip text={quote} onRemove={() => useChat.getState().setQuote(key, null)} />
       <AttachmentChips attachments={attachments} onRemove={removeAttachment} onRestoreText={restoreText} />
       {working}
       <QueueStrip

@@ -47,3 +47,31 @@ export function AttachmentChips({ attachments, onRemove, onRestoreText }: Attach
     </div>
   );
 }
+
+/**
+ * Bolha do trecho citado, acima da caixa e no mesmo lugar dos anexos.
+ *
+ * Mostra as primeiras linhas e só: o trecho inteiro está logo acima, na
+ * conversa, e uma citação de meia tela aqui empurraria a caixa para fora da
+ * janela — que era o problema de quando ela ia como texto no rascunho.
+ */
+export function QuoteChip({ text, onRemove }: { text: string; onRemove(): void }) {
+  if (!text) return null;
+  const linhas = text.split("\n").filter((l) => l.trim());
+  return (
+    <div className="chat-atts">
+      <div className="chat-att chat-quote" title={text}>
+        <span className="chat-att-icon">
+          <Icon name="quote" size={13} />
+        </span>
+        <span className="chat-att-info">
+          <b>Respondendo a um trecho</b>
+          <small className="chat-quote-text">{linhas.join(" ")}</small>
+        </span>
+        <button type="button" className="chat-att-btn" title="Tirar a citação" aria-label="Tirar a citação" onClick={onRemove}>
+          <Icon name="close" size={13} />
+        </button>
+      </div>
+    </div>
+  );
+}

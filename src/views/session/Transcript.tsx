@@ -10,8 +10,8 @@ import { MessageView } from "@/views/chat";
 import { acpAskRef, isAskTool, parseAsk, splitAskBlock } from "./ask";
 import { AskCard } from "./AskCard";
 import { allowAndRetry } from "./actions";
-import { QuoteButton, useQuoteSelection } from "./quote";
-import { CavemanButton } from "./caveman";
+import { QuoteAction, SelectionBar, useQuoteSelection } from "./quote";
+import { CavemanAction } from "./caveman";
 import { Dot, ThinkingRow, TimelineItem, ToolRow, toolSummary } from "./ToolRow";
 import {
   noticeSummary,
@@ -254,10 +254,12 @@ export interface TranscriptProps {
   /** Envia um turno (para "Liberar e repetir" no comando negado). Sem isto, só "Liberar". */
   onRetry?(text: string): Promise<void>;
   /**
-   * Leva um trecho marcado para a caixa, como citação. Sem isto (chat de
-   * subagente, conversa encerrada) a seleção não oferece "Responder".
+   * Leva um trecho marcado para a caixa, como citação (bolha). Sem isto (chat
+   * de subagente, conversa encerrada) a seleção não oferece a barra de ações.
    */
-  onQuote?(quote: string): void;
+  onQuote?(trecho: string): void;
+  /** Põe texto no rascunho; é por aqui que volta o trecho comprimido. */
+  onInsert?(text: string): void;
 }
 
 /** Entradas que podem vir depois da resposta final sem fazer parte dela. */
@@ -521,9 +523,11 @@ export function Transcript(props: TranscriptProps) {
         })}
         {after}
       </div>
-      {spot && props.onQuote && <QuoteButton spot={spot} onQuote={props.onQuote} onClose={limparSpot} />}
       {spot && props.onQuote && (
-        <CavemanButton spot={spot} onPick={props.onQuote} onClose={limparSpot} />
+        <SelectionBar spot={spot}>
+          <QuoteAction spot={spot} onQuote={props.onQuote} onClose={limparSpot} />
+          {props.onInsert && <CavemanAction spot={spot} onPick={props.onInsert} onClose={limparSpot} />}
+        </SelectionBar>
       )}
     </div>
   );

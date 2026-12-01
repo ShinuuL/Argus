@@ -75,27 +75,31 @@
 .cv-center { min-height: 100%; display: flex; align-items: center; justify-content: center; }
 .cv-note { color: var(--text-2); font-size: 12px; }
 /*
- * "Responder" sobre o trecho marcado. Posição em coordenadas de viewport (o JS
- * põe left/top), por isso `fixed`: dentro da transcrição ele rolaria junto.
+ * Barra de ações sobre o trecho marcado ("Responder", "Comprimir").
+ *
+ * Posição em coordenadas de viewport (o JS põe left/top), por isso `fixed`:
+ * dentro da transcrição ela rolaria junto. Uma barra só para todas as ações —
+ * quando cada botão se posicionava sozinho eles saíam desalinhados e se
+ * sobrepunham.
  */
-.cv-quote {
-  position: fixed; z-index: 40; display: inline-flex; align-items: center; gap: 6px;
-  height: 26px; padding: 0 10px; border-radius: 13px;
-  border: 1px solid var(--line); background: var(--surface-2); color: var(--text-1);
-  font-size: 12px; box-shadow: 0 4px 14px var(--shadow); cursor: pointer;
+.cv-selbar {
+  position: fixed; z-index: 41; display: flex; align-items: center; gap: 4px;
+  padding: 3px; border-radius: 15px;
+  border: 1px solid var(--line); background: var(--surface-2);
+  box-shadow: 0 4px 14px var(--shadow);
   animation: cv-quote-in 120ms ease-out;
 }
-.cv-quote:hover { border-color: var(--accent); color: var(--accent); }
-@keyframes cv-quote-in { from { opacity: 0; transform: translateY(-3px); } }
-@media (prefers-reduced-motion: reduce) { .cv-quote { animation: none; } }
-/* caveman: a escolha entre o texto recebido e o comprimido fica com o usuário. */
-.cv-caveman-bar { position: fixed; z-index: 41; display: flex; align-items: center; gap: 6px; }
-.cv-caveman-bar .cv-quote { position: static; animation: none; }
-.cv-caveman-bar .cv-quote:disabled { opacity: .6; cursor: default; }
-.cv-caveman-hint {
-  max-width: 320px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface-2); color: var(--text-2); font-size: 11px;
+.cv-quote {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  height: 24px; padding: 0 10px; border-radius: 12px;
+  border: 0; background: none; color: var(--text-1);
+  font-size: 12px; cursor: pointer;
 }
+.cv-quote:hover:not(:disabled) { background: var(--bg-hover); color: var(--accent); }
+.cv-quote:disabled { opacity: .55; cursor: default; }
+@keyframes cv-quote-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .cv-selbar { animation: none; } }
+/* caveman: a escolha entre o texto recebido e o comprimido fica com o usuário. */
 .cv-caveman {
   position: fixed; z-index: 42; right: 16px; bottom: 16px; width: min(760px, calc(100vw - 32px));
   padding: 12px; border: 1px solid var(--line); border-radius: 10px;

@@ -161,6 +161,15 @@ button.chat-sub:hover { background: var(--bg-hover); }
 .chat-att-info small { color: var(--text-faint); font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-att.err .chat-att-info small { color: var(--err); }
 .chat-att-btn { flex: none; width: 22px; height: 22px; padding: 0; line-height: 1; }
+/*
+ * Citação: mesma bolha dos anexos, mas mais larga — o que identifica um anexo
+ * é o nome do arquivo, e o que identifica uma citação é o próprio texto.
+ * Barra na lateral e uma linha só; o trecho inteiro está na conversa, logo
+ * acima, e o título mostra o resto.
+ */
+.chat-att.chat-quote { max-width: 420px; border-left: 2px solid var(--accent); }
+.chat-att.chat-quote .chat-att-icon { background: var(--bg-control); color: var(--accent); }
+.chat-quote-text { font-style: italic; }
 
 /* ----------------------------------------------------------------- fila */
 /* Badge compacto: a fila só aparece com o agente ocupado (ou pausada). */

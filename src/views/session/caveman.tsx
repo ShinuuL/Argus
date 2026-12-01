@@ -14,11 +14,13 @@ interface Props {
   spot: QuoteSpot;
   onPick(text: string): void;
   onClose(): void;
-  /** Abaixo do botão "Responder", que usa a mesma seleção. */
-  offsetY?: number;
 }
 
-export function CavemanButton({ spot, onPick, onClose, offsetY = 38 }: Props) {
+/**
+ * Só o botão: quem o posiciona é a `SelectionBar`, junto de "Responder". O
+ * comparativo (`cv-caveman`) continua sendo um painel próprio, preso ao canto.
+ */
+export function CavemanAction({ spot, onPick, onClose }: Props) {
   const [result, setResult] = useState<CavemanResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,9 +45,6 @@ export function CavemanButton({ spot, onPick, onClose, offsetY = 38 }: Props) {
       setBusy(false);
     }
   };
-
-  const x = Math.min(Math.max(spot.x - 200, 8), window.innerWidth - 232);
-  const y = Math.min(spot.y + offsetY, window.innerHeight - 40);
 
   if (result) {
     return (
@@ -82,15 +81,23 @@ export function CavemanButton({ spot, onPick, onClose, offsetY = 38 }: Props) {
     );
   }
 
+  // A CLI ausente (ou o erro) vira o próprio título do botão, não mais um bloco
+  // de texto ao lado: aquele bloco tinha largura própria, empurrava a barra e
+  // tapava o trecho que a pessoa tinha acabado de marcar.
+  const aviso = error ?? hint;
   return (
-    <div className="cv-caveman-bar" style={{ left: x, top: y }}>
-      <button type="button" className="cv-quote" disabled={busy} onMouseDown={(e) => { e.preventDefault(); void compress(); }}>
-        <Icon name="sparkles" size={12} /> {busy ? "Comprimindo…" : "Comprimir com caveman"}
-      </button>
-      {(hint || error) && <div className="cv-caveman-hint">{error ?? hint}</div>}
-      <button type="button" className="ses-ask-ibtn" aria-label="Fechar" onClick={onClose}>
-        <Icon name="close" size={12} />
-      </button>
-    </div>
+    <button
+      type="button"
+      className="cv-quote"
+      disabled={busy || !!hint}
+      title={aviso ?? "Reescreve o trecho marcado em menos palavras; você compara e escolhe"}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        void compress();
+      }}
+    >
+      <Icon name="sparkles" size={12} /> {busy ? "Comprimindo…" : "Comprimir"}
+      {aviso && <Icon name="alert" size={11} />}
+    </button>
   );
 }

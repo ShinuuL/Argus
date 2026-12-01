@@ -11,7 +11,7 @@
  * por cima da caixa e da barra de status. Em troca, qualquer rolagem esconde o
  * botão — a seleção continua lá, basta soltar o mouse de novo.
  */
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Icon } from "@/shell/icons";
 
 /** Acima disso o trecho vira citação cortada: ninguém cita três telas de texto. */
@@ -24,11 +24,15 @@ export interface QuoteSpot {
   y: number;
 }
 
+/** Corta o trecho no limite de citação; o `…` avisa que foi cortado. */
+export function cutQuote(text: string): string {
+  const limpo = text.replace(/\r/g, "").trim();
+  return limpo.length > MAX ? `${limpo.slice(0, MAX).trimEnd()}…` : limpo;
+}
+
 /** Converte o trecho em citação Markdown, com uma linha em branco para a resposta. */
 export function asQuote(text: string): string {
-  const corte = text.length > MAX ? `${text.slice(0, MAX).trimEnd()}…` : text;
-  const linhas = corte
-    .replace(/\r/g, "")
+  const linhas = cutQuote(text)
     .split("\n")
     .map((l) => `> ${l.trimEnd()}`.trimEnd());
   return `${linhas.join("\n")}\n\n`;
@@ -76,22 +80,57 @@ export function useQuoteSelection(ref: RefObject<HTMLElement | null>, enabled: b
   return [spot, limpar];
 }
 
-/** O botão flutuante. Some ao ser usado: quem já citou não quer citar de novo. */
-export function QuoteButton({ spot, onQuote, onClose }: { spot: QuoteSpot; onQuote(text: string): void; onClose(): void }) {
-  // 8px abaixo e alinhado à direita do fim da seleção, preso dentro da janela.
-  const x = Math.min(Math.max(spot.x - 96, 8), window.innerWidth - 112);
-  const y = Math.min(spot.y + 8, window.innerHeight - 40);
+/**
+ * A barra flutuante que aparece junto da seleção, com todas as ações do trecho.
+ *
+ * Uma barra só, e não um botão flutuante por ação: enquanto cada ação se
+ * posicionava sozinha elas saíam desalinhadas (x e y diferentes), uma por cima
+ * da outra e por cima do texto marcado.
+ *
+ * A largura depende do que está dentro, então a prisão nas bordas da janela é
+ * medida depois de montar — chutar a largura deixava a barra saindo da tela
+ * justamente quando a seleção estava perto da margem direita.
+ */
+export function SelectionBar({ spot, children }: { spot: QuoteSpot; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    setPos({
+      left: Math.min(Math.max(spot.x - width / 2, 8), window.innerWidth - width - 8),
+      top: Math.min(spot.y + 8, window.innerHeight - height - 8),
+    });
+  }, [spot.x, spot.y]);
+
+  return (
+    <div
+      ref={ref}
+      className="cv-selbar"
+      role="toolbar"
+      aria-label="Ações sobre o trecho marcado"
+      // Sem posição medida ainda: invisível, para não piscar no canto.
+      style={pos ? pos : { left: 0, top: 0, visibility: "hidden" }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** "Responder". Some ao ser usado: quem já citou não quer citar de novo. */
+export function QuoteAction({ spot, onQuote, onClose }: { spot: QuoteSpot; onQuote(text: string): void; onClose(): void }) {
   return (
     <button
       type="button"
       className="cv-quote"
-      style={{ left: x, top: y }}
       title="Leva o trecho marcado para a caixa, como citação"
       // `mousedown` e não `click`: o clique só chega depois de o navegador
       // desfazer a seleção, e aí não há mais trecho para citar.
       onMouseDown={(e) => {
         e.preventDefault();
-        onQuote(asQuote(spot.text));
+        onQuote(spot.text);
         window.getSelection()?.removeAllRanges();
         onClose();
       }}
