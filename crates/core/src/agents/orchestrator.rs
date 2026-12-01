@@ -1587,6 +1587,7 @@ impl Orchestrator {
                 let _ = self.inner.tx.send(OrchestratorEvent::Mural { claim, conflicts });
             }
         }
+        audit_agent_event(id, task, &ev);
         // Chamada em voo do turno principal: `ToolUse` abre, `ToolResult`
         // fecha, `Result` zera. Só o agente principal conta — subagente que
         // morre é o caso do `bg_live`, e um `Scoped` traz `subagent_id`.
@@ -3008,17 +3009,135 @@ impl Orchestrator {
     }
 
     fn set_state(&self, id: TaskId, st: TaskState) {
-        if let Some(t) = self.inner.tasks.lock().unwrap().get_mut(&id) {
+        let ctx = self.inner.tasks.lock().unwrap().get_mut(&id).map(|t| {
             t.state = st.clone();
-        }
+            (t.project.to_string_lossy().into_owned(), t.provider.clone(), t.session_id.clone())
+        });
         if let Some(db) = &self.inner.db {
             let _ = db.update_task_state(id as i64, &st.to_db());
         }
+        self.audit_state(id, &st, ctx);
         self.emit_state(id, st);
+    }
+
+    /// Ciclo de vida da tarefa na trilha de auditoria (7.2, primeiro item).
+    ///
+    /// `Queued` fica de fora: desde que o semáforo saiu (7.2 do PENDENCIAS) ele
+    /// é só o instante antes de `Running`, e registrá-lo dobraria a trilha sem
+    /// dizer nada. O que vai é começo, fim, falha, cancelamento e o destino do
+    /// worktree (aplicado/descartado), que é o 3º item do 7.2.
+    fn audit_state(&self, id: TaskId, st: &TaskState, ctx: Option<(String, String, Option<String>)>) {
+        use crate::audit::{ActorType, Decision, Event, Origin, Outcome};
+        let (action, result) = match st {
+            TaskState::Queued => return,
+            TaskState::Running => ("tarefa.iniciou", Outcome::Success),
+            TaskState::Completed => ("tarefa.terminou", Outcome::Success),
+            TaskState::Cancelled => ("tarefa.cancelou", Outcome::Partial),
+            TaskState::Failed(_) => ("tarefa.falhou", Outcome::Failure),
+            TaskState::Applied => ("worktree.aplicou", Outcome::Success),
+            TaskState::Discarded => ("worktree.descartou", Outcome::Success),
+        };
+        let (project, provider, session) = ctx.unwrap_or_default();
+        let mut e = Event::new(ActorType::System, Origin::Module, action)
+            .task(id as i64)
+            .resource("tarefa", id.to_string())
+            .decision(Decision::NotApplicable)
+            .result(result)
+            .detail("provedor", provider);
+        if !project.is_empty() {
+            e = e.project(project);
+        }
+        if let Some(s) = session {
+            e = e.session(s);
+        }
+        // O motivo da falha é metadado, não conteúdo: é a frase que o próprio
+        // orquestrador montou ("código de saída 1"), nunca saída de comando.
+        if let TaskState::Failed(msg) = st {
+            e = e.detail("motivo", msg.clone());
+        }
+        crate::audit::log(e);
     }
 
     fn emit_state(&self, id: TaskId, st: TaskState) {
         let _ = self.inner.tx.send(OrchestratorEvent::StateChanged { task: id, state: st });
+    }
+}
+
+/// Ferramentas que rodam comando no sistema, por provedor. É esta lista que
+/// decide o que entra na trilha como "execução de comando" (7.2, 4º item).
+///
+/// Ler e editar arquivo **não** entra. São milhares de chamadas por conversa, e
+/// quem as guarda é a transcrição da sessão e o mural, cada uma com o caminho
+/// tocado. Encher a auditoria com elas afogaria justamente o que ela existe
+/// para achar: o comando que rodou e a permissão que foi negada.
+fn roda_comando(tool: &str) -> bool {
+    matches!(
+        tool.to_ascii_lowercase().as_str(),
+        "bash" | "powershell" | "shell" | "run_command" | "execute" | "exec" | "terminal" | "run_terminal_cmd"
+    )
+}
+
+/// O comando de dentro do `input` da ferramenta, qualquer que seja o nome do
+/// campo nos quatro provedores.
+fn comando_de(input: &serde_json::Value) -> Option<String> {
+    for k in ["command", "cmd", "script", "commandLine"] {
+        if let Some(s) = input.get(k).and_then(serde_json::Value::as_str) {
+            if !s.trim().is_empty() {
+                return Some(s.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Negação de permissão e execução de comando na trilha (7.2, itens 4 e 5).
+///
+/// O `record` é o funil por onde passa todo evento de agente dos quatro
+/// provedores, então basta um ponto aqui para cobrir os quatro.
+fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
+    use crate::audit::{ActorType, Decision, Event, Origin, Outcome};
+    let base = |action: &str| {
+        let mut e = Event::new(ActorType::Agent, Origin::Cli, action)
+            .task(id as i64)
+            .project(task.project.to_string_lossy().into_owned())
+            .detail("provedor", task.provider.clone())
+            .detail("modo_acesso", task.access.as_str());
+        if let Some(s) = &task.session_id {
+            e = e.session(s.clone());
+        }
+        // Subagente é outro ator que o principal: sem isso, "quem fez" no 7.1
+        // responderia sempre "a conversa", e não quem dentro dela.
+        if let Some(sub) = ev.subagent_id() {
+            e = e.actor(format!("subagente:{sub}"));
+        } else {
+            e = e.actor(task.provider.clone());
+        }
+        e
+    };
+    match ev.inner() {
+        AgentEvent::Denied { tool, command } => {
+            let mut e = base("ferramenta.negada")
+                .resource("ferramenta", if tool.is_empty() { "(sem nome)".into() } else { tool.clone() })
+                .decision(Decision::Denied)
+                .result(Outcome::Failure);
+            if !command.is_empty() {
+                e = e.detail("comando", command.clone());
+            }
+            crate::audit::log(e);
+        }
+        AgentEvent::ToolUse { name, input } if roda_comando(name) => {
+            // `allowed` porque a CLI só chega a executar o que a política
+            // deixou passar: o que ela barra vira `Denied`, acima.
+            let mut e = base("comando.executou")
+                .resource("ferramenta", name.clone())
+                .decision(Decision::Allowed)
+                .result(Outcome::Success);
+            if let Some(cmd) = comando_de(input) {
+                e = e.detail("comando", cmd);
+            }
+            crate::audit::log(e);
+        }
+        _ => {}
     }
 }
 

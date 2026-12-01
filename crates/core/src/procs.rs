@@ -617,10 +617,17 @@ impl ProcTracker {
 
     /// Mata a árvore de `pid` (só PIDs rastreados ou listados, por segurança).
     pub fn kill(&self, pid: u32) -> anyhow::Result<()> {
-        if self.owner_of(pid).is_none() && !self.listed(pid) {
-            anyhow::bail!("processo {pid} não pertence a nenhuma sessão");
-        }
-        kill_tree(pid)?;
+        // Descrição antes de matar: depois do `retain` o servidor já saiu da
+        // lista e o evento sairia só com o PID, que não diz o que caiu.
+        let alvo = self.lock().servers.iter().find(|s| s.pid == pid).map(|s| (s.name.clone(), s.port, s.cwd.clone()));
+        let r = (|| -> anyhow::Result<()> {
+            if self.owner_of(pid).is_none() && !self.listed(pid) {
+                anyhow::bail!("processo {pid} não pertence a nenhuma sessão");
+            }
+            kill_tree(pid)
+        })();
+        audit_proc("processo.encerrou", pid, alvo, &r);
+        r?;
         let mut g = self.lock();
         g.servers.retain(|s| s.pid != pid);
         // Túnel derrubado: o servidor continua, sem o selo de exposto.
@@ -727,10 +734,38 @@ pub fn restart(s: &ServerInfo) -> anyhow::Result<u32> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let child = cmd.spawn()?;
+    let spawned = cmd.spawn();
+    audit_proc("servidor.reiniciou", s.pid, Some((s.name.clone(), s.port, s.cwd.clone())), &spawned.as_ref().map_err(|e| anyhow::anyhow!("{e}")));
+    let child = spawned?;
     let pid = child.id();
     tracker().track(pid, s.owner);
     Ok(pid)
+}
+
+/// Início/parada/reinício de processo ou servidor na trilha (7.2, 6º item).
+///
+/// Ator `user`: a parada e o reinício de servidor partem sempre de um clique na
+/// interface ou do fechamento da sessão. Quando o Argus derruba sozinho (o
+/// `stop_all` do fim de uma conversa), o que muda é só o PID — a ação continua
+/// tendo sido pedida por quem encerrou a conversa.
+fn audit_proc(
+    action: &str,
+    pid: u32,
+    alvo: Option<(String, u16, Option<PathBuf>)>,
+    r: &anyhow::Result<impl Sized>,
+) {
+    use crate::audit::{ActorType, Decision, Event, Origin};
+    let mut e = Event::new(ActorType::User, Origin::Desktop, action)
+        .resource("processo", pid.to_string())
+        .decision(Decision::Allowed)
+        .outcome_of(r);
+    if let Some((label, port, cwd)) = alvo {
+        e = e.detail("servidor", label).detail("porta", port as i64);
+        if let Some(c) = cwd {
+            e = e.project(c.to_string_lossy().into_owned());
+        }
+    }
+    crate::audit::log(e);
 }
 
 /// Divide uma linha de comando respeitando aspas duplas.
@@ -793,6 +828,23 @@ pub fn allowed_commands(project: &Path) -> Vec<String> {
 
 pub fn set_allowed_commands(project: &Path, cmds: Vec<String>) -> anyhow::Result<()> {
     let cmds: Vec<String> = cmds.into_iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    // Alteração de configuração de segurança (7.2, 9º item): esta lista é o que
+    // o agente pode rodar sem perguntar. Vai a lista inteira, antes e depois —
+    // são nomes de comando, não segredo, e sem o "antes" o evento não diz o que
+    // foi afrouxado.
+    let antes = allowed_commands(project);
+    crate::audit::log(
+        crate::audit::Event::new(
+            crate::audit::ActorType::User,
+            crate::audit::Origin::Desktop,
+            "permissao.comandos_alterou",
+        )
+        .project(project.to_string_lossy().into_owned())
+        .resource("politica", "comandos_liberados")
+        .decision(crate::audit::Decision::Allowed)
+        .detail("antes", antes.join(" · "))
+        .detail("depois", cmds.join(" · ")),
+    );
     let snapshot = {
         let mut m = allowed_store().lock().unwrap_or_else(|e| e.into_inner());
         if cmds.is_empty() {

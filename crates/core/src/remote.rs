@@ -273,14 +273,32 @@ fn entrada(ct: &'static str, body: &'static str) -> Response {
         .into_response()
 }
 
+/// Falha de autenticação na trilha (7.2, último item). Vai o caminho pedido e
+/// se havia token; **nunca** o token, certo ou errado — nem o seu tamanho, que
+/// já diria se o cliente mandou lixo ou algo do formato certo.
+fn audit_auth_falhou(path: &str, tinha_token: bool) {
+    crate::audit::log(
+        crate::audit::Event::new(crate::audit::ActorType::Device, crate::audit::Origin::Remote, "remoto.auth_falhou")
+            .resource("rota", path.to_string())
+            .decision(crate::audit::Decision::Denied)
+            .result(crate::audit::Outcome::Failure)
+            .detail("token_presente", tinha_token),
+    );
+}
+
 async fn auth(State(st): State<AppState>, req: Request, next: Next) -> Response {
-    match token_from_headers(req.headers()) {
-        Some(t) if st.check(&t) => next.run(req).await,
-        // A página inicial responde com a tela de "não autorizado"; o resto, com JSON.
-        _ if req.uri().path() == "/" => unauthorized_page(),
-        _ => (StatusCode::UNAUTHORIZED, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "error": "não autorizado" })))
-            .into_response(),
+    let t = token_from_headers(req.headers());
+    if t.as_deref().is_some_and(|t| st.check(t)) {
+        return next.run(req).await;
     }
+    let path = req.uri().path().to_string();
+    audit_auth_falhou(&path, t.is_some());
+    // A página inicial responde com a tela de "não autorizado"; o resto, com JSON.
+    if path == "/" {
+        return unauthorized_page();
+    }
+    (StatusCode::UNAUTHORIZED, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "error": "não autorizado" })))
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -297,8 +315,15 @@ async fn pair(State(st): State<AppState>, q: Result<Query<PairQuery>, axum::extr
     // Só o valor exato "1" segue adiante: nada da URL entra na página.
     let from_app = q.as_ref().and_then(|q| q.app.as_deref()) == Some("1");
     if !st.check(&token) {
+        audit_auth_falhou("/pair", !token.is_empty());
         return unauthorized_page();
     }
+    // Pareamento (7.2, 7º item): o aparelho passou a valer a partir daqui.
+    crate::audit::log(
+        crate::audit::Event::new(crate::audit::ActorType::Device, crate::audit::Origin::Remote, "remoto.pareou")
+            .resource("aparelho", if from_app { "aplicativo" } else { "navegador" })
+            .decision(crate::audit::Decision::Allowed),
+    );
     // SameSite=Lax: o link do QR é aberto pela câmera ou por outro app, e nesse caso o
     // navegador do celular não manda cookie Strict na navegação seguinte (dava "Não autorizado").
     let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000");
@@ -888,12 +913,28 @@ impl RemoteServer {
                 tracing::warn!("servidor remoto: {e}");
             }
         });
-        *self.running.lock().unwrap() = Some(Running { shutdown: tx, stopped, port, exposure, public_url });
+        *self.running.lock().unwrap() = Some(Running { shutdown: tx, stopped, port, exposure, public_url: public_url.clone() });
+        // A URL pública entra porque é endereço, não credencial: o token de
+        // pareamento vai noutro parâmetro e nunca nesta string.
+        crate::audit::log(
+            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "remoto.ligou")
+                .resource("servidor", "remoto")
+                .decision(crate::audit::Decision::Allowed)
+                .detail("porta", port as i64)
+                .detail("exposicao", format!("{exposure:?}"))
+                .detail("url_publica", public_url.unwrap_or_default()),
+        );
         self.info()
     }
 
     pub fn stop(&self) {
         let Some(r) = self.running.lock().unwrap().take() else { return };
+        crate::audit::log(
+            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "remoto.desligou")
+                .resource("servidor", "remoto")
+                .decision(crate::audit::Decision::Allowed)
+                .detail("porta", r.port as i64),
+        );
         let _ = r.stopped.send(true);
         let _ = r.shutdown.send(());
         // Tira a publicação junto com o servidor: a URL HTTPS não sobrevive ao desligar.
@@ -903,6 +944,13 @@ impl RemoteServer {
     /// Revoga o token atual (todos os aparelhos pareados perdem acesso) e gera outro.
     pub fn regenerate_token(&self) -> anyhow::Result<RemoteInfo> {
         *self.token.write().unwrap() = new_token();
+        // Revogação (7.2, 7º item). Nem o token velho nem o novo entram.
+        crate::audit::log(
+            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "remoto.revogou")
+                .resource("politica", "token_pareamento")
+                .decision(crate::audit::Decision::Allowed)
+                .detail("efeito", "todos os aparelhos pareados perderam acesso"),
+        );
         self.info()
     }
 
