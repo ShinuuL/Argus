@@ -19,7 +19,9 @@ import { mkdir } from "node:fs/promises";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
-const PORTA = process.env.ARGUS_PONTE && /^\d+$/.test(process.env.ARGUS_PONTE) ? Number(process.env.ARGUS_PONTE) : 8787;
+import { portaPonte } from "./porta-ponte.mjs";
+
+const PORTA = portaPonte();
 const SAIDA = "docs/telas";
 
 /**

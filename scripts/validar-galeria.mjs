@@ -20,7 +20,9 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 
-const PORTA = process.env.ARGUS_PONTE && /^\d+$/.test(process.env.ARGUS_PONTE) ? Number(process.env.ARGUS_PONTE) : 8787;
+import { portaPonte } from "./porta-ponte.mjs";
+
+const PORTA = portaPonte();
 const BASE = `http://127.0.0.1:${PORTA}/cmd`;
 const SAIDA = "docs/estados/validacao.json";
 const VOLTA_MS = 15_000;

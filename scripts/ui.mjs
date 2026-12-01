@@ -23,7 +23,9 @@
  * Saída: JSON na saída padrão. Código 1 quando a ação falhou — dá para
  * encadear num roteiro de validação e parar no primeiro erro.
  */
-const PORTA = process.env.ARGUS_PONTE && /^\d+$/.test(process.env.ARGUS_PONTE) ? Number(process.env.ARGUS_PONTE) : 8787;
+import { portaPonte } from "./porta-ponte.mjs";
+
+const PORTA = portaPonte();
 const BASE = `http://127.0.0.1:${PORTA}`;
 
 const AJUDA = `uso: node scripts/ui.mjs <ação> [args]

@@ -11,7 +11,9 @@
  *
  * Sai 1 se alguma área não abriu ou se o console reclamou.
  */
-const PORTA = process.env.ARGUS_PONTE && /^\d+$/.test(process.env.ARGUS_PONTE) ? Number(process.env.ARGUS_PONTE) : 8787;
+import { portaPonte } from "./porta-ponte.mjs";
+
+const PORTA = portaPonte();
 
 /**
  * As áreas da barra lateral: `[id, rótulo]`, iguais a `AREAS` em

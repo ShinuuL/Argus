@@ -1067,7 +1067,7 @@ Ficou de fora: checkpoints por turno ("Voltar a este ponto", ref `refs/argus/t<i
 3. **Abrir a web app num celular de verdade.** Na primeira vez, o Windows pede permissão no Firewall: clique em **Permitir** (rede privada). A web app foi refeita e conferida num navegador emulando celular; falta o aparelho real (teclado de verdade, área segura, "Adicionar à tela inicial", toque). Conferir também o auto-work com uma execução real e o primeiro envio de Nova conversa.
 4. **Subagentes: conferir o que foi suposto.** Uma saída real do opencode com a ferramenta `task`, e um subagente em segundo plano do claude.
 5. **Pequenos ajustes conhecidos:**
-   - [ ] **Divergência de `ARGUS_PONTE`:** `src-tauri/src/ponte.rs` entende `ARGUS_PONTE=1` como a porta padrão 8787, mas `scripts/ui.mjs` interpreta qualquer número como porta — com `1` ele tenta `http://127.0.0.1:1` e falha. Os roteiros documentados no plano usam `=1`; para operar hoje, use `=8787` (ou deixe a variável sem valor no cliente). Alinhar o script ao Rust (tratar `1` como padrão) para que os comandos copiados do plano funcionem.
+   - [x] **Divergência de `ARGUS_PONTE`:** resolvida em 01/12 — `scripts/porta-ponte.mjs` passou a ser o único lugar que lê a variável, espelhando `src-tauri/src/ponte.rs` (`1`/`sim` → 8787). Os roteiros com `=1` copiados daqui funcionam.
    - O botão "Reiniciar" de um servidor roda sem saída visível. Seria melhor reabrir o processo num terminal da IDE.
    - Janela separada de servidores não foi portada (a permissão para janelas `aux-*` já existe).
    - Trocar o `netstat` por GetExtendedTcpTable, o que exige adicionar a crate `windows` ao core.
@@ -1586,16 +1586,23 @@ chamada em voo na compactação. O que não foi feito:
       com um falso rastro já desarmado: o único subagente sem `finished` tinha
       terminado em `[Request interrupted by user for tool use]` — interrupção
       do usuário, não saída perdida.
-- [ ] **`ARGUS_PONTE=1` não funciona, e é a forma documentada.**
-      `crates/core/src/ponte.rs:55-63` trata `"1"|"sim"` como a porta padrão
-      8787; `scripts/ui.mjs:26` trata qualquer sequência de dígitos como a
-      porta, então `1` vira `http://127.0.0.1:1` e falha. `"sim"` funciona por
-      acidente. Documentado assim em `AGENTS.md:60` e `CHANGELOG.md:181`.
-      Nenhum teste cobre o lado do script.
+- [x] **`ARGUS_PONTE=1` não funciona, e é a forma documentada.** Resolvido em
+      01/12: `src-tauri/src/ponte.rs:55-63` trata `"1"|"sim"` como a porta
+      padrão 8787, e os cinco scripts tratavam qualquer dígito como porta — `1`
+      virava `http://127.0.0.1:1`. A leitura saiu para `scripts/porta-ponte.mjs`,
+      que espelha a regra do Rust; `ui.mjs`, `validar-telas.mjs`,
+      `validar-galeria.mjs`, `telas-print.mjs` e `galeria.mjs` importam de lá.
+      Conferido rodando a função com `1`, `sim`, vazio, `0`, `8788`, `99999` e
+      `abc`, e `node --check` nos cinco. Não foi conferido com a janela aberta.
 - [ ] **Sem confirmação antes de descartar o host** na troca de modelo, esforço
       ou acesso. Agora o aviso diz o que morreu, mas só depois.
-- [ ] **Hook `Stop` saindo com 127** (`impeccable`: sem binário para
-      windows-x64). Aparece em toda sessão e polui o `stream-json`.
+- [x] **Hook `Stop` saindo com 127** — não procede, apurado em 01/12. Os três
+      hooks (`SessionStart`, `PostToolUse`, `Stop`) já são guardados por
+      `[ ! -f ... ]`, o `scripts/impeccable` existe e rodar `impeccable hook` na
+      mão devolve 0. Os `exit code 127` nos transcripts são de comandos Bash em
+      segundo plano de uma sessão antiga ("Sobe a câmera falsa em 8766", "Sobe o
+      servidor com o espaçamento corrigido"): comando não encontrado, sem
+      relação com o hook nem com o Argus. Nada a corrigir.
 - [ ] **Opencode com 8.558 chamadas para 1.286 saídas** — a suspeita de
       chamadas repetidas segue sem investigação.
 - [ ] **Renovação do token OAuth** não é tratada: token vencido cai na fonte
