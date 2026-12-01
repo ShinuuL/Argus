@@ -28,6 +28,16 @@ export function acpAskRef(input: unknown): string | null {
 export interface AskOption {
   label: string;
   description: string | null;
+  /**
+   * O palpite do agente, para o usuário só confirmar.
+   *
+   * Veio do `/grill-me` do Antigravity, que oferece "a recommended answer"
+   * em toda pergunta. É a diferença entre a entrevista custar uma leitura e
+   * custar uma decisão: com a sugerida marcada, a pergunta fácil vira um
+   * clique e sobra atenção para a difícil. O agente continua **perguntando** —
+   * o que muda é ele dizer o que faria.
+   */
+  recommended: boolean;
 }
 
 export interface AskQuestion {
@@ -50,12 +60,17 @@ function obj(v: unknown): Record<string, unknown> | null {
 /** Uma opção: texto puro ou objeto com rótulo e descrição. */
 function parseOption(raw: unknown): AskOption | null {
   const direct = str(raw);
-  if (direct) return { label: direct, description: null };
+  if (direct) return { label: direct, description: null, recommended: false };
   const o = obj(raw);
   if (!o) return null;
   const label = str(o.label) ?? str(o.name) ?? str(o.title) ?? str(o.value) ?? str(o.option);
   if (!label) return null;
-  return { label, description: str(o.description) ?? str(o.detail) ?? str(o.hint) };
+  return {
+    label,
+    description: str(o.description) ?? str(o.detail) ?? str(o.hint),
+    // Tolerante como o resto do parse: cada CLI escreve de um jeito.
+    recommended: o.recomendada === true || o.recommended === true || o.recomendado === true || o.default === true,
+  };
 }
 
 function parseQuestion(raw: unknown): AskQuestion | null {
@@ -67,12 +82,38 @@ function parseQuestion(raw: unknown): AskQuestion | null {
   const options = Array.isArray(list) ? list.map(parseOption).filter((x): x is AskOption => x != null) : [];
   if (options.length === 0) return null;
   const header = str(o.header);
+  /*
+   * A sugerida também pode vir fora das opções, como `recomendada: "Sim"` na
+   * pergunta. Nesse caso o rótulo é casado com a lista — se não casar com
+   * nada, não há sugestão, e é melhor assim do que inventar uma.
+   */
+  const alvo = str(o.recomendada) ?? str(o.recommended) ?? str(o.recommendation);
+  if (alvo) {
+    const i = options.findIndex((x) => x.label.toLowerCase() === alvo.toLowerCase());
+    if (i >= 0) options[i] = { ...options[i], recommended: true };
+  }
   return {
     header: header && header !== question ? header : null,
     question,
     options,
     multi: o.multiSelect === true || o.multi_select === true || o.multiple === true,
   };
+}
+
+/**
+ * As opções sugeridas, uma por pergunta (vazio onde não houver). É o que o
+ * botão "Usar as sugeridas" preenche.
+ *
+ * Preencher por botão, e não marcar sozinho ao abrir, é de propósito: palpite
+ * pré-marcado vira resposta sem ninguém ter decidido nada — basta o usuário
+ * apertar "Enviar" por reflexo. Aqui aceitar a sugestão continua sendo um ato.
+ */
+export function recommendedPicks(questions: AskQuestion[]): string[][] {
+  return questions.map((q) => q.options.filter((o) => o.recommended).map((o) => o.label).slice(0, q.multi ? undefined : 1));
+}
+
+export function hasRecommendation(questions: AskQuestion[]): boolean {
+  return questions.some((q) => q.options.some((o) => o.recommended));
 }
 
 /**

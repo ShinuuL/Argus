@@ -477,7 +477,22 @@ button.tl-diff-no:hover, button.tl-diff-no:focus-visible { opacity: 1; color: va
 .ses-ask-other-btn { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .ses-ask-other-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .ses-ask-extra { width: 100%; min-width: 0; margin-left: 26px; width: calc(100% - 26px); }
+/*
+ * Marca da opção sugerida pelo agente (ver AskOption.recommended).
+ *
+ * Contorno e não preenchimento: a sugerida é um palpite, e um selo sólido do
+ * lado de um rótulo em negrito competiria com a escolha de quem decide. O
+ * acento aparece só o bastante para o olho achar a linha.
+ */
+.ses-ask-rec {
+  flex: none; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-text); font-size: var(--fs-1); font-weight: 500; line-height: 16px;
+}
+.ses-ask-skip { color: var(--text-2); }
 .ses-ask-foot { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding-top: 2px; border-top: 1px solid var(--border); padding-top: 10px; }
+/* "Enviar" e "Usar as sugeridas" juntos; "Pular esta" encosta na direita. */
+.ses-ask-foot .ses-ask-skip { margin-left: auto; }
 
 .dt-reject { flex: none; font-family: var(--font-sans); height: 22px; padding: 0 8px; font-size: var(--fs-2); color: var(--text-2); }
 .dt-reject:hover:not(:disabled) { color: var(--err); }

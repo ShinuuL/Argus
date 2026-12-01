@@ -226,28 +226,60 @@ pub fn parse_answer(raw: &str) -> Result<String, String> {
 pub const BRIEFING_FILE: &str = "BRIEFING.md";
 
 /// O pedido que o botão/comando "Briefing" põe na caixa.
+///
+/// O roteiro foi reescrito em 2026-12-01 pegando o que o `/grill-me` do
+/// Antigravity faz melhor, e só isso:
+///
+/// - **Pergunta em cartão, não em prosa numerada.** Era a maior perda: o Argus
+///   já tem o bloco ```argus-ask``` (opções clicáveis, "Outra" com texto livre,
+///   teclado) e o briefing não usava — o usuário lia quatro perguntas corridas
+///   e respondia digitando "1a, 2c, 3 não sei".
+/// - **Uma rodada de cada vez, com a seguinte dependendo da resposta.** O
+///   roteiro antigo marchava por seis temas fixos: perguntava sobre migração
+///   mesmo quando a resposta anterior já tinha dito que o projeto é novo.
+/// - **Palpite marcado como sugerido** (`recomendada: true`), para a pergunta
+///   fácil custar um clique.
+/// - **Acaba quando não há mais pergunta**, em vez de cumprir a lista.
+///
+/// O que **não** veio: o `/grill-me` termina e já começa a trabalhar. Aqui o
+/// briefing continua parando no `BRIEFING.md` e esperando aprovação — quem
+/// pediu briefing quer o documento, não a implementação.
 pub fn briefing_prompt(project: &str) -> String {
     format!(
         "Conduza o briefing do projeto \"{project}\" comigo, por entrevista.\n\
          \n\
-         Como conduzir:\n\
-         - Antes de perguntar, olhe o que já existe na pasta (README, package.json, Cargo.toml, \
-         esquema do banco, telas) e me diga em até 5 linhas o que você entendeu. Não pergunte o \
-         que o repositório já responde.\n\
-         - Depois pergunte em blocos de no máximo 4 perguntas, numeradas, uma rodada por vez, \
-         esperando a minha resposta antes do bloco seguinte. Perguntas fechadas sempre que der \
-         (a / b / c), e diga qual é o seu palpite padrão para eu só confirmar.\n\
-         - Cubra, nesta ordem: 1) problema e quem usa; 2) escopo da primeira entrega e o que fica \
-         explicitamente de fora; 3) restrições (linguagem, plataforma, dependências proibidas, \
-         onde roda, dados sensíveis); 4) o que já existe e não pode quebrar; 5) como saber que \
-         ficou pronto (critério de aceite e como testar); 6) riscos e decisões em aberto.\n\
+         Antes de perguntar:\n\
+         - Olhe o que já existe na pasta (README, package.json, Cargo.toml, esquema do banco, \
+         telas) e me diga em até 5 linhas o que entendeu. **Não pergunte o que o repositório já \
+         responde** — se o `package.json` diz que é React, isso não é pergunta, é achado.\n\
+         \n\
+         Como perguntar:\n\
+         - Uma rodada por vez, de no máximo 3 perguntas, e cada rodada depende da resposta da \
+         anterior. Não siga uma lista fixa: se eu disser que o projeto é novo, não pergunte sobre \
+         migração; se eu disser que não tem banco, não pergunte sobre esquema.\n\
+         - Toda rodada vai num bloco ```argus-ask com JSON \
+         `{{\"questions\": [{{\"header\": \"...\", \"question\": \"...\", \"multiSelect\": false, \
+         \"options\": [{{\"label\": \"...\", \"description\": \"...\", \"recomendada\": true}}]}}]}}`. \
+         De 2 a 4 opções por pergunta, `description` dizendo a consequência da escolha (não \
+         repetindo o rótulo), e **exatamente uma** `recomendada: true` — o que você faria se eu \
+         não respondesse. Sem o bloco eu não consigo clicar; não escreva pergunta em prosa.\n\
+         - Pergunte só o que muda o que vai ser construído. Pergunta cuja resposta não mudaria \
+         nada não entra.\n\
+         - Pare quando não sobrar pergunta que mude alguma decisão, mesmo que seja na segunda \
+         rodada. Entrevista longa não é entrevista boa.\n\
          - Não escreva código nem altere arquivo nenhum durante a entrevista.\n\
+         \n\
+         Cubra o que ainda estiver em aberto, na ordem que fizer sentido: problema e quem usa; \
+         escopo da primeira entrega e o que fica de fora; restrições (linguagem, plataforma, \
+         dependências proibidas, onde roda, dados sensíveis); o que já existe e não pode quebrar; \
+         critério de pronto e como testar; riscos.\n\
          \n\
          No fim, grave `{BRIEFING_FILE}` na raiz do projeto com: Problema, Usuários, Escopo da \
          primeira entrega, Fora do escopo, Restrições, Critério de pronto, Riscos e Em aberto — \
-         só com o que eu confirmei, marcando como \"em aberto\" o que ficou sem resposta. \
-         Nenhuma credencial, token ou senha no arquivo. Depois me mostre o resumo em 10 linhas \
-         e os próximos passos propostos, e espere eu aprovar antes de implementar qualquer coisa."
+         só com o que eu confirmei, marcando como \"em aberto\" o que ficou sem resposta e \
+         dizendo **o que você decidiu sozinho** quando eu pulei uma pergunta. Nenhuma credencial, \
+         token ou senha no arquivo. Depois me mostre o resumo em 10 linhas e os próximos passos \
+         propostos, e espere eu aprovar antes de implementar qualquer coisa."
     )
 }
 
@@ -290,6 +322,20 @@ mod tests {
     fn parses_the_marked_block() {
         let raw = format!("Claro! Aqui está:\n{OPEN}\nObjetivo: arrumar o login.\n{CLOSE}\nAbraço.");
         assert_eq!(parse_answer(&raw).unwrap(), "Objetivo: arrumar o login.");
+    }
+
+    #[test]
+    fn briefing_pede_cartao_de_pergunta_e_sugerida() {
+        let p = briefing_prompt("Argus");
+        // Sem o bloco, a pergunta volta em prosa e o cartão nunca aparece.
+        assert!(p.contains("```argus-ask"));
+        assert!(p.contains("recomendada"));
+        // Uma rodada de cada vez, e que dependa da anterior.
+        assert!(p.contains("Uma rodada por vez"));
+        assert!(p.contains("Não siga uma lista fixa"));
+        // O briefing para no documento: não emenda na implementação.
+        assert!(p.contains(BRIEFING_FILE));
+        assert!(p.contains("espere eu aprovar"));
     }
 
     #[test]

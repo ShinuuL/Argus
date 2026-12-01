@@ -9,7 +9,7 @@
  */
 import { useRef, useState } from "react";
 import { Icon } from "@/shell/icons";
-import { answerText, type AskQuestion } from "./ask";
+import { answerText, hasRecommendation, recommendedPicks, type AskQuestion } from "./ask";
 import { Dot, TimelineItem } from "./ToolRow";
 
 export interface AskCardProps {
@@ -107,6 +107,27 @@ export function AskCard({ questions, pending, answered, onAnswer, onPick }: AskC
     }
   };
 
+  const temSugestao = live && hasRecommendation(questions);
+
+  /** Marca o palpite do agente em toda pergunta ainda sem resposta. */
+  const usarSugeridas = () => {
+    if (!live || sending) return;
+    const sug = recommendedPicks(questions);
+    setPicked((prev) => prev.map((sel, i) => (respondida(i) || sug[i].length === 0 ? sel : sug[i])));
+  };
+
+  /*
+   * Pular: a pergunta vai embora **dita**, não em silêncio. Mandar nada faria
+   * o agente achar que a pergunta se perdeu e repetir; mandar "decida você"
+   * é a instrução que o `/grill-me` chama de deixar a decisão com o agente, e
+   * obriga ele a contar depois o que escolheu.
+   */
+  const pular = () => {
+    if (!live || sending) return;
+    setOther((prev) => prev.map((o, i) => (i === qi ? "decida você e me diga o que decidiu" : o)));
+    next();
+  };
+
   const onKey = (e: React.KeyboardEvent) => {
     if (!live) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -190,6 +211,11 @@ export function AskCard({ questions, pending, answered, onAnswer, onPick }: AskC
                       <span className="ses-ask-opt-label">
                         {live && n < 9 && <kbd className="ses-ask-key">{n + 1}</kbd>}
                         {o.label}
+                        {o.recommended && (
+                          <span className="ses-ask-rec" title="O que o agente faria se você não respondesse">
+                            sugerida
+                          </span>
+                        )}
                       </span>
                       {o.description && <span className="ses-ask-opt-desc">{o.description}</span>}
                     </span>
@@ -241,6 +267,22 @@ export function AskCard({ questions, pending, answered, onAnswer, onPick }: AskC
             <button type="button" className="primary" disabled={!text || sending} onClick={() => void send()}>
               {sending ? "Enviando…" : done < questions.length ? `Enviar respostas (${done} de ${questions.length})` : "Enviar respostas"}
             </button>
+            {temSugestao && (
+              <button type="button" disabled={sending} onClick={usarSugeridas} title="Marca o palpite do agente em cada pergunta; você ainda confere e envia">
+                Usar as sugeridas
+              </button>
+            )}
+            {!respondida(qi) && (
+              <button
+                type="button"
+                className="ses-ask-skip"
+                disabled={sending}
+                onClick={pular}
+                title="Deixa esta pergunta sem resposta; o agente decide e diz o que decidiu"
+              >
+                Pular esta
+              </button>
+            )}
             <span className="small muted">1–9 escolhe · ←/→ troca de pergunta · Ctrl+Enter envia</span>
           </div>
         )}
