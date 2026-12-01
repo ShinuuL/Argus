@@ -2231,7 +2231,10 @@ impl Orchestrator {
                 saw_event = true;
                 log_out.latency("first_event", timer_out.elapsed_ms());
             }
-            log_out.line("out", &raw);
+            // A linha já foi gravada por quem lê o stdout do host (`spawn_host`),
+            // que é por onde toda linha passa. Gravar de novo aqui escrevia o
+            // turno inteiro em dobro — num turno com print colado, dois blocos
+            // base64 de 115 KB para a mesma saída.
             if let Some(id) = prov_out.host_ack_id(&raw) {
                 saw_lifecycle = true;
                 if id == message_id {
