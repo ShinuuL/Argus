@@ -42,11 +42,18 @@ const ICON_SVG: &str = include_str!("../assets/remote/icon.svg");
 /// Geist (OFL-1.1, subconjunto latino de @fontsource-variable/geist), servida localmente.
 const GEIST_WOFF2: &[u8] = include_bytes!("../assets/remote/geist.woff2");
 const UNAUTHORIZED_HTML: &str = include_str!("../assets/remote/unauthorized.html");
+const ENTRADA_HTML: &str = include_str!("../assets/remote/entrada.html");
+const ENTRADA_JS: &str = include_str!("../assets/remote/entrada.js");
 
 /// Política de conteúdo das páginas: só arquivos do próprio servidor, sem script inline.
 /// `blob:` em `img-src` é a miniatura da foto escolhida na galeria (fica só no aparelho).
 const CSP: &str = "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const CSP_UNAUTHORIZED: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+/// A tela inicial roda antes do pareamento e precisa do próprio script (o leitor
+/// de QR code) e do vídeo da câmera. Continua sem `connect-src`: ela não fala
+/// com a API, só navega para `/pair`.
+const CSP_ENTRADA: &str =
+    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'";
 
 /// Cores de cada tema (as mesmas de `src/styles/tokens.css`): (fundo, superfície,
 /// destaque). O manifest e o ícone acompanham o tema escolhido no aparelho.
@@ -247,6 +254,21 @@ fn unauthorized_page() -> Response {
             (header::REFERRER_POLICY, "no-referrer"),
         ],
         UNAUTHORIZED_HTML,
+    )
+        .into_response()
+}
+
+/// Resposta da tela inicial (`/entrada` e `/entrada.js`), que é servida sem
+/// cookie e por isso não passa pelo `asset`, que usa a CSP das telas pareadas.
+fn entrada(ct: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, CSP_ENTRADA),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        body,
     )
         .into_response()
 }
@@ -736,7 +758,14 @@ fn router(st: AppState) -> Router {
         .route("/api/uploads", post(upload).layer(DefaultBodyLimit::max(12 * 1024 * 1024)))
         .route("/api/permissions/allow", post(allow_denied))
         .route_layer(middleware::from_fn_with_state(st.clone(), auth));
-    Router::new().route("/pair", get(pair)).merge(protected).with_state(st)
+    // Fora do `auth`: `/pair` cria o cookie, e a tela inicial é por onde se chega
+    // até ele (colando o link ou lendo o QR code) quando ainda não há cookie.
+    Router::new()
+        .route("/pair", get(pair))
+        .route("/entrada", get(|| async { entrada("text/html; charset=utf-8", ENTRADA_HTML) }))
+        .route("/entrada.js", get(|| async { entrada("application/javascript; charset=utf-8", ENTRADA_JS) }))
+        .merge(protected)
+        .with_state(st)
 }
 
 struct Running {
@@ -1023,6 +1052,34 @@ mod tests {
         assert!(ws_status(port, "").await.starts_with("HTTP/1.1 401"));
         assert!(ws_status(port, "Cookie: argus_token=errado\r\n").await.starts_with("HTTP/1.1 401"));
         assert!(ws_status(port, &format!("Cookie: {COOKIE}={token}\r\n")).await.starts_with("HTTP/1.1 101"));
+        srv.stop();
+    }
+
+    /// A tela inicial é a única página servida sem cookie, porque é por onde se
+    /// chega ao pareamento. Ela não pode virar uma porta dos fundos: nada do que
+    /// o servidor guarda sai nela, e o 401 aponta para ela.
+    #[tokio::test]
+    async fn the_entry_screen_is_served_without_a_token() {
+        let srv = RemoteServer::new();
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
+        let token = srv.token.read().unwrap().clone();
+        for path in ["/entrada", "/entrada?camera=1", "/entrada.js"] {
+            for extra in ["", "Cookie: argus_token=errado\r\n"] {
+                let r = http(port, get(path, extra)).await;
+                assert!(r.starts_with("HTTP/1.1 200"), "GET {path}: {r}");
+                assert!(!r.contains(&token), "GET {path} vazou o token");
+                assert!(!r.contains("Set-Cookie"), "GET {path} criou cookie sem pareamento");
+            }
+        }
+        // O script precisa da CSP própria, senão o leitor de QR code não roda.
+        let js = http(port, get("/entrada.js", "")).await;
+        assert!(js.contains("script-src 'self'"), "sem script-src na CSP: {js}");
+        assert!(js.contains("BarcodeDetector"));
+        // E a tela de "não autorizado" leva até ela, com e sem a câmera.
+        let negado = http(port, get("/", "")).await;
+        assert!(negado.starts_with("HTTP/1.1 401"));
+        assert!(negado.contains("/entrada?camera=1"), "o 401 não oferece a câmera: {negado}");
+        assert!(negado.contains("href=\"/entrada\""), "o 401 não leva à tela inicial: {negado}");
         srv.stop();
     }
 

@@ -199,6 +199,22 @@ try {
         Aviso 'Acrescentado.'
     }
 
+    # O leitor de QR code da tela de pareamento pede a câmera pelo WebView, e o
+    # Android nega na hora o que não estiver declarado aqui.
+    Passo 'Garantindo a permissão de câmera no AndroidManifest'
+    $xml = Get-Content $manifesto -Raw
+    if ($xml -match 'android.permission.CAMERA') {
+        Aviso 'Já estava lá.'
+    }
+    else {
+        $novo = $xml -replace '(<uses-permission android:name="android.permission.INTERNET" />)', '$1
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />'
+        if ($novo -eq $xml) { throw 'Não achei a permissão de INTERNET para acrescentar a de câmera. Edite o arquivo à mão.' }
+        Set-Content -Path $manifesto -Value $novo -Encoding utf8
+        Aviso 'Acrescentada.'
+    }
+
     # ------------------------------------------------------------- assinatura
 
     # O release sem `key.properties` sai SEM ASSINATURA, e o Android recusa

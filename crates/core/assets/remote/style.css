@@ -649,6 +649,8 @@ textarea.field { resize: vertical; min-height: 140px; line-height: 1.45; }
 .gate-box p { margin: 0 0 14px; color: var(--text-2); }
 .gate-box ol { margin: 0; padding: 16px 16px 16px 38px; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
 .gate-box li { margin: 6px 0; }
+.gate-acoes { display: flex; gap: 8px; margin: 0 0 14px; }
+.gate-acoes .btn { flex: 1; text-decoration: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

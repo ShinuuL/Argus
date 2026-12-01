@@ -121,6 +121,7 @@ const ICONS = {
   wifiOff: "M3 3l18 18M5 12a10 10 0 014-2.500M19 12a10 10 0 00-5-3M8.500 15.500a5 5 0 017 0M12 19v.500",
   file: "M6 3h8l4 4v14H6zM14 3v4h4",
   image: "M4 5h16v14H4zM4 16l4.500-4.500 4 4L16 12l4 4M15 9h.500",
+  camera: "M4 7h3l2-2h6l2 2h3v12H4zM12 10a3.500 3.500 0 110 7 3.500 3.500 0 010-7z",
 };
 const SVG_NS = "http://www.w3.org/2000/svg";
 function icon(name, size, cls, filled) {
@@ -1256,6 +1257,14 @@ function showGate() {
       h("div", null, h("span", { class: "tag err" }, icon("alert", 14), "Erro 401")),
       h("h1", { text: "Não autorizado" }),
       h("p", { text: "Este aparelho não está pareado, ou o acesso foi revogado." }),
+      // Links de verdade, e não botões: a tela inicial roda fora do app (é a
+      // única página servida sem cookie), então o caminho é sair daqui.
+      h(
+        "div",
+        { class: "gate-acoes" },
+        h("a", { class: "btn primary", href: "/entrada?camera=1" }, icon("camera", 20), "Abrir câmera"),
+        h("a", { class: "btn", href: "/entrada" }, "Tela inicial"),
+      ),
       h(
         "ol",
         null,

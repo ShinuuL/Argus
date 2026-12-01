@@ -28,7 +28,21 @@ input {
   background: var(--surface); color: var(--text); font-size: 16px;
 }
 input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* O campo do link e o botão da câmera lado a lado: os dois caminhos para o
+   mesmo pareamento ficam no mesmo lugar da tela. */
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; min-width: 0; }
+button.icon {
+  flex: none; width: var(--touch); padding: 0; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+}
 .hint { margin: 0; color: var(--text-2); font-size: 13.5px; }
+#scan { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--bg); }
+#scan video { flex: 1; width: 100%; min-height: 0; object-fit: cover; background: #000; }
+.scan-hint { margin: 0; padding: calc(16px + env(safe-area-inset-top)) 16px 12px; color: var(--text-2); font-size: 13.5px; text-align: center; }
+.scan-bar { padding: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.scan-bar button { width: 100%; text-align: center; }
 .erro { margin: 0; color: var(--err); font-size: 13.5px; }
 button {
   min-height: var(--touch); padding: 0 18px; border: 0; border-radius: 24px;

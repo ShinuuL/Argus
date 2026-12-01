@@ -17,6 +17,10 @@ p{margin:0 0 14px;color:#a4b5c8}
 ol{margin:0;padding:16px 16px 16px 38px;text-align:left;background:#1b263b;border:1px solid #2e405a;border-radius:12px}
 li{margin:6px 0}
 .tag{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid #ff8f7a;border-radius:12px;color:#ff8f7a;font-size:13px;font-weight:600}
+.acoes{display:flex;gap:8px;margin:0 0 14px}
+a.btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 14px;background:#1b263b;border:1px solid #2e405a;border-radius:10px;color:#e0e1dd;text-decoration:none;font-size:15px}
+a.btn.primary{background:#778da9;border-color:#778da9;color:#0d1b2a;font-weight:600}
+a.btn svg{color:inherit}
 </style>
 </head>
 <body>
@@ -25,6 +29,13 @@ li{margin:6px 0}
   <div><span class="tag">Erro 401</span></div>
   <h1>Não autorizado</h1>
   <p>Este aparelho não está pareado, ou o acesso foi revogado.</p>
+  <div class="acoes">
+    <a class="btn primary" href="/entrada?camera=1">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3v12H4zM12 10a3.5 3.5 0 110 7 3.5 3.5 0 010-7z"/></svg>
+      Abrir câmera
+    </a>
+    <a class="btn" href="/entrada">Tela inicial</a>
+  </div>
   <ol>
     <li>No computador, abra o Argus e vá em <b>Remoto</b>.</li>
     <li>Confira se o servidor está ligado.</li>

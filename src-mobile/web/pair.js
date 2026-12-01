@@ -114,11 +114,92 @@ function voltouDoServidor() {
   }
 }
 
+/* ----------------------------------------------------- leitor de QR code */
+
+/*
+ * O botão da câmera, ao lado do campo, abre o leitor aqui dentro mesmo — a
+ * webview não tem como pedir ao app de câmera que devolva o texto lido.
+ * Usa `BarcodeDetector`, que vem no WebView do Android; onde não houver, o
+ * botão some e sobra o campo do link.
+ */
+const painel = document.getElementById("scan");
+const video = document.getElementById("video");
+const cam = document.getElementById("cam");
+let detector = null;
+let pararLeitor = null;
+
+function temLeitor() {
+  return "BarcodeDetector" in window && !!navigator.mediaDevices && !!navigator.mediaDevices.getUserMedia;
+}
+
+async function abrirCamera() {
+  if (pararLeitor) return;
+  let stream;
+  try {
+    // `environment`: a câmera de trás é a que enxerga a tela do computador.
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+  } catch (e) {
+    // Negar a permissão para aqui, e sem saída dentro do aplicativo: o campo do
+    // link continua logo acima, que é o outro caminho.
+    mostraErro(
+      e && e.name === "NotAllowedError"
+        ? "Acesso à câmera negado. Libere a câmera do Argus nos ajustes do Android, ou cole o link do pareamento."
+        : "Não deu para abrir a câmera. Cole o link do pareamento no campo acima.",
+    );
+    return;
+  }
+  if (!detector) detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+  mostraErro("");
+  video.srcObject = stream;
+  painel.hidden = false;
+  try {
+    await video.play();
+  } catch (_) {
+    /* alguns WebViews já começam tocando */
+  }
+  let vivo = true;
+  let timer = 0;
+  pararLeitor = () => {
+    vivo = false;
+    clearTimeout(timer);
+    stream.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
+    painel.hidden = true;
+    pararLeitor = null;
+    cam.focus();
+  };
+  const olhar = async () => {
+    if (!vivo) return;
+    try {
+      for (const achado of await detector.detect(video)) {
+        // Só sai do leitor com um QR que vira pareamento de verdade: outros
+        // códigos no enquadramento são ignorados.
+        if (pairUrl(achado.rawValue).url) {
+          const valor = achado.rawValue;
+          pararLeitor();
+          conectar(valor, true);
+          return;
+        }
+      }
+    } catch (_) {
+      /* quadro ainda sem tamanho, ou leitor ocupado: tenta no próximo */
+    }
+    if (vivo) timer = setTimeout(olhar, 250);
+  };
+  olhar();
+}
+
 form.addEventListener("submit", (e) => {
   e.preventDefault();
   conectar(campo.value, true);
 });
 campo.addEventListener("input", () => mostraErro(""));
+if (temLeitor()) {
+  cam.addEventListener("click", abrirCamera);
+  document.getElementById("scan-close").addEventListener("click", () => pararLeitor && pararLeitor());
+} else {
+  cam.hidden = true;
+}
 
 const guardado = (() => {
   try {
