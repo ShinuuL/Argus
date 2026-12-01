@@ -14,7 +14,7 @@ import { commandsOf, serverOf, startCommand, useRuns } from "@/views/builds/runs
 function lastTurnCommands(events: AgentEvent[]): string[] {
   let start = 0;
   events.forEach((e, i) => {
-    if ("User" in e) start = i + 1;
+    if ("User" in e || "AskAnswered" in e) start = i + 1;
   });
   const out: string[] = [];
   for (const e of events.slice(start)) {

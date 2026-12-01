@@ -181,7 +181,7 @@ export function backgroundCommands(events: AgentEvent[]): BackgroundCommand[] {
   };
   for (const raw of events) {
     const { owner, event } = unwrap(raw);
-    if ("User" in event && owner == null) pending.clear();
+    if (("User" in event || "AskAnswered" in event) && owner == null) pending.clear();
     if ("ToolResult" in event) {
       const cmd = queue(owner).shift();
       if (cmd) cmd.result = { ok: event.ToolResult.ok, output: event.ToolResult.output };

@@ -77,7 +77,7 @@ export function agentStateTitle(kind: AgentStateKind, state: TaskState, denied?:
 export function lastTurnDenied(events: AgentEvent[]): string | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const { owner, event } = unwrap(events[i]);
-    if (owner == null && "User" in event) return null;
+    if (owner == null && ("User" in event || "AskAnswered" in event)) return null;
     if ("Denied" in event) return event.Denied.command || event.Denied.tool;
   }
   return null;

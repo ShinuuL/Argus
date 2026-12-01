@@ -3,7 +3,7 @@
  * usuário em caixa, resposta em Markdown, ferramentas em linhas recolhidas e,
  * no turno terminado, os passos intermediários agrupados em "N passos".
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage, formatTokensPt, formatUsdPt, type Path, type Pricing, type TokenUsage } from "@/api";
 import { Icon } from "@/shell/icons";
 import { MessageView } from "@/views/chat";
@@ -180,7 +180,8 @@ export function SubagentCard({ node, taskActive, now, onOpen }: SubagentCardProp
 export function liveActivity(entries: ChatEntry[], base: string | null): string {
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
-    if (e.type === "user") break;
+    // A resposta de um cartão abre turno como a fala do usuário: pára aqui.
+    if (e.type === "user" || e.type === "answer") break;
     if (e.type === "tool") {
       if (e.result) break;
       const sum = toolSummary(e.name, e.input, base);
@@ -243,7 +244,7 @@ export interface TranscriptProps {
    * Responde a uma pergunta de múltipla escolha do agente. Sem isto (chat de
    * subagente, histórico) os cartões de pergunta ficam só de leitura.
    */
-  onAnswer?(text: string): Promise<void> | void;
+  onAnswer?(text: string, picked: string[][], extra: string[]): Promise<void> | void;
   /** Responde a uma pergunta ACP pelo protocolo (sem criar novo turno). */
   onAcpAnswer?(request: string, groups: string[][], extras: string[]): Promise<void> | void;
   /** Pedidos com ponto de retorno (1 = o primeiro) e a ação de voltar a um deles. */
@@ -306,6 +307,30 @@ export function Transcript(props: TranscriptProps) {
   // (`events.ts` fecha o cartão do pedido certo). Nada de estado local: um
   // recarregamento não pode reabrir uma pergunta que já foi enviada.
 
+  /**
+   * Liga cada cartão de pergunta à resposta que ele recebeu.
+   *
+   * A resposta é o turno seguinte ao cartão, então "a primeira entrada
+   * `answer` depois dele, sem outro cartão no meio" identifica o par sem
+   * precisar de id — que o bloco ```argus-ask não tem.
+   *
+   * Sem isto o cartão sabia que fora respondido mas não o que fora escolhido:
+   * quem guardava a escolha era o balão de fala do usuário, que saiu.
+   */
+  const answerOf = useMemo(() => {
+    const map = new Map<ChatEntry, Extract<ChatEntry, { type: "answer" }>>();
+    let aberto: ChatEntry | null = null;
+    for (const e of entries) {
+      if (e.type === "answer") {
+        if (aberto) map.set(aberto, e);
+        aberto = null;
+      } else if (e.type === "tool" ? isAskTool(e.name) : e.type === "text" && e.text.includes("```argus-ask")) {
+        aberto = e;
+      }
+    }
+    return map;
+  }, [entries]);
+
   const onScroll = () => {
     const el = ref.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -320,6 +345,9 @@ export function Transcript(props: TranscriptProps) {
     switch (entry.type) {
       case "user":
         return <MessageView key={key} event={{ User: entry.text }} />;
+      // Não desenha nada: a resposta aparece no cartão que a pediu (`answerOf`).
+      case "answer":
+        return null;
       case "text": {
         // Perguntas com opções escritas no bloco ```argus-ask viram o cartão clicável.
         // `argus-feito: N` marca um item da lista do usuário (painel Agentes); não é para ler.
@@ -327,7 +355,7 @@ export function Transcript(props: TranscriptProps) {
         return (
           <TimelineItem key={key} dot={<Dot status="text" />} className="tl-text">
             {text && <MessageView event={{ Text: text }} />}
-            {ask && <AskCard questions={ask} pending={awaiting && last} onAnswer={props.onAnswer} />}
+            {ask && <AskCard questions={ask} pending={awaiting && last} answered={answerOf.get(entry)} onAnswer={props.onAnswer} />}
             {quebrado && (
               <div className="tl-alert warn" role="status">
                 <Icon name="circleAlert" size={13} />
@@ -356,7 +384,7 @@ export function Transcript(props: TranscriptProps) {
         if (ask) {
           // No modo sem terminal a CLI recusa a pergunta na hora e o turno termina;
           // a última pergunta do último turno continua respondível (vira mensagem nova).
-          return <AskCard key={key} questions={ask} pending={entry.result == null && (live || openAsk)} onAnswer={props.onAnswer} />;
+          return <AskCard key={key} questions={ask} pending={entry.result == null && (live || openAsk)} answered={answerOf.get(entry)} onAnswer={props.onAnswer} />;
         }
         // Plano entregue pelo modo plan da CLI: o texto do plano, não o JSON.
         if (entry.name === "ExitPlanMode") {

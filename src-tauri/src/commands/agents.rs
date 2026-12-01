@@ -484,6 +484,24 @@ pub async fn task_reply(ctx: State<'_, AppCtx>, id: TaskId, message: String) -> 
     ctx.orch.reply(id, message).map_err(err)
 }
 
+/// Responde ao agente a partir de um cartão de pergunta. O turno é igual ao do
+/// `task_reply`; muda o que fica gravado: as escolhas voltam para o cartão em
+/// vez de virarem um balão de fala do usuário.
+#[tauri::command]
+pub async fn task_answer_ask(
+    ctx: State<'_, AppCtx>,
+    id: TaskId,
+    message: String,
+    picked: Vec<Vec<String>>,
+    extra: Vec<String>,
+) -> Result<(), String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Escolha ao menos uma opção.".into());
+    }
+    ctx.orch.reply_answering(id, message, picked, extra).map_err(err)
+}
+
 /// Eventos gravados da tarefa (vazio se o histórico estiver desligado).
 #[tauri::command]
 pub async fn task_history(ctx: State<'_, AppCtx>, id: TaskId) -> Result<Vec<AgentEvent>, String> {

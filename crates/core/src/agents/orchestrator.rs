@@ -788,6 +788,29 @@ impl Orchestrator {
     /// Envia uma nova mensagem na mesma sessão da tarefa (novo turno no mesmo
     /// diretório de trabalho). Os eventos são anexados à mesma tarefa.
     pub fn reply(&self, id: TaskId, message: &str) -> Result<(), OrchestratorError> {
+        self.reply_as(id, message, None)
+    }
+
+    /// Como [`Orchestrator::reply`], mas o turno nasce de um cartão de pergunta:
+    /// o agente recebe `message` igual, e o histórico guarda um
+    /// [`AgentEvent::AskAnswered`] no lugar do `User`. Assim a escolha não vira
+    /// um balão de fala na conversa — ela volta para o cartão que a pediu.
+    pub fn reply_answering(
+        &self,
+        id: TaskId,
+        message: &str,
+        picked: Vec<Vec<String>>,
+        extra: Vec<String>,
+    ) -> Result<(), OrchestratorError> {
+        self.reply_as(id, message, Some((picked, extra)))
+    }
+
+    fn reply_as(
+        &self,
+        id: TaskId,
+        message: &str,
+        answer: Option<(Vec<Vec<String>>, Vec<String>)>,
+    ) -> Result<(), OrchestratorError> {
         let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
         match t.state {
             ref s if s.is_active() => return Err(OrchestratorError::Busy),
@@ -810,7 +833,15 @@ impl Orchestrator {
         let before = if t.handoff { self.history(id) } else { Vec::new() };
         // Pausa desde a última atividade, medida antes de gravar a mensagem nova.
         let idle = self.idle_secs(id);
-        self.record(id, &t, 0, AgentEvent::User(message.into()));
+        self.record(
+            id,
+            &t,
+            0,
+            match answer {
+                Some((picked, extra)) => AgentEvent::AskAnswered { text: message.into(), picked, extra },
+                None => AgentEvent::User(message.into()),
+            },
+        );
         let cancel = self.new_cancel(id);
         self.set_state(id, TaskState::Queued);
 
@@ -3998,6 +4029,40 @@ mod tests {
         }
         assert!(got.iter().any(|t| t == prompt), "{got:?}");
         assert!(o.inner.cancels.lock().unwrap().is_empty(), "mapa de cancelamento não foi limpo");
+    }
+
+    /// Resposta vinda de um cartão: o agente recebe o mesmo texto de um `reply`
+    /// comum, mas o histórico guarda `AskAnswered` com as escolhas — e nenhum
+    /// `User`. É o que tira o balão de fala da conversa sem perder a resposta:
+    /// o cartão se remonta a partir daqui depois de recarregar.
+    #[tokio::test]
+    async fn resposta_de_cartao_nao_vira_fala_do_usuario() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = Orchestrator::with_db(
+            vec![Arc::new(Fake(script_args(&["SESSION:abc", "ok"])))],
+            Some(Db::open(&dir.path().join("h.db")).unwrap()),
+        );
+        let id = o.submit(dir.path(), "fake", "primeiro").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+
+        o.reply_answering(id, "Escopo: Publicar", vec![vec!["Publicar".into()]], vec![String::new()]).unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+
+        let hist = o.history(id);
+        // Só o pedido inicial é fala do usuário; a resposta do cartão não.
+        let falas: Vec<&str> = hist.iter().filter_map(|e| match e {
+            AgentEvent::User(t) => Some(t.as_str()),
+            _ => None,
+        }).collect();
+        assert_eq!(falas, ["primeiro"], "{hist:#?}");
+        let resposta = hist.iter().find_map(|e| match e {
+            AgentEvent::AskAnswered { text, picked, extra } => Some((text.clone(), picked.clone(), extra.clone())),
+            _ => None,
+        });
+        assert_eq!(
+            resposta,
+            Some(("Escopo: Publicar".into(), vec![vec!["Publicar".to_string()]], vec![String::new()]))
+        );
     }
 
     #[tokio::test]

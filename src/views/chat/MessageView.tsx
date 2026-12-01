@@ -263,6 +263,9 @@ export const MessageView = memo(function MessageView({
       const s = data as { id: string; ok: boolean };
       return <div className={`chat-line ${s.ok ? "dim" : "err"}`}>← subagente {s.ok ? "concluiu" : "falhou"}</div>;
     }
+    // Resposta de cartão: quem a mostra é o próprio cartão, não uma linha.
+    case "AskAnswered":
+      return null;
     case "SubagentDetached":
       return <div className="chat-line dim">← subagente seguiu em segundo plano</div>;
     case "Scoped": {

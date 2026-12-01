@@ -41,6 +41,12 @@ export function sessionTitle(prompt: string, max = 80): string {
 /** Item exibido num chat. */
 export type ChatEntry =
   | { type: "user"; text: string }
+  /**
+   * Resposta a um cartão de pergunta. Abre um turno como o `user`, mas não
+   * desenha balão nenhum: quem mostra a resposta é o cartão logo acima, que
+   * acha esta entrada e marca as opções escolhidas.
+   */
+  | { type: "answer"; text: string; picked: string[][]; extra: string[] }
   | { type: "text"; text: string }
   /** `result` chega depois (ToolResult); null = ainda sem saída (rodando, ou histórico antigo). */
   | { type: "tool"; name: string; input: unknown; result: { ok: boolean; output: string } | null }
@@ -133,7 +139,12 @@ export function chatEntries(events: AgentEvent[], owner: string | null): ChatEnt
       continue;
     }
     // Um turno novo descarta saídas que nunca vieram (turno interrompido).
-    if ("User" in event) pending.length = 0;
+    // A resposta de um cartão abre turno igual, então limpa igual.
+    if ("User" in event || "AskAnswered" in event) pending.length = 0;
+    if ("AskAnswered" in event) {
+      out.push({ type: "answer", ...event.AskAnswered });
+      continue;
+    }
     if ("Denied" in event) {
       out.push({ type: "denied", ...event.Denied });
       continue;
@@ -377,6 +388,10 @@ export function splitTurns(entries: ChatEntry[]): Turn[] {
   const turns: Turn[] = [];
   for (const entry of entries) {
     if (entry.type === "user") turns.push({ user: entry.text, items: [] });
+    // Resposta de cartão: abre um turno como a fala do usuário (senão o que o
+    // agente responde depois ficaria colado no turno anterior), mas sem texto —
+    // ela não é um balão, e sim o cartão acima ficando preenchido.
+    else if (entry.type === "answer") turns.push({ user: null, items: [entry] });
     // A divisória de troca de agente fica entre os turnos, fora do agrupamento de passos.
     else if (entry.type === "switch") turns.push({ user: null, items: [entry] }, { user: null, items: [] });
     else {

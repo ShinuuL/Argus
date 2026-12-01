@@ -231,6 +231,11 @@ export type AgentEvent =
    */
   | { SubagentDetached: { id: string } }
   /**
+   * Resposta a um cartão de pergunta: entra no lugar do `User` daquele turno.
+   * `picked` são as opções por pergunta e `extra` o texto de "Outra".
+   */
+  | { AskAnswered: { text: string; picked: string[][]; extra: string[] } }
+  /**
    * Números que a CLI informa no fim do subagente `id` (antes do `SubagentEnd`).
    * `tokens` (claude: `totalTokens`) é o contexto da última chamada do subagente.
    */

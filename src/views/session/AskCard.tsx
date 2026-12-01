@@ -16,8 +16,14 @@ export interface AskCardProps {
   questions: AskQuestion[];
   /** A pergunta ainda espera resposta. */
   pending: boolean;
+  /**
+   * O que já foi respondido, vindo do histórico (`AskAnswered`). Com isto o
+   * cartão se mostra preenchido depois de recarregar — antes, quem guardava a
+   * escolha era o balão de fala do usuário, e ele saiu da conversa.
+   */
+  answered?: { picked: string[][]; extra: string[] };
   /** Envia a resposta; indefinido deixa o cartão só de leitura. */
-  onAnswer?: (text: string) => Promise<void> | void;
+  onAnswer?: (text: string, picked: string[][], extra: string[]) => Promise<void> | void;
   /**
    * Resposta ACP: leva as opções escolhidas (por pergunta) de volta ao
    * protocolo, sem transformar a escolha em nova mensagem do usuário.
@@ -28,21 +34,26 @@ export interface AskCardProps {
 /** Rótulo da aba: o título curto da CLI, ou "Pergunta N". */
 const tabLabel = (q: AskQuestion, i: number) => q.header ?? `Pergunta ${i + 1}`;
 
-export function AskCard({ questions, pending, onAnswer, onPick }: AskCardProps) {
-  const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
+export function AskCard({ questions, pending, answered, onAnswer, onPick }: AskCardProps) {
+  // O que veio do histórico manda: um cartão já respondido mostra a escolha
+  // gravada, não o rascunho de quem passou por ele depois.
+  const [picked, setPicked] = useState<string[][]>(() => questions.map((_, i) => answered?.picked[i] ?? []));
   /** Texto de "Outra" por pergunta; `null` = "Outra" desmarcada. */
-  const [other, setOther] = useState<(string | null)[]>(() => questions.map(() => null));
+  const [other, setOther] = useState<(string | null)[]>(() =>
+    questions.map((_, i) => (answered?.extra[i]?.trim() ? answered.extra[i] : null)),
+  );
   const [tab, setTab] = useState(0);
   const [folded, setFolded] = useState(false);
   const [sending, setSending] = useState(false);
-  const live = pending && (!!onAnswer || !!onPick);
+  // Respondido é respondido: nem o "ainda é o último turno" reabre o cartão.
+  const live = pending && !answered && (!!onAnswer || !!onPick);
   const otherInput = useRef<HTMLInputElement>(null);
 
   const q = questions[Math.min(tab, questions.length - 1)];
   const qi = questions.indexOf(q);
 
-  const answered = (i: number) => (picked[i]?.length ?? 0) > 0 || !!other[i]?.trim();
-  const done = questions.filter((_, i) => answered(i)).length;
+  const respondida = (i: number) => (picked[i]?.length ?? 0) > 0 || !!other[i]?.trim();
+  const done = questions.filter((_, i) => respondida(i)).length;
 
   /** Respostas com o texto de "Outra" junto das opções escolhidas. */
   const merged = questions.map((_, i) => {
@@ -52,7 +63,7 @@ export function AskCard({ questions, pending, onAnswer, onPick }: AskCardProps) 
   const text = answerText(questions, merged, "");
 
   const next = () => {
-    const after = questions.findIndex((_, i) => i > qi && !answered(i));
+    const after = questions.findIndex((_, i) => i > qi && !respondida(i));
     if (after >= 0) setTab(after);
   };
 
@@ -88,8 +99,9 @@ export function AskCard({ questions, pending, onAnswer, onPick }: AskCardProps) 
     if (sending || (!onPick && (!onAnswer || !text)) || (onPick && chosen.length === 0)) return;
     setSending(true);
     try {
-      if (onPick) await onPick(picked, other.map((o) => o?.trim() ?? ""));
-      else await onAnswer?.(text);
+      const extras = other.map((o) => o?.trim() ?? "");
+      if (onPick) await onPick(picked, extras);
+      else await onAnswer?.(text, picked, extras);
     } finally {
       setSending(false);
     }
@@ -127,13 +139,13 @@ export function AskCard({ questions, pending, onAnswer, onPick }: AskCardProps) 
                 type="button"
                 role="tab"
                 aria-selected={i === qi}
-                className={`ses-ask-tab${i === qi ? " on" : ""}${answered(i) ? " ok" : ""}`}
+                className={`ses-ask-tab${i === qi ? " on" : ""}${respondida(i) ? " ok" : ""}`}
                 onClick={() => {
                   setTab(i);
                   setFolded(false);
                 }}
               >
-                {answered(i) && <Icon name="check" size={11} />}
+                {respondida(i) && <Icon name="check" size={11} />}
                 {tabLabel(x, i)}
               </button>
             ))}
@@ -184,14 +196,15 @@ export function AskCard({ questions, pending, onAnswer, onPick }: AskCardProps) 
                   </button>
                 );
               })}
-              {live && (
+              {/* Respondido pelo "Outra": a linha fica, senão a resposta sumia. */}
+              {(live || otherOn) && (
                 <div className={`ses-ask-opt ses-ask-other${otherOn ? " on" : ""}`}>
                   <button
                     type="button"
                     role={q.multi ? "checkbox" : "radio"}
                     aria-checked={otherOn}
                     className="ses-ask-other-btn"
-                    disabled={sending}
+                    disabled={!live || sending}
                     onClick={toggleOther}
                   >
                     <span className={`ses-ask-mark${q.multi ? " box" : ""}`} aria-hidden="true">
@@ -206,7 +219,7 @@ export function AskCard({ questions, pending, onAnswer, onPick }: AskCardProps) 
                       value={other[qi] ?? ""}
                       placeholder="Escreva a sua resposta"
                       aria-label="Outra resposta"
-                      disabled={sending}
+                      disabled={!live || sending}
                       onChange={(e) => setOther((prev) => prev.map((o, i) => (i === qi ? e.target.value : o)))}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {

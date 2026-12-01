@@ -19,7 +19,7 @@ function lastTurn(events: AgentEvent[]): AgentEvent[] {
   let start = 0;
   for (let i = events.length - 1; i >= 0; i--) {
     const { owner, event } = unwrap(events[i]);
-    if (owner == null && "User" in event) {
+    if (owner == null && ("User" in event || "AskAnswered" in event)) {
       start = i + 1;
       break;
     }

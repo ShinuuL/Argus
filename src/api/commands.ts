@@ -364,6 +364,14 @@ export const taskAcpAnswer = (
 /** Responde ao agente: novo turno na mesma sessão da CLI. */
 export const taskReply = (id: TaskId, message: string): Promise<void> => invoke("task_reply", { id, message });
 
+/**
+ * Responde a partir de um cartão de pergunta. O agente recebe `message` igual
+ * ao `taskReply`; o que muda é o registro: as escolhas voltam para o cartão em
+ * vez de virarem um balão de fala do usuário.
+ */
+export const taskAnswerAsk = (id: TaskId, message: string, picked: string[][], extra: string[]): Promise<void> =>
+  invoke("task_answer_ask", { id, message, picked, extra });
+
 /** O caveman está instalado? */
 export const cavemanStatus = (): Promise<CavemanStatus> => invoke("caveman_status");
 

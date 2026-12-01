@@ -20,6 +20,7 @@ import {
   onTaskEvent,
   samePath,
   taskAcpAnswer,
+  taskAnswerAsk,
   totalTokens,
   variantOf,
   type Path,
@@ -866,7 +867,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     const parts: string[] = [];
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i];
-      if (e.type === "user") break;
+      if (e.type === "user" || e.type === "answer") break;
       if (e.type === "text") parts.unshift(e.text);
     }
     return toolCallAsText(parts.join("\n"));
@@ -1116,9 +1117,10 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
             checkpoints={current || closed ? undefined : checkpoints}
             onRestore={current || closed ? undefined : (n) => void restore(n)}
             onAnswer={
-              current || closed || noSession
+              current || closed || noSession || taskId == null
                 ? undefined
-                : (text) => send(text).catch((e) => setError(errorMessage(e)))
+                : (text, picked, extra) =>
+                    taskAnswerAsk(taskId, text, picked, extra).catch((e) => setError(errorMessage(e)))
             }
             onAcpAnswer={
               current || closed || taskId == null

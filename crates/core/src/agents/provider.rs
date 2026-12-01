@@ -100,6 +100,16 @@ pub enum AgentEvent {
     /// Saída de uma ferramenta comum (não de subagente). Vem na mesma ordem dos
     /// `ToolUse` do mesmo dono; `output` é cortado em [`TOOL_OUTPUT_MAX`] caracteres.
     ToolResult { ok: bool, output: String },
+    /// O usuário respondeu a um cartão de pergunta (claude `AskUserQuestion` ou
+    /// o bloco ```argus-ask). Entra no lugar do `User` daquele turno: o agente
+    /// recebe `text` normalmente, mas na conversa isso não é fala do usuário —
+    /// é o cartão logo acima ficando preenchido.
+    ///
+    /// `picked` traz as opções escolhidas por pergunta, na ordem das perguntas,
+    /// e `extra` o texto de "Outra" (vazio onde não houve). Guardar as escolhas,
+    /// e não só o texto enviado, é o que permite o cartão se mostrar respondido
+    /// depois de recarregar — remontá-las a partir do texto seria adivinhação.
+    AskAnswered { text: String, picked: Vec<Vec<String>>, extra: Vec<String> },
     /// O usuário respondeu a uma pergunta ACP (`request` é o id do pedido).
     /// Não é saída de ferramenta: só fecha o cartão correspondente, no histórico
     /// e ao vivo, para ele não voltar a ficar clicável depois de recarregar.
@@ -379,6 +389,7 @@ impl AgentEvent {
             AgentEvent::Thinking(_) => "Thinking",
             AgentEvent::ToolResult { .. } => "ToolResult",
             AgentEvent::AcpAnswered { .. } => "AcpAnswered",
+            AgentEvent::AskAnswered { .. } => "AskAnswered",
             AgentEvent::Result { .. } => "Result",
             AgentEvent::Usage(_) => "Usage",
             AgentEvent::Raw(_) => "Raw",
