@@ -1,6 +1,6 @@
 # Argus — Estado atual e próximos passos
 
-_Atualizado em 2026-11-26. Base: 2026-11-14, depois da migração da interface de Dioxus para Tauri 2, do redesenho do layout (chat no centro, temas) e de uma rodada de validação na janela com tarefas reais._
+_Atualizado em 2026-11-30 (três propostas novas: Enxame, selecionar componentes na tela e prévia ao vivo do frontend — ver os índices logo abaixo de "Ação em larga escala"). Base: 2026-11-14, depois da migração da interface de Dioxus para Tauri 2, do redesenho do layout (chat no centro, temas) e de uma rodada de validação na janela com tarefas reais._
 
 O Argus é uma IDE desktop que gerencia vários projetos de uma pasta raiz e orquestra agentes de IA (Claude Code, OpenCode, Codex e Gemini). A lógica fica em Rust (`argus-core`); a interface é React + TypeScript dentro de uma janela Tauri 2. Os agentes usam o login das próprias CLIs oficiais; a IDE nunca lê nem guarda tokens.
 
@@ -219,6 +219,217 @@ Também foi criado `AGENTS.md` na raiz do Argus, no formato usado pelo Claude
 (regras de escopo, gates, arquitetura, armadilhas e validação no aparelho). O
 padrão de ponteiro é `CLAUDE.md` com `@AGENTS.md`; não foi criado um `CLAUDE.md`
 porque o pedido cobria só o `AGENTS.md`.
+
+## Enxame — a nossa versão do Swarm do Google (proposto em 2026-11-30)
+
+Referência lida: [antigravity.google/docs/swarm](https://antigravity.google/docs/swarm/), em preview.
+O pedido do usuário foi explícito: **pegar só as partes positivas** e integrar ao
+orquestrador que já existe, não copiar o produto.
+
+### O que o Swarm faz, e o que disso vale
+
+Um **coordenador** divide a tarefa em pedaços que não colidem, cria um **worker
+nomeado** por pedaço (`@parser`, `@api-tests`, `@docs`), um **verificador** a
+cada 2–4 workers, e todos conversam num **mural compartilhado** por menções
+(`@nome`, `@grupo`, `@all`) — sem mensagem privada, para a conversa do time
+ficar inteira e em ordem num lugar só. Worker ocioso dorme **gastando zero
+token** e acorda quando é mencionado. A interface tem três abas: **Board** (o
+feed), **Members** (o elenco por estado) e **Graph** (diagrama de quem
+mencionou quem, com replay).
+
+| Peça do Swarm | Vale para o Argus? | Por quê |
+|---|---|---|
+| Mural único, sem mensagem privada | **Sim, é a melhor ideia** | Já temos `crates/core/src/mural.rs`, que é meio caminho — ver abaixo |
+| Worker ocioso gastando zero token | **Sim** | Hoje um subagente nosso ou está no turno ou acabou; não existe "dormindo" |
+| Verificador em modelo diferente | **Sim** | Auditoria independente é barata e pega o erro plausível |
+| Dono de arquivo declarado antes de começar | **Sim** | É exatamente o furo que o mural remenda depois do fato |
+| Brief público no começo | **Sim**, barato | Uma mensagem por worker, e a tela toda passa a ter contexto |
+| Aba Graph com replay | **Não agora** | Bonito, caro, e o item 10 ("Mapa de agentes") já cobre o essencial |
+| Workers nomeados pelo coordenador em tempo de execução | **Com ressalva** | Nome gerado por modelo vira `@worker2`; ver "O que recusamos" |
+| Monitor dormente que acorda no impasse | **Não** | É remendo para o coordenador não perceber que travou; preferimos o impasse aparecer na tela |
+
+### O que já temos, e que muda o desenho
+
+Isto não é um começo do zero, e é por isso que a proposta cabe:
+
+- **`crates/core/src/mural.rs` já é um mural**, só que de *arquivos* e não de
+  *mensagens*: cada `ToolUse` que toca arquivo vira uma `Claim` (tarefa,
+  subagente, caminho, leu ou escreveu, quando), com validade de 15 minutos; o
+  aviso volta colado antes do pedido do turno seguinte e pela tela, no evento
+  `Mural`. O comentário no topo do arquivo já diz a filosofia: *"anotação é
+  lembrete, não tranca"*.
+- **Subagentes já existem de verdade**: `SubagentStart`/`SubagentEnd`,
+  `subagents_of`, `subagent_history`, eventos `Scoped` persistidos por
+  subagente e a árvore no painel direito.
+- **Isolamento já existe**: `crates/core/src/isolation.rs` e os worktrees em
+  `.argus-worktrees/` — é o "working copy" do Swarm, pronto.
+- **Troca de agente com resumo** (`handoff.rs`) e **`loop_guard.rs`** já estão
+  no lugar onde a recursão entre agentes seria um problema.
+
+**A síntese, em uma frase:** o Swarm tem o mural de mensagens e nos falta; nós
+temos o mural de arquivos e falta a eles. **Enxame é um mural só, com as duas
+coisas** — quem está falando e quem está mexendo em quê, na mesma linha do
+tempo.
+
+### Desenho proposto
+
+**Fase 1 — o mural vira mural de verdade** (`mural.rs`, sem tocar em CLI)
+
+- [ ] `Recado { de, para: Vec<Alvo>, texto, at }` ao lado de `Claim`, no mesmo
+      módulo e na mesma linha do tempo. `Alvo` é `Agente(String)`, `Grupo` ou
+      `Todos`. Sem mensagem privada, pela mesma razão do Swarm: conversa
+      partida não dá para auditar.
+- [ ] O aviso de início de turno (`Mural::aviso`) passa a carregar os recados
+      endereçados àquele agente desde o último turno dele, junto das `Claim`
+      que já carrega. **É assim que um agente "ouve" o outro sem a CLI
+      cooperar** — o mesmo truque que já funciona para arquivos.
+- [ ] Ferramenta `mural_postar(para, texto)` exposta por MCP (aproveitando a
+      seção "Argus como servidor MCP" acima, que já prevê a rota `/mcp` em
+      `remote.rs`). Sem isso o agente só lê o mural; com isso ele responde.
+
+**Fase 2 — dono declarado antes, não depois**
+
+- [ ] `Brief { agente, arquivos: Vec<Glob>, criterio_de_pronto: String }`
+      postado no mural quando o subagente começa. O `mural.rs` passa a saber
+      distinguir **colisão prevista** (dois briefs com o mesmo glob — erro do
+      coordenador, avisa na hora de dividir) de **colisão de fato** (o que ele
+      já detecta hoje, tarde demais).
+- [ ] Conflito de brief é o único caso em que o Argus **recusa** dividir:
+      é barato recusar antes e caro desfazer depois.
+
+**Fase 3 — estados e custo**
+
+- [ ] Estado `Dormindo` para subagente: processo da CLI encerrado, contexto
+      guardado, acorda com `--resume` quando for mencionado. **Este é o item
+      de maior retorno da lista inteira** — a doc do Swarm avisa que *"a swarm
+      usa quota muito mais rápido do que uma conversa só"*, e nós temos
+      Métricas para provar quanto. Um enxame de seis agentes que não dormem é
+      seis conversas abertas queimando cache.
+- [ ] Verificador com modelo próprio na pílula (já temos troca de modelo por
+      conversa; falta por subagente).
+
+**Fase 4 — tela**
+
+- [ ] Área "Enxame" ou aba no painel direito, com **Mural** (feed) e **Elenco**
+      (quem está ativo, dormindo, morto, e quanto cada um gastou). O Graph fica
+      para o item 10, que já é isso.
+
+### O que recusamos de propósito
+
+- **Nome inventado pelo modelo.** O nome do worker tem que sair do pedaço de
+  trabalho (`@git-area`, `@mural-core`), não da criatividade do coordenador no
+  meio do turno. Nome instável quebra menção, e menção é o que acorda o agente.
+- **Coordenador que só coordena.** No Swarm o coordenador não executa. Para
+  tarefa pequena isso é um agente inteiro de overhead; o nosso divide **e**
+  trabalha, e só vira coordenador puro acima de N pedaços (N a medir).
+- **Preview sem freio de custo.** Enxame fica atrás de um aviso de custo, como
+  o modo Isolado já fica atrás do aviso de arquivos de fora.
+
+### Riscos conhecidos antes de escrever código
+
+1. **Quota.** É o risco que a própria doc do Swarm levanta. Medir com as
+   Métricas que já temos antes de liberar sem aviso.
+2. **Recursão.** Um agente do Argus postando no mural do Argus pelo MCP do
+   Argus. O `loop_guard.rs` foi feito para outro problema — conferir antes, e
+   não depois, como já está anotado na seção do MCP.
+3. **O mural crescer.** `VALIDADE_SECS` de 15 minutos serve para `Claim`;
+   recado expirar seria perder a conversa. Precisa de política própria.
+
+## Selecionar componentes na tela (proposto em 2026-11-30)
+
+Pedido do usuário: *"selecionar componentes na tela para que eu possa
+selecionar eles e poder pontuar exatamente o que quero mudar"*.
+
+O problema real é de endereçamento. Hoje, para pedir uma mudança visual, o
+usuário descreve com palavras ("o chip de status da terceira coluna") e o
+agente procura; os dois erram, e o custo é uma rodada inteira. Apontar resolve
+isso de um jeito que nenhuma descrição resolve.
+
+**A peça central já existe e não precisa ser inventada:** `src/dev/ponte.ts`
+age *de dentro* da página porque o WebView2 ignora clique sintético do Win32, e
+já sabe achar elemento, ler o visível e devolver estrutura. Selecionar é a
+mesma mecânica com o sentido invertido — em vez de o script clicar por fora, o
+usuário clica e o script conta o que foi clicado.
+
+**Desenho:**
+
+- [ ] Modo "apontar" (um botão na caixa de composição, ao lado de anexar e de
+      `@`): liga um overlay que realça o elemento sob o cursor e congela o
+      clique.
+- [ ] O clique vira uma **menção tipada** no pedido, do mesmo jeito que `@`
+      vira menção de arquivo hoje — não um texto solto. Algo como
+      `@tela:src/areas/git/index.tsx:idleCols`.
+- [ ] De elemento para código, em React 18, pelo fiber: `_debugSource` dá
+      arquivo, linha e coluna, e o `_debugOwner` dá o componente que o criou.
+      **Isto funciona porque estamos no React 18.3 com `@vitejs/plugin-react`**
+      — o `_debugSource` foi removido no React 19, então ou isto fica preso à
+      18, ou a travessia passa a usar o nome do componente mais um mapa gerado
+      no build. Decidir antes de escrever, não depois de quebrar.
+- [ ] O pedido leva junto, sem o usuário pedir: o seletor, o arquivo e a linha,
+      os tokens de tema efetivos no elemento (que é o que o agente precisa para
+      não inventar hex, já que `tokens.css` manda em tudo) e um recorte da
+      região.
+- [ ] Selecionar **vários** antes de enviar, porque "mude estes três chips"
+      é um pedido só e hoje viram três.
+
+**Vale para dois alvos diferentes, e isso é o ponto:** a própria janela do
+Argus (que é React e tem a ponte) e o **projeto do usuário** rodando no
+servidor de dev — que é o assunto da seção seguinte.
+
+## Ver o agente moldando o frontend ao vivo (proposto em 2026-11-30)
+
+Pedido do usuário: *"uma conexão com o figma ou outra ferramenta opensource
+para poder ver o agente editando e moldando o frontend em tempo real"*.
+
+### A parte que é quase de graça
+
+Metade disto já está montada e ninguém ligou os fios:
+
+- `crates/core/src/runs.rs` detecta o comando de servidor de dev de cada
+  projeto e `procs.rs` sabe quando a porta responde;
+- a área Dispositivos já embute um aplicativo de fora num `iframe` com
+  legenda e "abrir fora" (`src/views/devices/index.tsx:161`), que é o padrão a
+  repetir;
+- o agente editando `.tsx` num projeto Vite já dispara HMR. **"Ver em tempo
+  real" é literalmente o HMR do projeto do usuário dentro de um painel do
+  Argus** — não precisa de protocolo novo.
+
+- [ ] Aba "Prévia" no painel direito: o `iframe` do servidor de dev do projeto
+      ativo, com a legenda honesta ("é o seu app, servido pelo seu Vite") e o
+      botão de abrir no navegador.
+- [ ] O modo "apontar" da seção anterior vale dentro dessa prévia. Aí o ciclo
+      fecha: o usuário aponta no app dele, o agente edita, o HMR repinta, o
+      usuário aponta de novo. Ressalva de implementação: `iframe` de outra
+      origem não deixa ler o DOM — o overlay tem que ser injetado **no projeto
+      do usuário**, por um plugin Vite de desenvolvimento que o Argus oferece
+      instalar, conversando por `postMessage`. Não dá para fazer por fora.
+
+### Figma: por que não, e o que no lugar
+
+- A API do Figma exige **token pessoal**, e a decisão fixa deste projeto é que
+  o Argus não lê nem guarda token. O Figma também não tem CLI oficial que faça
+  o próprio login, que é a saída usada para `gh`, `gcloud`, `vercel` e
+  `firebase`. **Então Figma, pelo caminho de hoje, está fora** — e é melhor
+  dizer isso agora do que descobrir na metade.
+- Sobra um caminho honesto se o usuário quiser mesmo Figma: **plugin de Figma
+  que fala com o Argus**, invertendo quem guarda a credencial (o plugin roda
+  logado na sessão do usuário, e o Argus só recebe). Dá trabalho e depende de
+  publicar plugin.
+- **Alternativa opensource, que é o que o pedido admite:** o **Penpot**
+  (MPL-2.0, auto-hospedável, API própria) resolve o mesmo caso sem o problema
+  do token, porque a instância é do usuário. **Mas vale perguntar se é
+  necessário:** o fluxo "aponta → agente edita → HMR repinta" entrega *ver o
+  frontend sendo moldado ao vivo* sem design tool nenhuma, e a comparação com
+  o mockup nós já fazemos com `scripts/comparar-telas.mjs` (SSIM contra
+  baseline). Minha recomendação é fazer a prévia + apontar primeiro e só então
+  decidir se falta um Penpot no meio.
+
+### Pergunta em aberto, que muda o tamanho do trabalho
+
+O alvo principal é **a janela do Argus** (onde a ponte já existe, e o trabalho
+é de dias) ou **os projetos do usuário** (onde é preciso um plugin Vite
+distribuível, e o trabalho é de semanas)? As duas são possíveis; a ordem
+importa.
 
 ## Como rodar
 
