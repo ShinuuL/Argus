@@ -123,10 +123,6 @@ fn main() {
             agents::task_set_model,
             agents::task_set_title,
             agents::rate_limits,
-            // janelas de 5h calculadas pelo plugin usage-window do OpenCode
-            usage_window::usage_windows,
-            usage_window::usage_window_set_limit,
-            usage_window::usage_window_reset_samples,
             agents::mural_list,
             agents::notify_user,
             agents::mcp_list,

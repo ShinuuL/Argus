@@ -17,12 +17,10 @@ import {
   formatTokensPt,
   formatUsdPt,
   isTaskActive,
-  onTaskEvent,
   samePath,
   taskAcpAnswer,
   taskAnswerAsk,
   totalTokens,
-  variantOf,
   type Path,
   type AccessMode,
   type Effort,
@@ -41,8 +39,6 @@ import { AutoWorkBadge } from "@/views/autowork";
 import {
   Composer,
   DropZone,
-  repeatMessage,
-  RepeatDetector,
   RUN_FOR_REAL_PROMPT,
   splitPrompt,
   toolCallAsText,
@@ -67,7 +63,7 @@ import {
   type SubagentNode,
 } from "./events";
 import { ServerStoppedNotice } from "./ServerStoppedNotice";
-import { ACCESS_LABEL, AgentModelPill, BypassBadge, ComposerOptions, DirectHold, hasGaps, IsolationHold, useWorkModeInfo, WORK_MODE_LABEL } from "./pills";
+import { ACCESS_LABEL, AgentModelPill, BypassBadge, ComposerOptions, hasGaps, IsolationHold, useWorkModeInfo, WORK_MODE_LABEL } from "./pills";
 import { ContextMeter } from "./ContextMeter";
 import { UsagePill } from "@/views/chat/UsagePill";
 import { UsageRing } from "@/views/chat/UsageRing";
@@ -524,11 +520,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     }
   };
   /** Pedido segurado por um aviso, antes de ser enviado. */
-  const [hold, setHold] = useState<
-    | { kind: "isolation"; prompt: string; report: IsolationReport }
-    | { kind: "direct"; prompt: string; mode: WorkMode | null; others: TaskId[] }
-    | null
-  >(null);
+  const [hold, setHold] = useState<{ kind: "isolation"; prompt: string; report: IsolationReport } | null>(null);
   const [holdBusy, setHoldBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Aviso de sucesso (ex.: pasta de volta a um ponto de retorno). */
@@ -631,24 +623,6 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     if (active && taskId != null && unread) useApp.getState().markSeen(taskId);
   }, [active, taskId, unread]);
 
-  // Detecção de loop: cancela o turno quando o agente repete a mesma chamada (vale com a conversa aberta).
-  useEffect(() => {
-    if (taskId == null) return;
-    const detector = new RepeatDetector((tool, reason) => {
-      void api.taskCancel(taskId).catch(() => undefined);
-      setError(repeatMessage(tool, reason));
-    });
-    const off = onTaskEvent(taskId, (ev) => {
-      const { kind, data } = variantOf(ev);
-      if (kind === "User") detector.reset();
-      if (kind === "ToolUse") {
-        const t = data as { name: string; input: unknown };
-        detector.tool(t.name, t.input);
-      }
-    });
-    return () => void off.then((f) => f()).catch(() => undefined);
-  }, [taskId]);
-
   const selectSub = (id: string | null) => {
     if (taskId != null) useApp.getState().selectSubagent(taskId, id);
   };
@@ -671,25 +645,16 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     }
   };
 
-  /** Outras sessões rodando agora em "Direto na pasta" no mesmo projeto. */
-  const directBusy = (where: Path): TaskId[] =>
-    useApp
-      .getState()
-      .tasks.filter((t) => t.id !== taskId && t.mode === "Direct" && isTaskActive(t.state) && samePath(t.project, where))
-      .map((t) => t.id);
-
   /**
    * Envia: na conversa nova cria a tarefa e esta mesma aba vira a sessão dela.
-   * Antes, confere o que pode dar errado e segura o pedido num aviso (`hold`):
-   * no modo isolado, o que a cópia não teria; no direto, outra sessão na pasta.
+   * Antes, no modo isolado, segura o pedido num aviso (`hold`) com o que a
+   * cópia não teria. Duas sessões diretas na mesma pasta não seguram nada: o
+   * painel "Arquivos em uso" já conta quem está mexendo onde, e o aviso só
+   * atrapalhava quem queria mesmo as duas.
    */
-  const send = async (prompt: string, opts: { mode?: WorkMode; skipIsolation?: boolean; skipDirect?: boolean } = {}) => {
+  const send = async (prompt: string, opts: { mode?: WorkMode; skipIsolation?: boolean } = {}) => {
     setError(null);
     if (taskId != null) {
-      if (task?.mode === "Direct" && !opts.skipDirect) {
-        const others = directBusy(task.project);
-        if (others.length) return setHold({ kind: "direct", prompt, mode: null, others });
-      }
       await api.taskReply(taskId, prompt);
       void useApp.getState().refreshTasks();
       return;
@@ -701,10 +666,6 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
       const report = await api.isolationCheck(newProject, prompt).catch(() => null);
       if (report && hasGaps(report)) return setHold({ kind: "isolation", prompt, report });
     }
-    if (mode === "Direct" && !opts.skipDirect) {
-      const others = directBusy(newProject);
-      if (others.length) return setHold({ kind: "direct", prompt, mode, others });
-    }
     const id = await api.taskCreate(newProject, providerId, prompt, { model: newModel, mode, access: accessChoice });
     // O primeiro turno começa assim que a tarefa é criada: o esforço escolhido
     // vale a partir do segundo se a gravação chegar depois de ele começar.
@@ -714,7 +675,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   };
 
   /** Resolve o aviso: envia o pedido segurado com a escolha feita. */
-  const releaseHold = async (opts: { mode?: WorkMode; skipIsolation?: boolean; skipDirect?: boolean }) => {
+  const releaseHold = async (opts: { mode?: WorkMode; skipIsolation?: boolean }) => {
     if (!hold) return;
     const prompt = hold.prompt;
     setHoldBusy(true);
@@ -1237,14 +1198,6 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
                   busy={holdBusy}
                   onDirect={() => void releaseHold({ mode: "Direct" })}
                   onIsolated={() => void releaseHold({ mode: "Isolated", skipIsolation: true })}
-                  onCancel={cancelHold}
-                />
-              )}
-              {hold?.kind === "direct" && (
-                <DirectHold
-                  others={hold.others}
-                  busy={holdBusy}
-                  onGo={() => void releaseHold({ mode: hold.mode ?? undefined, skipDirect: true })}
                   onCancel={cancelHold}
                 />
               )}

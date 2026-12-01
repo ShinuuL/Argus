@@ -24,6 +24,8 @@ base64 = "0.23.1"
 sysinfo = "0.40.3"
 futures = "0.3.34"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Só para a janela de uso da conta: um GET autenticado, sem OpenSSL no sistema.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_System_Console"] }

@@ -183,13 +183,28 @@ Base: 9 dos 12 bloqueios estavam certos; o problema é o agente tentar antes do 
 
 ### 7.4 Janela de uso do Claude sem o plugin
 
-Resolvido por remoção em 2026-12-01: a estimativa local nunca funcionou, e a
-CLI do claude já manda o dado certo da conta (`rate_limit_event` →
-`AgentEvent::RateLimit`, `crates/core/src/agents/provider.rs:149`), persistido
-como `ratelimit.<provedor>.<janela>`.
+Fechado em 2026-12-01, em duas partes.
 
-- [x] `crates/core/src/usage_window.rs`, `src-tauri/src/commands/usage_window.rs`, os três comandos Tauri, `UsageWindowInfo` e os ajustes manuais saíram. `docs/LIMITES_JANELA_USO_OPENCODE.md` também.
-- [x] `UsageRing.tsx` mostra só as cotas da conta, sem selo de estimativa e sem ajuste de limite. O cartão "Janela do plano" das Métricas já lia `rate_limits`, então não mudou.
+**A estimativa saiu.** `crates/core/src/usage_window.rs`,
+`src-tauri/src/commands/usage_window.rs`, os três comandos Tauri,
+`UsageWindowInfo` e os ajustes manuais foram removidos, junto com
+`docs/LIMITES_JANELA_USO_OPENCODE.md`. Contar tokens por fora nunca bateu com a
+cota real.
+
+**A cota real entrou.** O `rate_limit_event` do modo `-p` não dava conta: a CLI
+só manda `utilization` depois de passar de 90% (`surpassedThreshold: 0.9`), e
+nos turnos normais o evento vem sem percentual. O endereço que a interface
+interativa usa no `/usage` é `GET /api/oauth/usage` (achado nas rotas do binário
+2.1.220), autenticado pelo token OAuth que a CLI guarda. Agora:
+
+- [x] `crates/core/src/account_usage.rs`: lê o token só em memória, busca as janelas e converte as duas unidades que divergem (`utilization` vem de 0 a 100, `resets_at` vem em texto ISO). Cache de 20 s. Endpoint privado e não documentado: toda falha devolve lista vazia e cai na fonte antiga, nunca em erro de tela.
+- [x] O comando `rate_limits` junta as duas fontes, a da conta substituindo a janela de mesmo nome.
+- [x] `manter_utilization()` no orquestrador: evento sem percentual não apaga mais o último valor bom **do mesmo ciclo**. Ciclo novo começa do zero.
+- [x] `UsageRing.tsx` mostra só cota real, sem selo de estimativa e sem ajuste de limite.
+
+O token nunca é gravado, registrado em log nem incluído em mensagem de erro
+(`without_url()` nos erros do cliente). Renovar token é trabalho da CLI: token
+vencido é descartado e a bolinha cai na fonte antiga.
 
 ### 7.5 Vindos dos prints (confirmar escopo antes de fazer)
 

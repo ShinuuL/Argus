@@ -295,6 +295,28 @@ where
     live_rate_limit_rows(rows, now).into_iter().map(|(_, v)| v).collect()
 }
 
+/// Qual `utilization` guardar quando um `rate_limit_event` chega.
+///
+/// A CLI do claude só manda o número depois de passar de 90%: nos turnos
+/// normais o evento vem sem ele. Guardar esse `null` por cima apagava o último
+/// valor bom, e a bolinha, que descarta janela sem percentual, voltava a ficar
+/// vazia no turno seguinte ao aviso de 99%.
+///
+/// O valor antigo só sobrevive **dentro do mesmo ciclo** (mesmo `resets_at`).
+/// Ciclo novo começa do zero: repetir ali o percentual do anterior seria
+/// afirmar um consumo que ninguém mediu.
+fn manter_utilization(novo: Option<f64>, resets_at: Option<u64>, anterior: Option<&str>) -> Option<f64> {
+    if novo.is_some() {
+        return novo;
+    }
+    let v: serde_json::Value = serde_json::from_str(anterior?).ok()?;
+    let v = v.get("RateLimit").cloned().unwrap_or(v);
+    if v.get("resets_at").and_then(serde_json::Value::as_u64) != resets_at {
+        return None;
+    }
+    v.get("utilization").and_then(serde_json::Value::as_f64)
+}
+
 /// Como [`live_rate_limits`], mas devolvendo também o provedor que gravou cada
 /// janela (a primeira parte da chave depois de `ratelimit.`).
 pub fn live_rate_limit_rows<I>(rows: I, now: u64) -> Vec<(String, serde_json::Value)>
@@ -323,8 +345,7 @@ where
 
 /// Provedores cuja própria CLI já informou uma janela de uso **exibível**.
 ///
-/// Para esses a estimativa local (plugin `usage-window` ou o histórico do
-/// Argus) é ruído: a conta já disse a fração usada e a hora do reinício, e duas
+/// Para esses não cabe estimativa local: a conta já disse a fração usada e a hora do reinício, e duas
 /// barras para a mesma cota — uma certa e uma chutada — só confundem.
 ///
 /// Exibível quer dizer com `utilization` numérico. A CLI do claude manda
@@ -365,23 +386,33 @@ pub fn compact_reason(context: Option<u64>, limit: u64, idle_secs: Option<i64>) 
 pub enum Compactar {
     /// Compactar agora, pelo motivo dado.
     Agora(CompactReason),
-    /// Adiar para o próximo turno: há trabalho em segundo plano que a
-    /// compactação mataria, porque ela descarta o host e mata a árvore.
-    Adiar { motivo: CompactReason, tarefas: usize },
+    /// Adiar para o próximo turno: há trabalho vivo que a compactação mataria,
+    /// porque ela descarta o host e mata a árvore. `tarefas` conta o segundo
+    /// plano e `em_voo` as chamadas do turno principal sem resultado; pelo
+    /// menos um dos dois é maior que zero.
+    Adiar { motivo: CompactReason, tarefas: usize, em_voo: usize },
     Nao,
 }
 
-/// Junta os três fatores da decisão. Vive fora do fluxo do turno porque lá era
-/// um `if let` de três campos dentro de um `tokio::spawn`, impossível de testar
+/// Junta os fatores da decisão. Vive fora do fluxo do turno porque lá era um
+/// `if let` de vários campos dentro de um `tokio::spawn`, impossível de testar
 /// sem subir CLI — e justamente o caso que importa (adiar com trabalho vivo)
 /// ficava sem teste. Nenhum log real tem compactação e tarefa de fundo juntas
-/// (27 logs com uma, 5 com a outra, interseção vazia em 2026-12-01), então este
-/// teste é a única prova que existe até alguém reproduzir na janela.
-pub fn decide_compactar(motivo: Option<CompactReason>, provedor: &str, segundo_plano: usize) -> Compactar {
-    match (motivo, provedor, segundo_plano) {
+/// (27 logs com uma, 5 com a outra, interseção vazia em 2026-12-01); o que os
+/// logs mostram é o outro caso, `em_voo`: a compactação de 10:51 de 01/12/2026
+/// pegou uma chamada do turno principal sem resultado.
+pub fn decide_compactar(
+    motivo: Option<CompactReason>,
+    provedor: &str,
+    segundo_plano: usize,
+    em_voo: usize,
+) -> Compactar {
+    match motivo {
         // Só o claude tem `/compact` no `-p`.
-        (Some(m), "claude", 0) => Compactar::Agora(m),
-        (Some(m), "claude", n) => Compactar::Adiar { motivo: m, tarefas: n },
+        Some(m) if provedor == "claude" => match (segundo_plano, em_voo) {
+            (0, 0) => Compactar::Agora(m),
+            (t, v) => Compactar::Adiar { motivo: m, tarefas: t, em_voo: v },
+        },
         _ => Compactar::Nao,
     }
 }
@@ -454,6 +485,13 @@ struct Inner {
     /// que a lista não traz). Matar a CLI com isto acima de zero é jogar fora
     /// trabalho que o usuário não sabe que estava andando.
     bg_live: Mutex<HashMap<TaskId, BackgroundWork>>,
+    /// Chamadas de ferramenta do turno principal ainda sem resultado, por
+    /// conversa. O `bg_live` não as enxerga: um `Bash` longo em primeiro plano
+    /// nunca entra na lista de segundo plano nem é subagente solto, e mesmo
+    /// assim morre quando a árvore da CLI é morta. Um turno pode acabar com
+    /// isto acima de zero (interrupção, ferramenta que não devolveu), e aí a
+    /// compactação do turno seguinte mataria o comando no meio.
+    tool_voo: Mutex<HashMap<TaskId, usize>>,
     tx: broadcast::Sender<OrchestratorEvent>,
     next_id: AtomicU64,
     db: Option<Arc<Db>>,
@@ -620,6 +658,7 @@ impl Orchestrator {
                 acp_asks: Mutex::new(HashMap::new()),
                 acp_keep: Mutex::new(std::collections::HashSet::new()),
                 bg_live: Mutex::new(HashMap::new()),
+                tool_voo: Mutex::new(HashMap::new()),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
@@ -931,13 +970,20 @@ impl Orchestrator {
             // para o turno (e cada ferramenta dele) não reler/regravar o histórico
             // inteiro. Só o claude tem `/compact` no `-p`.
             if let (Some(sid), false) = (session.as_deref(), t.handoff) {
-                // Trabalho em segundo plano de pé: a compactação descarta o host
-                // e mataria a árvore. Fica para o próximo turno — o caso comum
-                // (deixar um job longo rodando e voltar no dia seguinte) caía
-                // justamente aqui, no gatilho de conversa parada.
-                let decisao = decide_compactar(this.needs_compact(id, idle), prov.id(), this.background_live(id));
-                if let Compactar::Adiar { motivo, tarefas } = decisao {
-                    tracing::info!(task = id, tarefas, motivo = motivo.id(), "compact adiado: trabalho em segundo plano");
+                // Trabalho vivo de pé: a compactação descarta o host e mataria a
+                // árvore. Fica para o próximo turno — o caso comum (deixar um
+                // job longo rodando e voltar no dia seguinte) caía justamente
+                // aqui, no gatilho de conversa parada. Vale para o segundo plano
+                // e para a chamada de ferramenta do turno principal que ficou
+                // sem resultado, que a lista de segundo plano nunca vê.
+                let decisao = decide_compactar(
+                    this.needs_compact(id, idle),
+                    prov.id(),
+                    this.background_live(id),
+                    this.tool_in_flight(id),
+                );
+                if let Compactar::Adiar { motivo, tarefas, em_voo } = decisao {
+                    tracing::info!(task = id, tarefas, em_voo, motivo = motivo.id(), "compact adiado: trabalho vivo");
                 }
                 if let Compactar::Agora(why) = decisao {
                     // `/compact` é um turno à parte e troca a sessão da CLI: um
@@ -1541,6 +1587,27 @@ impl Orchestrator {
                 let _ = self.inner.tx.send(OrchestratorEvent::Mural { claim, conflicts });
             }
         }
+        // Chamada em voo do turno principal: `ToolUse` abre, `ToolResult`
+        // fecha, `Result` zera. Só o agente principal conta — subagente que
+        // morre é o caso do `bg_live`, e um `Scoped` traz `subagent_id`.
+        if ev.subagent_id().is_none() {
+            match ev.inner() {
+                AgentEvent::ToolUse { .. } => {
+                    *self.inner.tool_voo.lock().unwrap().entry(id).or_default() += 1;
+                }
+                AgentEvent::ToolResult { .. } => {
+                    let mut m = self.inner.tool_voo.lock().unwrap();
+                    if let Some(n) = m.get_mut(&id) {
+                        *n = n.saturating_sub(1);
+                    }
+                }
+                // Fim do turno: o que não devolveu até aqui não devolve mais.
+                AgentEvent::Result { .. } => {
+                    self.inner.tool_voo.lock().unwrap().remove(&id);
+                }
+                _ => {}
+            }
+        }
         // Contagem do trabalho em segundo plano, antes de qualquer `return` dos
         // ramos abaixo. `BackgroundTasks` para aqui: não é histórico nem tela.
         match ev.inner() {
@@ -1588,13 +1655,15 @@ impl Orchestrator {
                 // Guarda só o conteúdo, não o invólucro `{"RateLimit": …}`: é
                 // neste formato que a interface lê os limites de volta.
                 if let Some(db) = &self.inner.db {
+                    let chave = rate_limit_key(&task.provider, window);
+                    let anterior = db.get_setting(&chave).ok().flatten();
                     let info = serde_json::json!({
                         "window": window,
-                        "utilization": utilization,
+                        "utilization": manter_utilization(*utilization, *resets_at, anterior.as_deref()),
                         "resets_at": resets_at,
                         "status": status,
                     });
-                    let _ = db.set_setting(&rate_limit_key(&task.provider, window), Some(&info.to_string()));
+                    let _ = db.set_setting(&chave, Some(&info.to_string()));
                 }
                 let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
                 return;
@@ -1679,17 +1748,31 @@ impl Orchestrator {
         self.inner.bg_live.lock().unwrap().get(&id).map_or(0, BackgroundWork::total)
     }
 
+    /// Quantas chamadas de ferramenta do turno principal estão sem resultado.
+    fn tool_in_flight(&self, id: TaskId) -> usize {
+        self.inner.tool_voo.lock().unwrap().get(&id).copied().unwrap_or(0)
+    }
+
     /// Zera a contagem da conversa e, se havia trabalho de pé, avisa no chat.
     /// Chamado por todo caminho que mata a árvore da CLI.
     fn warn_background_killed(&self, id: TaskId) {
         let live = self.inner.bg_live.lock().unwrap().remove(&id).map_or(0, |w| w.total());
-        if live == 0 {
+        let voo = self.inner.tool_voo.lock().unwrap().remove(&id).unwrap_or(0);
+        if live == 0 && voo == 0 {
             return;
         }
-        let plural = if live == 1 { "tarefa encerrada" } else { "tarefas encerradas" };
+        let mut partes = Vec::new();
+        if live > 0 {
+            let plural = if live == 1 { "tarefa encerrada" } else { "tarefas encerradas" };
+            partes.push(format!("{live} {plural} em segundo plano"));
+        }
+        if voo > 0 {
+            let plural = if voo == 1 { "chamada de ferramenta cortada" } else { "chamadas de ferramenta cortadas" };
+            partes.push(format!("{voo} {plural} no meio"));
+        }
         let ev = AgentEvent::Notice {
             level: "warn".into(),
-            text: format!("{live} {plural} em segundo plano junto com o processo do agente"),
+            text: format!("{} junto com o processo do agente", partes.join(" e ")),
         };
         // Vai ao histórico, não só à tela. O descarte costuma acontecer *entre*
         // turnos (compactação, troca de opções, cancelamento sem ack), quando
@@ -4792,17 +4875,40 @@ mod tests {
     fn compact_adia_com_trabalho_em_segundo_plano() {
         use CompactReason::{Idle, Size};
         // Sem trabalho de pé, compacta pelos dois motivos.
-        assert_eq!(decide_compactar(Some(Idle), "claude", 0), Compactar::Agora(Idle));
-        assert_eq!(decide_compactar(Some(Size), "claude", 0), Compactar::Agora(Size));
+        assert_eq!(decide_compactar(Some(Idle), "claude", 0, 0), Compactar::Agora(Idle));
+        assert_eq!(decide_compactar(Some(Size), "claude", 0, 0), Compactar::Agora(Size));
         // Uma tarefa viva já adia, e o motivo sobrevive para o log.
-        assert_eq!(decide_compactar(Some(Idle), "claude", 1), Compactar::Adiar { motivo: Idle, tarefas: 1 });
-        assert_eq!(decide_compactar(Some(Size), "claude", 4), Compactar::Adiar { motivo: Size, tarefas: 4 });
+        assert_eq!(decide_compactar(Some(Idle), "claude", 1, 0), Compactar::Adiar { motivo: Idle, tarefas: 1, em_voo: 0 });
+        assert_eq!(decide_compactar(Some(Size), "claude", 4, 0), Compactar::Adiar { motivo: Size, tarefas: 4, em_voo: 0 });
+        // Uma chamada do turno principal sem resultado adia sozinha: é o caso
+        // dos logs de 01/12/2026, que o contador de segundo plano não via.
+        assert_eq!(decide_compactar(Some(Idle), "claude", 0, 1), Compactar::Adiar { motivo: Idle, tarefas: 0, em_voo: 1 });
+        assert_eq!(decide_compactar(Some(Size), "claude", 2, 3), Compactar::Adiar { motivo: Size, tarefas: 2, em_voo: 3 });
         // Sem motivo não há o que adiar: trabalho vivo sozinho não decide nada.
-        assert_eq!(decide_compactar(None, "claude", 3), Compactar::Nao);
+        assert_eq!(decide_compactar(None, "claude", 3, 2), Compactar::Nao);
         // Fora do claude não existe `/compact` no `-p`: nem compacta nem adia,
         // senão o log anunciaria um adiamento que nunca ia acontecer.
-        assert_eq!(decide_compactar(Some(Idle), "opencode", 0), Compactar::Nao);
-        assert_eq!(decide_compactar(Some(Idle), "opencode", 2), Compactar::Nao);
+        assert_eq!(decide_compactar(Some(Idle), "opencode", 0, 0), Compactar::Nao);
+        assert_eq!(decide_compactar(Some(Idle), "opencode", 2, 5), Compactar::Nao);
+    }
+
+    /// O evento sem `utilization` (turno normal, abaixo de 90%) não pode apagar
+    /// o último percentual do ciclo — era o que esvaziava a bolinha.
+    #[test]
+    fn evento_sem_percentual_nao_apaga_o_do_ciclo() {
+        let bom = r#"{"window":"five_hour","utilization":0.94,"resets_at":1796140200,"status":"allowed_warning"}"#;
+        // Mesmo ciclo, evento sem número: o 0.94 fica.
+        assert_eq!(manter_utilization(None, Some(1796140200), Some(bom)), Some(0.94));
+        // Número novo sempre manda, inclusive para baixo.
+        assert_eq!(manter_utilization(Some(0.97), Some(1796140200), Some(bom)), Some(0.97));
+        // Ciclo virou: começa do zero, sem herdar o consumo do anterior.
+        assert_eq!(manter_utilization(None, Some(1796158200), Some(bom)), None);
+        // Formato antigo, com o invólucro do evento, também é lido.
+        let velho = r#"{"RateLimit":{"window":"five_hour","utilization":0.5,"resets_at":1796140200,"status":"allowed"}}"#;
+        assert_eq!(manter_utilization(None, Some(1796140200), Some(velho)), Some(0.5));
+        // Sem nada guardado, ou com lixo, não inventa número.
+        assert_eq!(manter_utilization(None, Some(1796140200), None), None);
+        assert_eq!(manter_utilization(None, Some(1796140200), Some("nao e json")), None);
     }
 
     /// O que o popover de limites recebe: só janela informada e ciclo vivo, no

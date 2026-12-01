@@ -366,21 +366,7 @@ button.chat-pill:hover:not(:disabled), .chat-pill-select:hover { background: var
 .ur-bar i.warn { background: var(--warn); }
 .ur-bar i.err { background: var(--err); }
 .ur-note { margin: 0; color: var(--text-2); font-size: var(--fs-1); line-height: 1.4; }
-/* Janelas do plugin usage-window: mesmos tokens, com ajuste manual inline. */
-.ur-plugin { padding-top: 10px; border-top: 1px solid var(--border); }
 .ur-nocal { color: var(--text-2); font-size: var(--fs-1); }
-.ur-ctl { display: flex; flex-direction: column; gap: 6px; }
-.ur-detail { color: var(--text-2); font-size: var(--fs-1); line-height: 1.45; font-variant-numeric: tabular-nums; }
-.ur-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.ur-form label { display: flex; flex-direction: column; gap: 3px; color: var(--text-2); font-size: var(--fs-1); }
-.ur-form input { width: 100%; min-width: 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-2); }
-.ur-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-.ur-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.ur-actions button { padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-hover); color: var(--text); font: inherit; font-size: var(--fs-2); cursor: pointer; }
-.ur-actions button:hover { border-color: var(--accent); }
-.ur-actions button:disabled { opacity: 0.6; cursor: default; }
-.ur-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-.ur-err { margin: 0; color: var(--err); font-size: var(--fs-1); }
 
 /* Aviso de conversa cara (ContextAdvice). */
 .ctx-advice { align-items: center; }

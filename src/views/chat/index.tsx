@@ -21,7 +21,7 @@ export { buildPrompt, splitPrompt } from "./attachments";
 export type { AttachmentKind, ChatAttachment, SentAttachment } from "./attachments";
 export { LOCAL_COMMANDS } from "./slash";
 export type { LocalCommandName } from "./slash";
-export { RepeatDetector, repeatMessage, RUN_FOR_REAL_PROMPT, toolCallAsText } from "./toolcall";
+export { RUN_FOR_REAL_PROMPT, toolCallAsText } from "./toolcall";
 export { chatKey, draftIdFor, useChat } from "./store";
 
 // A fila de mensagens sai sozinha mesmo sem nenhuma caixa montada.

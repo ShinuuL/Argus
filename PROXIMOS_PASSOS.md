@@ -502,6 +502,15 @@ tempo.
 - [ ] Ninguém declara sozinho ainda: o `Brief` nasce de um agente chamando a
       ferramenta, não do orquestrador ao criar o subagente. Fechar isso é o
       mesmo nó do fim da Fase 1 — o prompt do subagente quem monta é a CLI.
+- [ ] **Por isso a Fase 2 não tem como ser conferida na janela ainda** (tentado
+      em 2026-12-01). Dentro do Argus Dev nada declara um `Brief`: a única porta
+      é a ferramenta MCP, que pede o servidor remoto ligado, e ligar o remoto na
+      validação é justamente o que não se faz (fica em `127.0.0.1`, sem Firewall
+      e sem Funnel). A Fase 2 está coberta por teste — `padroes_colidem`,
+      `casa_glob`, recusa com choque, `dono`, `encerrar_brief` — e pela rota
+      `/mcp` exercitada por TCP no `mcp_route_speaks_json_rpc`. A conferência na
+      janela só fecha quando o orquestrador declarar sozinho, ou quando houver
+      painel do Enxame (Fase 4).
 
 **Fase 3 — estados e custo**
 
@@ -971,7 +980,7 @@ Em aberto:
 - [ ] (2026-11-21) Cada `TextDelta` redesenhava a conversa inteira (um `setState` por token; `MessageView` era `memo` mas inerte, porque todo call site escreve `event={{ … }}` inline). Agora os deltas saem num `setState` por quadro (`requestAnimationFrame`), `MessageView` compara a variante do evento e `ToolRow`/`ThinkingRow` são `memo`. Falta medir com um turno longo de verdade.
 - [ ] (2026-11-21) Limites de uso do plano: o popover era meio inventado. Três defeitos. (a) O orquestrador gravava o evento inteiro (`{"RateLimit": …}`) e a interface esperava o conteúdo, então **nada guardado voltava** depois de reiniciar — só valia o evento ao vivo do turno. (b) `rate_limits` lia só `ratelimit.claude.*`, mas a chave gravada é `ratelimit.<provedor>.<janela>`. (c) A interface inventava as linhas `five_hour` e `seven_day` com "ainda não informado" quando a CLI não as informava, e mantinha a porcentagem de um ciclo já vencido. Agora grava só o conteúdo, lê todos os provedores, descarta janela com `resets_at` no passado e não inventa linha nenhuma. Falta ver com turnos reais do claude.
 
-- [ ] (2026-11-24) Janelas de 5 horas do plugin `usage-window` do OpenCode na bolinha de uso: leitura do `state.json`, cálculo do percentual e ajustes `set_limit`/`reset_samples` implementados em `crates/core/src/usage_window.rs`, comandos Tauri e `UsageRing.tsx`. Gates passaram (typecheck, 282 testes do core, `cargo check`, `teste:celular`, build e `node --check`). Falta ver na janela com turnos reais de modelo gratuito, inclusive a escrita no arquivo do plugin e a atualização a cada 30 s.
+- [x] (2026-12-01) Janelas de 5 horas do plugin `usage-window` do OpenCode: **removidas**. Nunca funcionaram na prática, e a cota real da conta já vem da própria CLI por `rate_limit_event`. Saíram `crates/core/src/usage_window.rs`, o comando Tauri, `UsageWindowInfo` e a metade estimada do `UsageRing.tsx`.
 
 - [ ] (2026-11-21) **Compactação sem aviso nenhum.** Quando a conversa passa do limite (ou ficou parada além da vida do cache), o Argus roda um turno `/compact` **antes** da mensagem. Esse turno pode levar minutos sem imprimir nada, e a tela ficava idêntica a uma CLI travada: "Trabalhando" parado e, desde a correção da pílula, ainda um "N min sem resposta" — um alarme falso, porque o silêncio estava explicado. Visto na gravação da janela de 2026-11-21 (183 mil → 11 mil tokens). Agora o orquestrador manda um `AgentEvent::Compacting { reason }` (só ao vivo, fora do histórico) antes do turno, e a pílula diz "Compactando a conversa · N min", em cor de "rodando" e não de aviso, com o motivo no tooltip (`size` ou `idle`) e o "Interromper". O fim vem do `Compacted`, com o `Result` como rede de segurança. Falta ver na janela.
 - [x] (2026-11-21) A linha solta **"(evento RateLimit)"** aparecia no meio da conversa (vista na gravação da janela): o limite de uso chega ao vivo, não é conversa e não tinha tratamento, então caía no ramo "evento desconhecido" do `Transcript`. Agora ele sai antes de entrar na lista (`useTaskEvents`), e `Session`/`Context`/`RateLimit`/`Compacting` são ignorados também no `chatEntries`.
@@ -1226,8 +1235,17 @@ máquina (30/11 19:04) e interrupção do usuário num agente travado (30/11 20:
 
 A proteção do segundo plano continua certa e vale manter: ela evita um jeito
 real de perder trabalho. Só não é a correção **destes** incidentes, e o texto
-acima dava a entender que era. **Fica aberto:** proteger a chamada de ferramenta
-em voo do turno principal quando a compactação automática descarta o host.
+acima dava a entender que era.
+
+**Fechado em 01/12/2026.** `Inner::tool_voo` conta as chamadas de ferramenta do
+turno principal sem `ToolResult` (`ToolUse` abre, `ToolResult` fecha, `Result`
+zera; só o agente principal, porque subagente já é caso do `bg_live`).
+`decide_compactar` ganhou o quarto fator `em_voo`, e qualquer um dos dois
+contadores acima de zero vira `Compactar::Adiar`. O aviso do descarte
+(`warn_background_killed`) agora junta as duas contagens numa frase só —
+"N tarefas encerradas em segundo plano e M chamadas de ferramenta cortadas no
+meio junto com o processo do agente" — e vai ao histórico, não só à tela.
+Coberto pelo teste `compact_adia_com_trabalho_em_segundo_plano`.
 
 Também há 4 subagentes em `subagents/` sem `finished` e 74 `task-notification`
 duplicadas (o log em dobro foi corrigido no commit `719a3f6`). O gatilho da
@@ -1278,6 +1296,14 @@ mata a árvore inteira (`orchestrator.rs`). Os caminhos que descartam:
       com o processo do agente". O descarte por troca de opções (`:2138`) não
       passa por `discard_host` — chama o aviso direto e grava o número na linha
       `host descartado: opcoes mudaram entre turnos`.
+- [x] **Conferido na janela do Argus Dev, com sessão de verdade (2026-12-01).**
+      Projeto AllSeenEye, `claude-opus-5[1m]`: turno 1 leu um arquivo, turno 2
+      abriu um comando com `run_in_background` (o log `claude-42-1796143428109.log`
+      traz um `background_tasks_changed` com `tasks: [{task_id:"bbn3qjzhr",
+      task_type:"local_bash"}]`), e aí a troca de modelo para Sonnet 5 forçou o
+      descarte por opções no turno 3. Na conversa apareceu, gravado no histórico:
+      **"1 tarefa encerrada em segundo plano junto com o processo do agente"**.
+      É o caminho real, de ponta a ponta — não o `HostFake` do teste.
 - [ ] Pedir **confirmação** na troca de modelo/esforço/acesso que for descartar
       o host com trabalho vivo. Não implementado: exige ida e volta à interface
       no meio do turno; por ora o usuário é avisado depois, não antes.

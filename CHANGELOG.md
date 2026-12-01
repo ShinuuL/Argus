@@ -22,9 +22,33 @@ mudança no formato dos dados salvos.
 - **Título próprio da sessão**, escrito pelo agente num modelo barato ao fim do
   primeiro turno, ou por você no menu da lista. Antes era a primeira frase do
   pedido, fixa para sempre.
-- **Janela de uso do claude vem da conta.** A CLI já manda a cota do plano
-  (`rate_limit_event`); o plugin `usage-window` ficou só para o opencode, e as
-  linhas calculadas por histórico ganharam o selo "estimativa".
+- **Janela de uso vem da conta, de verdade.** A bolinha do compositor lê
+  `GET /api/oauth/usage` — o mesmo endereço que o `/usage` da CLI interativa
+  usa —, autenticado pelo token OAuth que a própria CLI guarda. O
+  `rate_limit_event` do modo `-p` não dava conta sozinho: ele só informa
+  `utilization` depois de passar de 90%, e nos turnos normais vinha sem
+  percentual, apagando de quebra o último valor bom do ciclo. Agora o evento
+  sem número não apaga mais nada dentro do mesmo ciclo, e segue como fonte de
+  reserva. O endpoint é privado: qualquer falha cai na fonte antiga em silêncio,
+  nunca em erro de tela, e o token nunca é gravado nem registrado em log.
+- **A estimativa de uso por contagem de tokens saiu.** As janelas de 5 horas
+  calculadas pelo plugin `usage-window` do OpenCode e pela reconstrução do
+  histórico do Argus foram removidas, com os comandos de ajuste manual e limpeza
+  de amostras. Nunca bateram com a cota real; agora a bolinha só mostra número
+  que a conta confirmou.
+- **Repetir não encerra mais o turno, só avisa.** A trava de três chamadas
+  idênticas seguidas matava trabalho legítimo — reler um arquivo que outro
+  agente está reescrevendo, ou repetir um comando esperando o estado mudar.
+  Virou um aviso recolhido no histórico; quem decide parar é você, no
+  "Interromper".
+- **Duas conversas na mesma pasta não param mais nada.** O diálogo de
+  confirmação saiu: o painel "Arquivos em uso" já conta quem está mexendo onde.
+- **A compactação automática não corta mais trabalho vivo.** Ela descarta o
+  processo da CLI e mata a árvore junto. Agora é adiada para o próximo turno
+  quando há trabalho em segundo plano **ou** uma chamada de ferramenta do turno
+  principal sem resultado — esta última não aparecia em contador nenhum e foi o
+  que se perdeu no incidente de 01/12. Quando o descarte acontece mesmo assim, o
+  aviso diz quantas tarefas e quantas chamadas foram junto, no histórico.
 - **Atualização pelo gateway.** O app instalado pede o manifesto ao Worker do
   deploy-base, que só reescreve URLs — a chave de assinatura nunca sai da
   máquina. A release sai por `node scripts/publicar.mjs`; o CI só confere.

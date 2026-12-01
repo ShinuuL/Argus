@@ -302,22 +302,38 @@ pub async fn mural_list() -> Result<Vec<argus_core::mural::Claim>, String> {
     Ok(argus_core::mural::global().list(argus_core::mural::agora()))
 }
 
-/// Últimos limites de uso do plano informados pela CLI (um `RateLimit` por janela).
+/// Limites de uso do plano, da conta quando dá e do que a CLI contou quando não.
 ///
-/// Lê todos os provedores: quem grava usa `ratelimit.<provedor>.<janela>`, e
-/// fixar "claude" aqui deixava de fora qualquer outra CLI. Janela cujo horário
-/// de reinício já passou não volta: o valor guardado é de um ciclo vencido e
-/// mostrá-lo seria inventar um número.
+/// Duas fontes, nesta ordem de confiança:
+///
+/// 1. `GET /api/oauth/usage`, o mesmo endereço do `/usage` da interface
+///    interativa. Tem a fração de toda janela a qualquer hora.
+/// 2. O que o `rate_limit_event` gravou em `ratelimit.<provedor>.<janela>`.
+///    Lê todos os provedores — fixar "claude" deixava de fora qualquer outra
+///    CLI. Esta fonte só informa `utilization` acima de 90%, então sozinha ela
+///    deixa a bolinha vazia quase sempre.
+///
+/// A conta **substitui** a janela de mesmo nome em vez de somar: duas barras
+/// para a mesma cota, uma certa e uma defasada, só confundem. O que não vier da
+/// conta (outro provedor, janela que ela não devolveu) continua na lista.
+///
+/// Janela cujo horário de reinício já passou não volta: o valor guardado é de
+/// um ciclo vencido e mostrá-lo seria inventar um número.
 #[tauri::command]
 pub async fn rate_limits(ctx: State<'_, AppCtx>) -> Result<Vec<serde_json::Value>, String> {
-    let Some(db) = ctx.orch.db() else { return Ok(Vec::new()) };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let conta = argus_core::account_usage::fetch().await;
+    let Some(db) = ctx.orch.db() else { return Ok(conta) };
     // A seleção mora no core, ao lado de quem grava: o formato já se separou
     // duas vezes quando leitura e escrita ficaram em arquivos diferentes.
-    Ok(argus_core::agents::orchestrator::live_rate_limits(db.settings_by_prefix("ratelimit.").map_err(err)?, now))
+    let gravadas = argus_core::agents::orchestrator::live_rate_limits(db.settings_by_prefix("ratelimit.").map_err(err)?, now);
+    let nomes: Vec<&str> = conta.iter().filter_map(|w| w["window"].as_str()).collect();
+    let mut out = conta.clone();
+    out.extend(gravadas.into_iter().filter(|w| !w["window"].as_str().is_some_and(|n| nomes.contains(&n))));
+    Ok(out)
 }
 
 /// Servidores MCP da CLI do Claude (confere a saúde de cada um; leva alguns segundos).

@@ -763,35 +763,6 @@ export function IsolationHold(props: {
   );
 }
 
-/** Aviso antes de iniciar uma segunda sessão direto na mesma pasta. */
-export function DirectHold(props: { others: TaskId[]; busy: boolean; onGo(): void; onCancel(): void }) {
-  const { others, busy, onGo, onCancel } = props;
-  const list = others.map((id) => `#${id}`).join(", ");
-  return (
-    <div className="cv-hold" role="alertdialog" aria-label="Já há uma sessão direto nesta pasta">
-      <div className="cv-hold-head">
-        <Icon name="alert" size={15} />
-        <b>Já há outra sessão trabalhando direto nesta pasta</b>
-        <button type="button" className="cv-hold-x" title="Cancelar e voltar a editar o pedido" aria-label="Cancelar" onClick={onCancel}>
-          <Icon name="close" size={13} />
-        </button>
-      </div>
-      <p>
-        {others.length === 1 ? `A sessão ${list} está` : `As sessões ${list} estão`} rodando em "Direto na pasta" neste projeto. Dois
-        agentes na mesma pasta podem editar o mesmo arquivo ao mesmo tempo. O pedido ainda <b>não foi enviado</b>.
-      </p>
-      <div className="cv-hold-actions">
-        <button type="button" className="primary" disabled={busy} onClick={onGo}>
-          Iniciar mesmo assim
-        </button>
-        <button type="button" disabled={busy} onClick={onCancel}>
-          Cancelar
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /** Selo vermelho "Bypass": a conversa roda sem pedir aprovação (cabeçalho, aba e barra de status). */
 export function BypassBadge({ compact = false }: { compact?: boolean }) {
   return (

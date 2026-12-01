@@ -17,7 +17,6 @@ import { ensurePtyListeners, forgetPty } from "./events";
 const invoke = invokeDaGaleria(invokeReal);
 import type {
   RateLimitInfo,
-  UsageWindowInfo,
   MuralClaim,
   AccessMode,
   AgentEvent,
@@ -234,14 +233,6 @@ export interface Reminder {
  * mas aqui já chega desembrulhado.
  */
 export const rateLimits = (): Promise<RateLimitInfo[]> => invoke<RateLimitInfo[]>("rate_limits");
-
-/** Janelas de 5h ativas calculadas pelo plugin `usage-window` do OpenCode. */
-export const usageWindows = (): Promise<UsageWindowInfo[]> => invoke<UsageWindowInfo[]>("usage_windows");
-/** Limite manual de tokens e/ou requisições. `null` remove o valor manual. */
-export const usageWindowSetLimit = (key: string, tokens: number | null, requests: number | null): Promise<void> =>
-  invoke("usage_window_set_limit", { key, tokens, requests });
-/** Apaga as amostras e o limite manual de uma janela do plugin. */
-export const usageWindowResetSamples = (key: string): Promise<void> => invoke("usage_window_reset_samples", { key });
 
 /**
  * Mural de arquivos: quem está mexendo em quê agora.

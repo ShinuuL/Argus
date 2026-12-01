@@ -1,3 +1,4 @@
+pub mod account_usage;
 pub mod agentdefs;
 pub mod agentlog;
 pub mod agents;
@@ -30,6 +31,5 @@ pub mod schedules;
 pub mod tunnels;
 pub mod tailscale;
 pub mod usage;
-pub mod usage_window;
 pub mod vault_sync;
 pub mod workspace;
