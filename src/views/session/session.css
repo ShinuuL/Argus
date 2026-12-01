@@ -40,6 +40,13 @@
 .cv-ctx-alert.warn { background: var(--warn-bg); color: var(--warn); }
 .cv-ctx-alert.err { background: var(--err-bg); color: var(--err); }
 .cv-total { flex: none; white-space: nowrap; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; cursor: default; }
+/*
+ * CPU/memória/GPU é o texto mais longo e o menos importante da barra: some
+ * primeiro. Sem `flex: none` ele era o único item que encolhia e quebrava em
+ * quatro linhas, estourando os 38px do cabeçalho em tela estreita.
+ */
+.cv-head .srv-usage { flex: none; }
+@container (max-width: 900px) { .cv-head .srv-usage { display: none; } }
 /* Custo de hoje saiu da pílula e virou informação do cabeçalho. */
 .cv-head .chat-usage { flex: none; font-size: 11px; color: var(--text-2); white-space: nowrap; }
 @container (max-width: 800px) { .cv-head .chat-usage { display: none; } }
