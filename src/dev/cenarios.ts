@@ -16,7 +16,8 @@
  * o app continua vivo (janela, tema, ponte) mesmo com meia dúzia de comandos
  * fabricados.
  */
-import type { MetricsReport, Project, RootInfo, Schedule, ServerInfo, Task } from "@/api";
+import type { CommandSpec, MetricsReport, Project, ProjectChanged, ProjectStatus, RootInfo, Schedule, ServerInfo, Task } from "@/api";
+import type { Connection, RepoInfo } from "@/views/connections/api";
 import type { Area } from "@/store";
 import type { ThemeId } from "@/store/theme";
 
@@ -287,6 +288,72 @@ const CHEIO: Record<string, Resposta> = {
 };
 
 /**
+ * Status git dos seis projetos da raiz cheia.
+ *
+ * As idades são escolhidas para cobrir as três faixas da aba Inatividade, que é
+ * o que a foto precisa provar: `scripts` passa de um ano (vermelho),
+ * `app-mobile` e `loja-web` passam de trinta dias (amarelo), o resto é recente
+ * (verde). `app-mobile` tem alteração solta na pasta de propósito — parado há
+ * meses **com** trabalho não commitado é o caso que a aba existe para achar.
+ */
+const gitStatus = (branch: string, diasAtras: number, ahead: number, behind: number, alterados: number): ProjectStatus => ({
+  branch,
+  ahead,
+  behind,
+  changed_files: Array.from({ length: alterados }, (_, i) => [`src/arquivo-${i + 1}.ts`, "Modified" as const]),
+  last_commit: {
+    id: `c0ffee${diasAtras}`,
+    message: "Ajusta o cálculo do frete por faixa de CEP",
+    author: "Gabriel",
+    time: AGORA - 86_400 * diasAtras,
+  },
+});
+
+const STATUSES: ProjectChanged[] = [
+  { path: `${RAIZ}/loja-api`, status: gitStatus("main", 0, 2, 0, 3) },
+  { path: `${RAIZ}/loja-web`, status: gitStatus("feat/checkout", 41, 0, 5, 0) },
+  { path: `${RAIZ}/painel`, status: gitStatus("main", 4, 0, 0, 1) },
+  { path: `${RAIZ}/integracao-fiscal`, status: gitStatus("main", 12, 1, 0, 0) },
+  { path: `${RAIZ}/app-mobile`, status: gitStatus("main", 98, 0, 0, 7) },
+  { path: `${RAIZ}/scripts`, status: gitStatus("master", 420, 0, 0, 0) },
+];
+
+const cmd = (program: string, ...args: string[]): CommandSpec => ({ program, args, cwd: null, env: [] });
+
+const CONEXOES: Connection[] = [
+  { id: "gh", label: "GitHub", installed: true, logged_in: true, account: "ShinuuL", error: null, login: cmd("gh", "auth", "login") },
+  { id: "vercel", label: "Vercel", installed: true, logged_in: true, account: "shinuul", error: null, login: cmd("vercel", "login") },
+  { id: "gcloud", label: "Google Cloud", installed: true, logged_in: false, account: null, error: null, login: cmd("gcloud", "auth", "login") },
+  { id: "firebase", label: "Firebase", installed: false, logged_in: false, account: null, error: null, login: cmd("firebase", "login") },
+];
+
+/**
+ * O `gh` responde o mesmo repositório para todo projeto.
+ *
+ * É a limitação de fabricar por comando, não por argumento: `connections_repo`
+ * recebe o projeto, e o cenário não vê o argumento. Para as fotos de Git basta
+ * — o que está sendo provado é a tabela, não qual repositório é qual. Deixar
+ * sem fixture seria pior: aí a coluna GitHub viraria seis chips de "erro".
+ */
+const REPO: RepoInfo = {
+  name_with_owner: "ShinuuL/loja-api",
+  url: "https://github.com/ShinuuL/loja-api",
+  default_branch: "main",
+  pull_requests: [
+    { number: 142, title: "Frete por faixa de CEP" },
+    { number: 139, title: "Sobe o worker de preços para o cron novo" },
+  ],
+};
+
+/** Raiz cheia **com** git: é o que as abas de Git precisam para ter linha. */
+const CHEIO_GIT: Record<string, Resposta> = {
+  ...CHEIO,
+  monitor_statuses: { valor: STATUSES },
+  connections_status: { valor: CONEXOES },
+  connections_repo: { valor: REPO },
+};
+
+/**
  * Eventos calados em todo cenário (ver `Cenario.calar`).
  *
  * São os que empurram a realidade por cima do que foi fabricado. Ficam de fora
@@ -345,6 +412,14 @@ export const CENARIOS: Cenario[] = lista([
   { id: "conversas-vazio", rotulo: "Conversas · sem pasta raiz", area: "chat", respostas: VAZIO, esperar: ["Comece abrindo seus projetos", "Abrir pasta raiz"] },
   { id: "dispositivos-vazio", rotulo: "Dispositivos · sidecar parado", area: "devices", respostas: { ...VAZIO, devices_status: { valor: { ...MIRROR_NO_AR, url: null, pid: null } } }, esperar: ["Nenhum celular conectado por ADB", "Screen-Mirror"] },
   { id: "git-vazio", rotulo: "Git · vazio", area: "git", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum projeto com git na pasta raiz"] },
+  /*
+   * A foto abre em Repositórios (a aba padrão), e é de lá que ela prova a
+   * Inatividade: o contador da aba e a barra de status leem a mesma conta que
+   * a tabela da aba. A galeria não sabe trocar de aba — validar o número que
+   * sobe das fixtures (`app-mobile` 98 dias e `scripts` 420) é o que dá para
+   * cobrir sem inventar um clique no runner.
+   */
+  { id: "git-cheio", rotulo: "Git · repositórios e inatividade", area: "git", respostas: CHEIO_GIT, esperar: ["6 repositórios", "Inatividade", "2 parados há 30+ dias", "em dia"] },
   { id: "servidores-vazio", rotulo: "Servidores · vazio", area: "servers", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum servidor em execução"] },
   { id: "agendadas-vazio", rotulo: "Agendadas · vazio", area: "tasks", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhuma tarefa agendada"] },
   { id: "metricas-vazio", rotulo: "Métricas · sem histórico", area: "metrics", respostas: { ...VAZIO, metrics_report: { valor: { ...RELATORIO, has_db: false, days: [], projects: [], providers: [], models: [], total: linha("total", 0) } } }, esperar: ["Histórico desligado", "Nenhum uso registrado no período"] },

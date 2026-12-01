@@ -10,6 +10,9 @@
 .gt-action { display: flex; gap: 10px; align-items: center; }
 .gt-conns { display: grid; gap: 6px; }
 .gt-conn { display: flex; align-items: center; gap: 8px; }
+/* Linha de explicação acima de uma tabela ou dentro de um cartão. */
+.gt-hint { margin: 0 0 4px; max-width: 72ch; }
+.gt-err-in { margin: 0 0 6px; color: var(--err); }
 .gt-sb { height: 22px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11px; color: var(--text-2); flex: none; }
 .gt-err { padding: 6px 14px; color: var(--err); border-bottom: 1px solid var(--border); font-size: 12px; }
 
