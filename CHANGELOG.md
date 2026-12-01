@@ -7,6 +7,64 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
+## 0.1.6 (em preparo)
+
+Quatro pendências pedidas para esta versão, mais o que apareceu no caminho: a
+sessão ganha título próprio, a fila de sessões sai, a janela de uso do claude
+passa a vir da conta e a atualização passa pelo gateway. Depois disso, uma
+rodada em cima dos prints e dois defeitos achados nos logs de produção. Nenhuma
+mudança no formato dos dados salvos.
+
+- **Sem fila de sessões.** O semáforo de duas conversas simultâneas saiu: toda
+  conversa começa o turno na hora. `Queued` virou só o instante entre criar a
+  tarefa e o turno começar — e não se confunde mais com a fila do composer, que
+  continua existindo.
+- **Título próprio da sessão**, escrito pelo agente num modelo barato ao fim do
+  primeiro turno, ou por você no menu da lista. Antes era a primeira frase do
+  pedido, fixa para sempre.
+- **Janela de uso do claude vem da conta.** A CLI já manda a cota do plano
+  (`rate_limit_event`); o plugin `usage-window` ficou só para o opencode, e as
+  linhas calculadas por histórico ganharam o selo "estimativa".
+- **Atualização pelo gateway.** O app instalado pede o manifesto ao Worker do
+  deploy-base, que só reescreve URLs — a chave de assinatura nunca sai da
+  máquina. A release sai por `node scripts/publicar.mjs`; o CI só confere.
+- **Subagente em segundo plano deixa de ser "interrompido".** Quando a CLI solta
+  um subagente em segundo plano, o `tool_result` chega antes do fim dele. O
+  Argus não emitia evento nenhum nessa virada, então a tela via um subagente sem
+  fim — igual a um que tivesse morrido no meio — e o fim do turno rotulava os
+  dois de interrompido, o que levava a relançar trabalho que estava andando.
+- **A resposta de uma pergunta volta para o cartão.** A escolha ia ao agente
+  como mensagem comum, e era o balão de fala que guardava o que fora escolhido;
+  por isso o cartão dizia "já respondida" sem nada marcado. Agora o histórico
+  grava as escolhas, e o cartão se remonta preenchido depois de recarregar.
+- **A pergunta sem resposta continua clicável.** A regra era "está no último
+  turno": bastava escrever qualquer coisa na caixa para a pergunta fechar calada.
+  Quem fecha o cartão agora é a resposta.
+- **Resumir a resposta**, por conversa (Opções → Resposta do agente): o agente
+  termina o turno em até seis linhas, escrevendo para quem não acompanhou o
+  passo a passo. É instrução no pedido, não reescrita do texto pronto — não
+  custa chamada, não atrasa e não mexe em número nem em caminho de arquivo.
+- **Citação em bolha.** O "Responder" despejava `> …` no rascunho e um trecho
+  longo tomava a caixa inteira. Agora é uma bolha ao lado dos anexos, e só vira
+  markdown no envio.
+- **Barra única sobre o trecho marcado.** "Responder" e "Comprimir" se
+  posicionavam cada um por conta própria e saíam desalinhados, um por cima do
+  outro e por cima do texto marcado.
+- **Crase tripla no meio da frase não vira mais bloco de código.** O parser
+  partia em qualquer ocorrência de ` ``` `, inclusive dentro de um trecho em
+  `código`: citar o nome de um bloco numa frase fazia todo o resto da resposta
+  virar um bloco com destaque de sintaxe.
+- **Log do turno não é mais escrito em dobro.** Num turno de 6,6 MB, metade era
+  repetição: cada linha do stdout do host era gravada por quem lê o pipe e de
+  novo por quem consome o canal. Medido: 5.977 linhas, 2.853 pares idênticos.
+- **A saída das ferramentas do opencode volta para a conversa.** O `state.output`
+  só era lido quando a ferramenta era `task` (subagente); para `shell`, `read`,
+  `edit` e o resto era descartado. No banco: claude 1.993 chamadas para 1.896
+  saídas (95%), opencode 8.558 para 1.286 (15%).
+- **Dispositivos:** dá para recolher o painel da direita e deixar o espelho com
+  a largura toda.
+- **CPU/memória/GPU não estoura mais o cabeçalho** da conversa em tela estreita.
+
 ## 0.1.5 (2026-11-27)
 
 Correções do que acontece entre um turno e o outro: a CLI que fica viva, o
