@@ -325,31 +325,39 @@ pub async fn rate_limits(ctx: State<'_, AppCtx>) -> Result<Vec<serde_json::Value
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let conta = argus_core::account_usage::fetch().await;
-    let Some(db) = ctx.orch.db() else { return Ok(conta) };
+    use argus_core::account_usage as cota;
+    let Some(db) = ctx.orch.db() else { return Ok(cota::fetch().await) };
     /*
-     * A leitura da conta só vivia num cache de 20 s em memória, e falha não é
-     * guardada de propósito (para a próxima tentar de novo). O efeito colateral
-     * era a bolinha apagar sozinha: app reiniciado, token vencido ou rede fora
-     * devolviam lista vazia, e a fonte antiga quase nunca tem percentual (a CLI
-     * só manda acima de 90%). Agora a última leitura boa fica no banco e
-     * responde até chegar informação nova.
+     * O banco é o cache da cota, não a memória do processo.
+     *
+     * Antes: cache de 20 s por processo, e falha não é guardada de propósito
+     * (para a próxima tentar de novo). Duas janelas do Argus abertas viravam
+     * duas rodadas de requisição, o anel relê a cada 30 s e o cartão de
+     * Métricas chama junto — em 01/12/2026 o endpoint respondeu 429 com isso,
+     * e 429 caía no mesmo caminho silencioso de "sem dados": a bolinha apagava
+     * com o consumo intacto.
+     *
+     * Agora: leitura fresca no banco responde sem rede (e sem rótulo, porque é
+     * atual); leitura velha só vira requisição; e se a requisição falhar, a
+     * velha responde mesmo assim, marcada com a hora em que foi lida.
      */
-    let conta = if conta.is_empty() {
-        argus_core::account_usage::guardadas(
-            db.settings_by_prefix(argus_core::account_usage::GUARDADA_PREFIXO).map_err(err)?,
-            now,
-        )
+    let guardadas = cota::guardadas(db.settings_by_prefix(cota::GUARDADA_PREFIXO).map_err(err)?, now);
+    let conta = if cota::servem_como_atuais(&guardadas, now as i64) {
+        guardadas.iter().map(cota::sem_marca).collect()
     } else {
-        for w in &conta {
-            let Some(janela) = w["window"].as_str() else { continue };
-            let valor = argus_core::account_usage::com_leitura(w, now as i64);
-            let _ = db.set_setting(
-                &argus_core::account_usage::guardada_key(janela),
-                Some(&valor.to_string()),
-            );
+        let novo = cota::fetch().await;
+        if novo.is_empty() {
+            // Falha (429, rede, token vencido): o que está guardado continua
+            // valendo, com a marca de quando foi lido.
+            guardadas
+        } else {
+            for w in &novo {
+                let Some(janela) = w["window"].as_str() else { continue };
+                let valor = cota::com_leitura(w, now as i64);
+                let _ = db.set_setting(&cota::guardada_key(janela), Some(&valor.to_string()));
+            }
+            novo
         }
-        conta
     };
     // A seleção mora no core, ao lado de quem grava: o formato já se separou
     // duas vezes quando leitura e escrita ficaram em arquivos diferentes.

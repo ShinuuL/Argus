@@ -25,8 +25,18 @@ pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 /// Janelas que a bolinha sabe rotular, na ordem em que aparecem.
 const JANELAS: [&str; 4] = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"];
 
+/// Variável que reaponta o arquivo de credenciais. Existe para conferir o
+/// caminho de falha (token vencido, arquivo ausente) sem tocar no
+/// `~/.claude/.credentials.json` de verdade — mexer no `USERPROFILE` para isso
+/// arrastaria junto `agentdefs`, `deps` e a descoberta das CLIs, que leem a
+/// mesma variável.
+pub const CREDENTIALS_VAR: &str = "ARGUS_CLAUDE_CREDENTIALS";
+
 /// Caminho do arquivo de credenciais da CLI do Claude.
 fn credentials_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os(CREDENTIALS_VAR).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()) {
+        return Some(p);
+    }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(home).join(".claude").join(".credentials.json"))
 }
@@ -122,6 +132,45 @@ pub fn com_leitura(w: &Value, agora: i64) -> Value {
     let mut v = w.clone();
     if let Some(o) = v.as_object_mut() {
         o.insert("lido_em".into(), Value::from(agora));
+    }
+    v
+}
+
+/// Por quanto tempo uma leitura guardada serve **como atual**, sem rede e sem
+/// rótulo de "lido há".
+///
+/// O cache de 20 s em memória não dava conta por dois motivos medidos em
+/// 01/12/2026: ele é por processo (duas janelas do Argus abertas = duas rodadas
+/// de requisição) e o anel relê a cada 30 s, com o cartão de Métricas chamando
+/// junto. O endpoint respondeu **429** com isso. Como o banco é compartilhado
+/// pelas instâncias, guardar a leitura ali resolve as duas coisas: vira cache
+/// entre processos e piso de frescor.
+///
+/// Cinco minutos porque é cota de 5 horas e de 7 dias: o número não anda rápido
+/// o bastante para justificar uma requisição a cada meio minuto.
+pub const FRESCOR: i64 = 300;
+
+/// Idade da leitura em segundos, ou `None` se ela não disser quando foi lida.
+pub fn idade(w: &Value, agora: i64) -> Option<i64> {
+    Some(agora - w.get("lido_em").and_then(Value::as_i64)?)
+}
+
+/// Decide o que fazer sem tocar na rede: `Some` = as guardadas servem como
+/// atuais; `None` = está na hora de perguntar.
+///
+/// Exige que **todas** as janelas guardadas estejam frescas. Uma lista com
+/// metade atual e metade velha sairia com duas idades diferentes na mesma
+/// bolinha, e aí o rótulo não significa nada.
+pub fn servem_como_atuais(guardadas: &[Value], agora: i64) -> bool {
+    !guardadas.is_empty() && guardadas.iter().all(|w| idade(w, agora).is_some_and(|i| i >= 0 && i <= FRESCOR))
+}
+
+/// Tira o `lido_em` de uma leitura fresca: ela é apresentada como atual, sem
+/// rótulo. Leitura velha mantém a marca, porque aí a idade importa.
+pub fn sem_marca(w: &Value) -> Value {
+    let mut v = w.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("lido_em");
     }
     v
 }
@@ -329,6 +378,48 @@ mod tests {
         assert!(guardadas(linhas, 0).is_empty());
     }
 
+    /// Leitura fresca responde sem rede: é o que impede duas janelas do Argus
+    /// de consultarem o endpoint a cada 30 s e levarem 429.
+    #[test]
+    fn leitura_fresca_serve_como_atual_e_sai_sem_marca() {
+        let w = serde_json::json!({ "window": "five_hour", "utilization": 0.23, "resets_at": 9_999 });
+        let fresca = com_leitura(&w, 1_000);
+        assert!(servem_como_atuais(std::slice::from_ref(&fresca), 1_000 + FRESCOR));
+        // No limite ainda serve; um segundo depois, não.
+        assert!(!servem_como_atuais(std::slice::from_ref(&fresca), 1_001 + FRESCOR));
+        // Apresentada como atual, sem rótulo de "lido há".
+        assert!(sem_marca(&fresca).get("lido_em").is_none());
+        assert_eq!(sem_marca(&fresca)["utilization"], 0.23);
+    }
+
+    /// Meia lista fresca não serve: duas idades na mesma bolinha fazem o rótulo
+    /// não significar nada.
+    #[test]
+    fn lista_com_leitura_velha_manda_perguntar() {
+        let w = serde_json::json!({ "window": "five_hour", "utilization": 0.2, "resets_at": 9_999 });
+        let v = serde_json::json!({ "window": "seven_day", "utilization": 0.1, "resets_at": 9_999 });
+        let lista = vec![com_leitura(&w, 1_000), com_leitura(&v, 1)];
+        assert!(!servem_como_atuais(&lista, 1_000));
+        assert!(!servem_como_atuais(&[], 1_000), "lista vazia manda perguntar");
+    }
+
+    /// Relógio para trás (fuso, sincronização) não pode fazer uma leitura
+    /// passar por fresca para sempre.
+    #[test]
+    fn leitura_do_futuro_nao_serve() {
+        let w = serde_json::json!({ "window": "five_hour", "utilization": 0.2, "resets_at": 9_999 });
+        let futura = com_leitura(&w, 5_000);
+        assert!(!servem_como_atuais(std::slice::from_ref(&futura), 1_000));
+    }
+
+    /// Sem `lido_em` não dá para saber a idade: manda perguntar.
+    #[test]
+    fn leitura_sem_hora_manda_perguntar() {
+        let w = serde_json::json!({ "window": "five_hour", "utilization": 0.2, "resets_at": 9_999 });
+        assert_eq!(idade(&w, 1_000), None);
+        assert!(!servem_como_atuais(std::slice::from_ref(&w), 1_000));
+    }
+
     /// A chave é por janela: duas leituras da mesma janela substituem, não
     /// acumulam — senão a bolinha somaria o mesmo limite duas vezes.
     #[test]
@@ -336,6 +427,38 @@ mod tests {
         assert_eq!(guardada_key("five_hour"), "conta.five_hour");
         assert_eq!(guardada_key("seven_day"), "conta.seven_day");
         assert_ne!(guardada_key("five_hour"), guardada_key("seven_day"));
+    }
+
+    /// O token vencido é descartado **antes** de qualquer requisição: é o que
+    /// faz a consulta ao vivo falhar e a leitura guardada entrar no lugar.
+    /// Roda em série com a variável de ambiente, por isso os dois casos aqui.
+    #[test]
+    fn credenciais_reapontadas_e_token_vencido() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("credenciais.json");
+        let agora_ms = 1_796_000_000_000i64;
+
+        // Vencido: descartado sem rede.
+        std::fs::write(
+            &arq,
+            serde_json::json!({ "claudeAiOauth": { "accessToken": "nao-usar", "expiresAt": agora_ms - 1 } }).to_string(),
+        )
+        .unwrap();
+        std::env::set_var(CREDENTIALS_VAR, &arq);
+        assert_eq!(read_token(agora_ms), None, "token vencido não pode ser usado");
+
+        // Válido: o arquivo reapontado é mesmo o que vale.
+        std::fs::write(
+            &arq,
+            serde_json::json!({ "claudeAiOauth": { "accessToken": "vale", "expiresAt": agora_ms + 60_000 } }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(read_token(agora_ms).as_deref(), Some("vale"));
+
+        // Arquivo ausente é o mesmo caminho de falha.
+        std::fs::remove_file(&arq).unwrap();
+        assert_eq!(read_token(agora_ms), None);
+        std::env::remove_var(CREDENTIALS_VAR);
     }
 
     #[test]
