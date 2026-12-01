@@ -6,7 +6,7 @@ import { useEffect, useState, type MutableRefObject } from "react";
 import { variantOf, type AgentEvent, type Task, type TaskState } from "@/api";
 import { Icon, type IconName } from "@/shell/icons";
 import { useApp } from "@/store";
-import { unwrap } from "./events";
+import { unwrap, type SubagentStatus } from "./events";
 
 export type AgentStateKind =
   | "working"
@@ -84,8 +84,11 @@ export function lastTurnDenied(events: AgentEvent[]): string | null {
 }
 
 /** Estado visível de um subagente (mesmos ícones das sessões). */
-export function subagentStateKind(status: "running" | "ok" | "error" | "interrupted"): AgentStateKind {
-  return status === "running" ? "working" : status === "ok" ? "done" : status === "error" ? "failed" : "interrupted";
+export function subagentStateKind(status: SubagentStatus): AgentStateKind {
+  // "em segundo plano" usa o ícone de trabalhando: ele continua rodando, só
+  // saiu do turno da CLI.
+  if (status === "running" || status === "background") return "working";
+  return status === "ok" ? "done" : status === "error" ? "failed" : "interrupted";
 }
 
 /** Só o ícone de um estado, sem precisar de uma `Task` (subagentes, comandos). */

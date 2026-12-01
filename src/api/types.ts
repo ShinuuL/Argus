@@ -226,6 +226,11 @@ export type AgentEvent =
   /** O subagente `id` terminou; `result` é o texto devolvido a quem o chamou. */
   | { SubagentEnd: { id: string; ok: boolean; result: string } }
   /**
+   * O subagente `id` foi solto em segundo plano: o fim vem num aviso posterior,
+   * que pode cair noutro turno. Distingue "ainda trabalhando" de "interrompido".
+   */
+  | { SubagentDetached: { id: string } }
+  /**
    * Números que a CLI informa no fim do subagente `id` (antes do `SubagentEnd`).
    * `tokens` (claude: `totalTokens`) é o contexto da última chamada do subagente.
    */
@@ -298,6 +303,8 @@ export interface SubagentInfo {
   prompt: string;
   /** Já terminou. */
   done: boolean;
+  /** Solto em segundo plano: o fim vem depois, podendo cair noutro turno. */
+  background: boolean;
   /** null enquanto roda. */
   ok: boolean | null;
   result: string | null;

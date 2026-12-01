@@ -118,6 +118,14 @@ pub enum AgentEvent {
     },
     /// O subagente `id` terminou; `result` é o texto devolvido a quem o chamou.
     SubagentEnd { id: String, ok: bool, result: String },
+    /// O subagente `id` foi solto em segundo plano: a ferramenta devolveu antes
+    /// de ele acabar e o fim virá num `task_notification`, que pode cair num
+    /// turno seguinte (ou nunca, se a conversa for encerrada).
+    ///
+    /// Sem este evento a tela não tinha como distinguir "ainda trabalhando" de
+    /// "morreu no meio": todo subagente sem fim com a tarefa parada virava
+    /// "interrompido", e isso levava a relançar trabalho que estava andando.
+    SubagentDetached { id: String },
     /// Números que a CLI informa no fim do subagente `id` (vem logo antes do
     /// `SubagentEnd`): duração total, tokens (claude: `totalTokens`, o tamanho
     /// do contexto da última chamada do subagente) e quantas ferramentas usou.
@@ -263,6 +271,10 @@ pub struct SubagentInfo {
     pub prompt: String,
     /// Já recebeu `SubagentEnd`.
     pub done: bool,
+    /// Foi solto em segundo plano (`SubagentDetached`) e ainda não terminou: o
+    /// turno da CLI pode acabar com ele vivo, e isso não é interrupção.
+    #[serde(default)]
+    pub background: bool,
     /// Resultado do `SubagentEnd` (None enquanto roda).
     pub ok: Option<bool>,
     pub result: Option<String>,
@@ -282,14 +294,21 @@ pub fn subagents_of(events: &[AgentEvent]) -> Vec<SubagentInfo> {
                         subagent_type: subagent_type.clone(),
                         prompt: prompt.clone(),
                         done: false,
+                        background: false,
                         ok: None,
                         result: None,
                     });
                 }
             }
+            AgentEvent::SubagentDetached { id } => {
+                if let Some(s) = out.iter_mut().find(|s| &s.id == id) {
+                    s.background = true;
+                }
+            }
             AgentEvent::SubagentEnd { id, ok, result } => {
                 if let Some(s) = out.iter_mut().find(|s| &s.id == id) {
                     s.done = true;
+                    s.background = false;
                     s.ok = Some(*ok);
                     s.result = Some(result.clone());
                 }
@@ -305,7 +324,14 @@ impl AgentEvent {
     /// `SubagentEnd` nunca são envolvidos (já carregam `id`/`parent`).
     pub fn scoped(self, subagent: Option<&str>) -> AgentEvent {
         match (subagent, &self) {
-            (None, _) | (_, AgentEvent::SubagentStart { .. } | AgentEvent::SubagentEnd { .. } | AgentEvent::Scoped { .. }) => self,
+            (None, _)
+            | (
+                _,
+                AgentEvent::SubagentStart { .. }
+                | AgentEvent::SubagentEnd { .. }
+                | AgentEvent::SubagentDetached { .. }
+                | AgentEvent::Scoped { .. },
+            ) => self,
             (Some(s), _) => AgentEvent::Scoped { subagent: s.to_string(), event: Box::new(self) },
         }
     }
@@ -317,6 +343,7 @@ impl AgentEvent {
             AgentEvent::Scoped { subagent, .. } => Some(subagent),
             AgentEvent::SubagentStart { id, .. }
             | AgentEvent::SubagentEnd { id, .. }
+            | AgentEvent::SubagentDetached { id }
             | AgentEvent::SubagentStats { id, .. } => Some(id),
             _ => None,
         }
@@ -335,6 +362,7 @@ impl AgentEvent {
         match self {
             AgentEvent::SubagentStart { .. } => "SubagentStart",
             AgentEvent::SubagentEnd { .. } => "SubagentEnd",
+            AgentEvent::SubagentDetached { .. } => "SubagentDetached",
             AgentEvent::SubagentStats { .. } => "SubagentStats",
             AgentEvent::Scoped { event, .. } => event.kind(),
             AgentEvent::Session(_) => "Session",

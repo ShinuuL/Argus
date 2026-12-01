@@ -781,8 +781,12 @@ impl StreamParser {
                     let is_async = status.contains("async")
                         || tur.and_then(|t| t.get("isAsync")).and_then(Value::as_bool).unwrap_or(false);
                     if is_async {
-                        // Lançado em segundo plano: continua aberto até o `task_notification`.
-                        self.open.insert(id.to_string(), true);
+                        // Lançado em segundo plano: continua aberto até o
+                        // `task_notification`. O evento sai só na virada, porque
+                        // a CLI repete o `tool_result` do mesmo subagente.
+                        if self.open.insert(id.to_string(), true) != Some(true) {
+                            evs.push(AgentEvent::SubagentDetached { id: id.to_string() });
+                        }
                         continue;
                     }
                     self.open.remove(id);
@@ -1404,6 +1408,47 @@ mod tests {
         assert_eq!(c2.window, Some(1_000_000));
     }
 
+    /// Subagente solto em segundo plano: o `tool_result` chega antes do fim e a
+    /// CLI o repete. Sai um `SubagentDetached` só (não um por repetição), o
+    /// subagente não é dado por terminado, e quem fecha é o `task_notification`.
+    ///
+    /// Sem o `SubagentDetached` a tela não distinguia este caso de um subagente
+    /// morto no meio: os dois ficavam sem fim, e o fim do turno rotulava ambos
+    /// de "interrompido" — o que levava a relançar trabalho ainda em andamento.
+    #[test]
+    fn subagente_em_segundo_plano_nao_e_interrupcao() {
+        let p = ClaudeProvider::new();
+        let start = format!(
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"{SUB}","name":"Agent","input":{{"description":"d","subagent_type":"t","prompt":"p"}}}}]}}}}"#
+        );
+        let detach = format!(
+            r#"{{"type":"user","tool_use_result":{{"status":"async_started"}},"message":{{"content":[{{"type":"tool_result","tool_use_id":"{SUB}"}}]}}}}"#
+        );
+        let mut evs: Vec<AgentEvent> = p.parse_line(&start);
+        evs.extend(p.parse_line(&detach));
+        // A repetição não gera um segundo evento.
+        evs.extend(p.parse_line(&detach));
+        assert_eq!(
+            evs.iter().map(|e| e.kind()).collect::<Vec<_>>(),
+            ["ToolUse", "SubagentStart", "SubagentDetached"],
+            "{evs:#?}"
+        );
+
+        let subs = subagents_of(&evs);
+        assert_eq!(subs.len(), 1);
+        assert!(subs[0].background && !subs[0].done, "{:?}", subs[0]);
+
+        // O fim só vem pelo aviso, e aí deixa de ser "segundo plano".
+        let fim = format!(
+            r#"{{"type":"system","subtype":"task_notification","tool_use_id":"{SUB}","status":"completed","summary":"pronto"}}"#
+        );
+        evs.extend(p.parse_line(&fim));
+        let subs = subagents_of(&evs);
+        assert!(subs[0].done && !subs[0].background && subs[0].ok == Some(true));
+        assert_eq!(subs[0].result.as_deref(), Some("pronto"));
+        assert!(p.parser.lock().unwrap().open.is_empty());
+    }
+
     /// Saída real (claude 2.1.220) de um turno que delega a listagem de arquivos a um subagente.
     #[test]
     fn real_subagent_stream() {
@@ -1508,7 +1553,9 @@ mod tests {
         let mut p = StreamParser::new();
         p.parse(N_A);
         let launched = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tA","content":"em segundo plano"}]},"parent_tool_use_id":null,"tool_use_result":{"status":"async_launched","isAsync":true}}"#;
-        assert!(p.parse(launched).is_empty());
+        // Não é o fim do subagente: é o aviso de que ele saiu do turno e segue
+        // vivo. Sem este evento a tela o daria por interrompido.
+        assert_eq!(p.parse(launched), vec![AgentEvent::SubagentDetached { id: "tA".into() }]);
         let done = r#"{"type":"system","subtype":"task_notification","tool_use_id":"tA","status":"completed","summary":"feito"}"#;
         assert_eq!(p.parse(done), vec![AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "feito".into() }]);
         assert!(p.parse(done).is_empty());

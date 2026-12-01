@@ -246,6 +246,8 @@
 .ses-dot.error { background: var(--err); border-radius: 2px; }
 .ses-dot.interrupted { background: none; border: 1.5px solid var(--text-2); }
 .ses-st.running { color: var(--run); }
+/* Segue trabalhando fora do turno: cor de atenção, não de erro nem de concluído. */
+.ses-st.background { color: var(--warn); }
 .ses-st.ok { color: var(--ok); }
 .ses-st.error { color: var(--err); }
 

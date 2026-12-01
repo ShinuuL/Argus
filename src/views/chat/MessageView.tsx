@@ -263,6 +263,8 @@ export const MessageView = memo(function MessageView({
       const s = data as { id: string; ok: boolean };
       return <div className={`chat-line ${s.ok ? "dim" : "err"}`}>← subagente {s.ok ? "concluiu" : "falhou"}</div>;
     }
+    case "SubagentDetached":
+      return <div className="chat-line dim">← subagente seguiu em segundo plano</div>;
     case "Scoped": {
       if (!showScoped) return null;
       const s = data as { subagent: string; event: AgentEvent };

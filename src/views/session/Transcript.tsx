@@ -151,7 +151,14 @@ export function SubagentCard({ node, taskActive, now, onOpen }: SubagentCardProp
   const status = subagentStatus(node, taskActive);
   const duration = subagentDuration(node, status, now);
   return (
-    <TimelineItem dot={<Dot status={status === "interrupted" ? "none" : status} title={subagentStatusLabel(status)} />}>
+    <TimelineItem
+      dot={
+        <Dot
+          status={status === "interrupted" ? "none" : status === "background" ? "warn" : status}
+          title={subagentStatusLabel(status)}
+        />
+      }
+    >
       <button type="button" className="tl-row ses-sub-card" title="Abrir o chat do subagente (somente leitura)" onClick={() => onOpen(node.id)}>
         <Icon name="bot" size={13} className="tl-row-ic" />
         <b>{node.subagent_type || "Agent"}</b>

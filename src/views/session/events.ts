@@ -212,6 +212,7 @@ export function subagentTree(events: AgentEvent[], times: SubagentTimes = {}): S
       const node: SubagentNode = {
         ...s,
         done: false,
+        background: false,
         ok: null,
         result: null,
         startedAt: t?.startedAt ?? null,
@@ -220,10 +221,14 @@ export function subagentTree(events: AgentEvent[], times: SubagentTimes = {}): S
       };
       byId.set(s.id, node);
       flat.push(node);
+    } else if ("SubagentDetached" in event) {
+      const node = byId.get(event.SubagentDetached.id);
+      if (node) node.background = true;
     } else if ("SubagentEnd" in event) {
       const node = byId.get(event.SubagentEnd.id);
       if (node) {
         node.done = true;
+        node.background = false;
         node.ok = event.SubagentEnd.ok;
         node.result = event.SubagentEnd.result;
         node.endedAt = times[node.id]?.endedAt ?? null;
@@ -247,11 +252,19 @@ export function subagentTree(events: AgentEvent[], times: SubagentTimes = {}): S
   return out;
 }
 
-export type SubagentStatus = "running" | "ok" | "error" | "interrupted";
+export type SubagentStatus = "running" | "background" | "ok" | "error" | "interrupted";
 
-/** `taskActive` = o turno ainda roda; subagente sem fim com a tarefa parada foi interrompido. */
-export function subagentStatus(node: Pick<SubagentInfo, "done" | "ok">, taskActive: boolean): SubagentStatus {
+/**
+ * `taskActive` = o turno ainda roda.
+ *
+ * Subagente sem fim com a tarefa parada só é interrupção se ele estava preso ao
+ * turno. Quem foi solto em segundo plano (`background`) continua vivo depois que
+ * a CLI devolve o turno — marcá-lo como "interrompido" fazia relançar trabalho
+ * que estava andando.
+ */
+export function subagentStatus(node: Pick<SubagentInfo, "done" | "ok" | "background">, taskActive: boolean): SubagentStatus {
   if (node.done) return node.ok === false ? "error" : "ok";
+  if (node.background) return taskActive ? "running" : "background";
   return taskActive ? "running" : "interrupted";
 }
 
@@ -259,6 +272,8 @@ export function subagentStatusLabel(status: SubagentStatus): string {
   switch (status) {
     case "running":
       return "rodando";
+    case "background":
+      return "em segundo plano";
     case "ok":
       return "concluído";
     case "error":
@@ -279,7 +294,8 @@ export function formatDuration(ms: number): string {
 /** Duração do subagente; null quando a tela não conhece o início (ou o fim de um já terminado). */
 export function subagentDuration(node: SubagentNode, status: SubagentStatus, nowMs: number): string | null {
   if (node.startedAt == null) return null;
-  if (status === "running") return formatDuration(nowMs - node.startedAt);
+  // "em segundo plano" também é tempo correndo: ele não parou, só saiu do turno.
+  if (status === "running" || status === "background") return formatDuration(nowMs - node.startedAt);
   if (node.endedAt == null) return null;
   return formatDuration(node.endedAt - node.startedAt);
 }
