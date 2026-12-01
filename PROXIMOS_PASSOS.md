@@ -1601,10 +1601,15 @@ chamada em voo na compactação. O que não foi feito:
 - [ ] **Renovação do token OAuth** não é tratada: token vencido cai na fonte
       antiga até a CLI renovar sozinha. Foi decisão, não esquecimento — tentar
       renovar por fora arriscaria invalidar a sessão da CLI.
-- [ ] **`reqwest` novo no core** (rustls, sem features padrão). Conferir o tempo
-      de build da release antes de publicar a 0.1.7.
-- [ ] **A 0.1.6 já está no CHANGELOG como lançada**, mas o teste real do updater
-      só fecha na 0.1.7.
+- [x] **`reqwest` novo no core** (rustls, sem features padrão). Build da release
+      da 0.1.7: 2 min 13 s, instalador de 9,91 MiB. Sem surpresa.
+- [x] **O teste real do updater fechou na 0.1.7** (2026-12-01). Lado do
+      servidor: o gateway devolve `version: 0.1.7` e a rota `/download` responde
+      200 com os 10.387.780 bytes do instalador. Lado do cliente: a atualização
+      de um 0.1.6 instalado para a 0.1.7 foi validada pelo usuário. É a primeira
+      vez que o caminho inteiro — assinar na máquina, subir as duas releases,
+      servir pelo Worker e o app aceitar a assinatura — foi conferido de ponta a
+      ponta.
 
 ## Skills da máquina no menu `/` — 26/11
 
