@@ -2,13 +2,42 @@
 .wb-tab { position: relative; flex: none; }
 .wb-tabs-list { display: flex; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; }
 .wb-tabs-list::-webkit-scrollbar { height: 3px; }
-.wb-tabs-list[data-more-right] { mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
-.wb-tabs-list[data-more-left] { mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
-.wb-tabs-list[data-more-left][data-more-right] { mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+/*
+ * O esmaecido das pontas diz "tem mais aba para esse lado". Era de 32px, que é
+ * mais largo do que o `×` e o ícone juntos: a aba da ponta ficava ilegível
+ * **antes** de começar a sair da tela, e com o título em 220px isso bastava
+ * para a segunda conversa nunca aparecer inteira. 16px marca a borda sem
+ * apagar meia aba.
+ */
+.wb-tabs-list[data-more-right] { mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }
+.wb-tabs-list[data-more-left] { mask-image: linear-gradient(to left, #000 calc(100% - 16px), transparent); }
+.wb-tabs-list[data-more-left][data-more-right] { mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
 .wb-tab.drop-before::before { content: ""; position: absolute; left: -1px; top: 4px; bottom: 4px; width: 2px; background: var(--accent); }
 .wb-tab.dragging { opacity: .5; }
 .wb-tabs.drop-end { box-shadow: inset 0 -2px 0 var(--accent); }
-.wb-title { overflow: hidden; text-overflow: ellipsis; max-width: 220px; min-width: 0; }
+/*
+ * Teto do título da aba.
+ *
+ * Eram 220px fixos — o bastante para **uma** conversa ocupar a faixa inteira
+ * num grupo estreito, e aí a segunda só existia atrás do esmaecido. O teto
+ * agora acompanha a largura do próprio grupo, por container query (`cqw`):
+ * 38% dela, nunca mais que 200px nem menos que 88px. É container query e não
+ * medida em JavaScript de propósito — o grupo muda de largura ao arrastar o
+ * divisor do split, e um ResizeObserver para isso seria um render a cada
+ * quadro do arrasto.
+ *
+ * 38% é o número que deixa duas abas à vista com folga para o `+` e o `×`;
+ * 88px ainda mostra umas doze letras, que é o que separa "teste opencode acp"
+ * de "teste opencode mcp". A aba **ativa** pode passar disso: é a que está
+ * sendo lida.
+ */
+.wb-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: clamp(88px, 38cqw, 200px);
+}
+.wb-tab.active .wb-title { max-width: clamp(110px, 46cqw, 260px); }
 
 /* Zona de soltura sobre o corpo do grupo enquanto uma aba é arrastada. */
 .wb-drop { position: absolute; inset: 0; z-index: 20; }
