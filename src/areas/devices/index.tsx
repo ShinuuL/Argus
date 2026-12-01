@@ -41,6 +41,13 @@ function missing(s: MirrorStatus): string | null {
 const portOf = (url: string | null) => url?.match(/:(\d+)/)?.[1] ?? "?";
 const devName = (d: Device) => d.model ?? d.serial;
 
+/**
+ * Painel da direita recolhido. Fica no localStorage porque é preferência de
+ * quem usa, não estado da sessão: numa tela grande o espelho é o que importa,
+ * e os dados do aparelho só se olham de vez em quando.
+ */
+const PANE_KEY = "argus.devices.pane";
+
 export default function DevicesArea() {
   const [status, setStatus] = useState<MirrorStatus | null>(null);
   const [list, setList] = useState<DeviceList | null>(null);
@@ -49,7 +56,14 @@ export default function DevicesArea() {
   const [dirInput, setDirInput] = useState("");
   const [frameKey, setFrameKey] = useState(0);
   const [sel, setSel] = useState<string | null>(null);
+  const [paneOpen, setPaneOpen] = useState(() => localStorage.getItem(PANE_KEY) !== "off");
   const autoStarted = useRef(false);
+
+  const togglePane = () =>
+    setPaneOpen((on) => {
+      localStorage.setItem(PANE_KEY, on ? "off" : "on");
+      return !on;
+    });
 
   const run = useCallback(async (action: () => Promise<MirrorStatus>) => {
     setBusy(true);
@@ -155,6 +169,30 @@ export default function DevicesArea() {
           actions={
             <>
               {url && <ApkBar devices={devices} />}
+              {/*
+                * O chip do MCP vive aqui, e não no painel da direita: é um
+                * interruptor que vale para as conversas inteiras, não um dado
+                * deste aparelho — e, no painel, sumia junto quando ele fosse
+                * recolhido.
+                */}
+              {status?.dir && (
+                <Chip
+                  tone={status.agentsMcp ? "ok" : undefined}
+                  onClick={busy ? undefined : () => void run(() => api.devicesSetAgents(!status.agentsMcp))}
+                  title="Claude e Codex recebem as ferramentas do Screen-Mirror (mcp__screen-mirror__*). Clique para alternar."
+                >
+                  {status.agentsMcp ? "MCP liberado" : "MCP desligado"}
+                </Chip>
+              )}
+              <Btn
+                variant="ghost"
+                small
+                aria-pressed={paneOpen}
+                title={paneOpen ? "Recolher os dados do aparelho e dar a largura toda ao espelho" : "Mostrar os dados do aparelho"}
+                onClick={togglePane}
+              >
+                {paneOpen ? "Recolher painel" : "Dados do aparelho"}
+              </Btn>
               {url ? (
                 <Btn variant="ghost" small onClick={stop} disabled={busy}>
                   Parar
@@ -203,6 +241,7 @@ export default function DevicesArea() {
             )}
           </div>
 
+          {paneOpen && (
           <div className="dva-tools">
             <div className="dva-pane">
                 <div className="dva-info">
@@ -254,19 +293,8 @@ export default function DevicesArea() {
                 </div>
             </div>
 
-            <div className="dva-chips">
-              <span className="dva-sp" />
-              {status?.dir && (
-                <Chip
-                  tone={status.agentsMcp ? "ok" : undefined}
-                  onClick={busy ? undefined : () => void run(() => api.devicesSetAgents(!status.agentsMcp))}
-                  title="Claude e Codex recebem as ferramentas do Screen-Mirror (mcp__screen-mirror__*). Clique para alternar."
-                >
-                  {status.agentsMcp ? "MCP liberado nas conversas" : "MCP desligado nas conversas"}
-                </Chip>
-              )}
-            </div>
           </div>
+          )}
         </div>
 
         {/*

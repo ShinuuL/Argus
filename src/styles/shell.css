@@ -237,7 +237,7 @@ button.df-file:hover { background: var(--bg-hover); }
 .sb-area { display: contents; }
 .sb-area-in { display: flex; align-items: center; gap: 10px; height: 100%; padding: 0 7px; min-width: 0; white-space: nowrap; color: var(--on-status); font-size: 11px; }
 .sb-area-in > * { white-space: nowrap; }
-.sb-area-in .ui-sp, .sb-area-in .dva-sp, .sb-area-in .sa-grow { flex: 0 0 4px; }
+.sb-area-in .ui-sp, .sb-area-in .sa-grow { flex: 0 0 4px; }
 
 /* ---------- Bento Fase B: canvas e painéis flutuantes ---------- */
 /*
