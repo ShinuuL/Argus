@@ -3,6 +3,7 @@ pub mod agentdefs;
 pub mod agentlog;
 pub mod agents;
 pub mod attachments;
+pub mod audit;
 pub mod caveman;
 pub mod autowork;
 pub mod checklist;

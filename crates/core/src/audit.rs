@@ -1,0 +1,1075 @@
+//! Trilha de auditoria: quem fez o quê, onde, quando, por qual origem, com qual
+//! resultado e sob qual autorização.
+//!
+//! Mora na tabela `audit` do mesmo banco do orquestrador, numa conexão própria
+//! guardada aqui. É conexão separada de propósito: o `Db` do orquestrador vive
+//! dentro dele e não chega aos comandos de servidores, remoto e configuração,
+//! que também precisam registrar. O SQLite está em WAL, então duas conexões no
+//! mesmo arquivo não disputam leitura.
+//!
+//! **Só insere.** Não existe `update` nem `delete` nesta API, e a interface não
+//! oferece edição. Isso não é imutabilidade criptográfica: quem tiver o arquivo
+//! na mão e refizer a cadeia de hash passa pela verificação. O encadeamento
+//! pega alteração feita por fora (um `UPDATE` solto, uma linha arrancada), que é
+//! o que a verificação promete — nada além disso.
+//!
+//! **Nada de segredo em `details`.** [`Event::detail`] é a única porta de
+//! entrada e passa por [`redact`]: chave com cara de credencial vira
+//! `[removido]`, texto longo é cortado e o JSON inteiro tem teto. Mesmo assim a
+//! regra para quem chama continua sendo registrar metadado, não conteúdo.
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+
+/// Versão do formato do evento. Sobe quando um campo muda de sentido.
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// Hash do evento zero: a cadeia precisa de um começo fixo.
+const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// Teto de um texto dentro de `details`, em caracteres.
+const DETAIL_TEXT_MAX: usize = 512;
+/// Teto do `details` inteiro, em bytes do JSON.
+const DETAILS_MAX: usize = 4096;
+/// Profundidade máxima que a redação percorre.
+const DETAIL_DEPTH: usize = 4;
+/// Página padrão da listagem.
+pub const PAGE_DEFAULT: usize = 100;
+/// Teto de uma página, para a exportação não puxar o banco inteiro de uma vez.
+pub const PAGE_MAX: usize = 1000;
+
+/// Quem agiu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActorType {
+    /// A pessoa, por um clique ou um comando na interface.
+    User,
+    /// Um agente de IA, principal ou subagente.
+    Agent,
+    /// O próprio Argus, sem ninguém pedindo (rotina, vigia, limpeza).
+    System,
+    /// Um aparelho pareado.
+    Device,
+}
+
+impl ActorType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ActorType::User => "user",
+            ActorType::Agent => "agent",
+            ActorType::System => "system",
+            ActorType::Device => "device",
+        }
+    }
+}
+
+/// De onde veio a ação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// Janela do Argus.
+    Desktop,
+    /// App ou navegador do celular pela web app.
+    Mobile,
+    /// CLI de um provedor de agente.
+    Cli,
+    /// Servidor remoto (Tailscale Funnel, rede local).
+    Remote,
+    /// Um módulo do próprio Argus (rotinas, auto-work, vigia).
+    Module,
+}
+
+impl Origin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::Desktop => "desktop",
+            Origin::Mobile => "mobile",
+            Origin::Cli => "cli",
+            Origin::Remote => "remote",
+            Origin::Module => "module",
+        }
+    }
+}
+
+/// O que a política decidiu. `NotApplicable` = a ação não passa por autorização.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Allowed,
+    Denied,
+    NotApplicable,
+}
+
+impl Decision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Decision::Allowed => "allowed",
+            Decision::Denied => "denied",
+            Decision::NotApplicable => "not_applicable",
+        }
+    }
+}
+
+/// Como a ação terminou.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Success,
+    Failure,
+    Partial,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Success => "success",
+            Outcome::Failure => "failure",
+            Outcome::Partial => "partial",
+        }
+    }
+}
+
+/// Evento pronto para gravar. Monte com [`Event::new`] e os `with_*`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    pub occurred_at: i64,
+    pub actor_type: ActorType,
+    pub actor_id: Option<String>,
+    pub action: String,
+    pub resource_type: Option<String>,
+    pub resource_id: Option<String>,
+    pub project_id: Option<String>,
+    pub session_id: Option<String>,
+    pub task_id: Option<i64>,
+    pub origin: Origin,
+    pub decision: Decision,
+    pub result: Outcome,
+    pub correlation_id: Option<String>,
+    pub details: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Event {
+    /// Evento mínimo: ator, origem e ação. O resto tem padrão seguro
+    /// (`not_applicable` + `success`), que é o caso da maioria das ações.
+    pub fn new(actor_type: ActorType, origin: Origin, action: impl Into<String>) -> Self {
+        Self {
+            occurred_at: crate::db::now(),
+            actor_type,
+            actor_id: None,
+            action: action.into(),
+            resource_type: None,
+            resource_id: None,
+            project_id: None,
+            session_id: None,
+            task_id: None,
+            origin,
+            decision: Decision::NotApplicable,
+            result: Outcome::Success,
+            correlation_id: None,
+            details: serde_json::Map::new(),
+        }
+    }
+
+    pub fn actor(mut self, id: impl Into<String>) -> Self {
+        self.actor_id = Some(id.into());
+        self
+    }
+
+    pub fn resource(mut self, kind: impl Into<String>, id: impl Into<String>) -> Self {
+        self.resource_type = Some(kind.into());
+        self.resource_id = Some(id.into());
+        self
+    }
+
+    pub fn project(mut self, p: impl Into<String>) -> Self {
+        self.project_id = Some(p.into());
+        self
+    }
+
+    pub fn session(mut self, s: impl Into<String>) -> Self {
+        self.session_id = Some(s.into());
+        self
+    }
+
+    /// Liga o evento à conversa. O `correlation_id` vira `task:<id>` quando
+    /// ninguém pôs um: sem isso os eventos de uma mesma conversa só se achariam
+    /// pelo `task_id`, e a busca por correlação do 7.4 não devolveria nada.
+    pub fn task(mut self, id: i64) -> Self {
+        self.task_id = Some(id);
+        if self.correlation_id.is_none() {
+            self.correlation_id = Some(format!("task:{id}"));
+        }
+        self
+    }
+
+    pub fn decision(mut self, d: Decision) -> Self {
+        self.decision = d;
+        self
+    }
+
+    pub fn result(mut self, r: Outcome) -> Self {
+        self.result = r;
+        self
+    }
+
+    /// `Ok` → sucesso; `Err` → falha, com a mensagem em `details.erro`.
+    pub fn outcome_of<T, E: std::fmt::Display>(self, r: &Result<T, E>) -> Self {
+        match r {
+            Ok(_) => self.result(Outcome::Success),
+            Err(e) => self.result(Outcome::Failure).detail("erro", e.to_string()),
+        }
+    }
+
+    pub fn correlation(mut self, c: impl Into<String>) -> Self {
+        self.correlation_id = Some(c.into());
+        self
+    }
+
+    /// Metadado do evento. Passa pela redação na gravação, não aqui: assim o
+    /// mesmo `Event` montado num teste pode ser conferido antes e depois.
+    pub fn detail(mut self, key: &str, value: impl Into<serde_json::Value>) -> Self {
+        self.details.insert(key.to_string(), value.into());
+        self
+    }
+
+    pub fn at(mut self, secs: i64) -> Self {
+        self.occurred_at = secs;
+        self
+    }
+}
+
+/// Linha lida de volta. `seq` é o rowid: é por ele que a cadeia e a paginação
+/// andam, porque dois eventos podem cair no mesmo segundo.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Record {
+    pub seq: i64,
+    pub event_id: String,
+    pub occurred_at: i64,
+    pub actor_type: String,
+    pub actor_id: Option<String>,
+    pub action: String,
+    pub resource_type: Option<String>,
+    pub resource_id: Option<String>,
+    pub project_id: Option<String>,
+    pub session_id: Option<String>,
+    pub task_id: Option<i64>,
+    pub origin: String,
+    pub decision: String,
+    pub result: String,
+    pub correlation_id: Option<String>,
+    /// JSON já redigido, como foi gravado.
+    pub details: serde_json::Value,
+    pub schema_version: i64,
+    pub prev_hash: String,
+    pub hash: String,
+}
+
+/// Filtros do 7.4. Campo vazio = sem filtro.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    /// Começo do período (segundos, inclusivo).
+    pub from: Option<i64>,
+    /// Fim do período (segundos, inclusivo).
+    pub to: Option<i64>,
+    pub project_id: Option<String>,
+    pub session_id: Option<String>,
+    pub task_id: Option<i64>,
+    pub actor_type: Option<String>,
+    pub origin: Option<String>,
+    pub action: Option<String>,
+    pub decision: Option<String>,
+    pub result: Option<String>,
+    pub correlation_id: Option<String>,
+    /// Busca livre: id do evento, da correlação, ação, recurso e `details`.
+    pub q: Option<String>,
+    /// Devolve só o que vier antes deste `seq` (paginação).
+    pub before: Option<i64>,
+    pub limit: Option<usize>,
+}
+
+/// Página de resultados. `next` = `before` da próxima chamada; `None` = acabou.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Page {
+    pub rows: Vec<Record>,
+    pub next: Option<i64>,
+    /// Total que casa com o filtro, ignorando `before` e `limit`.
+    pub total: i64,
+}
+
+/// Resultado da verificação da cadeia.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Integrity {
+    /// Quantos eventos foram conferidos.
+    pub checked: i64,
+    /// `seq` do primeiro evento que não bate; `None` = cadeia inteira íntegra.
+    pub broken_at: Option<i64>,
+    /// O que não bateu, em português, para a interface mostrar direto.
+    pub problem: Option<String>,
+}
+
+impl Integrity {
+    pub fn ok(&self) -> bool {
+        self.broken_at.is_none()
+    }
+}
+
+/// Valores distintos para montar os filtros sem adivinhar.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Facets {
+    pub actions: Vec<String>,
+    pub origins: Vec<String>,
+    pub actor_types: Vec<String>,
+    pub projects: Vec<String>,
+}
+
+/// Troca por `[removido]` o valor de chave com cara de credencial.
+fn secret_key(k: &str) -> bool {
+    let k = k.to_ascii_lowercase();
+    [
+        "token", "senha", "password", "passwd", "secret", "segredo", "authorization", "auth",
+        "cookie", "credential", "credencial", "apikey", "api_key", "bearer", "private_key",
+        "chave", "certificate", "certificado", "session_key", "access_key",
+    ]
+    .iter()
+    .any(|n| k.contains(n))
+}
+
+fn cut(s: &str) -> serde_json::Value {
+    if s.chars().count() <= DETAIL_TEXT_MAX {
+        return serde_json::Value::String(s.to_string());
+    }
+    let keep: String = s.chars().take(DETAIL_TEXT_MAX).collect();
+    serde_json::Value::String(format!("{keep}… (+{} caracteres)", s.chars().count() - DETAIL_TEXT_MAX))
+}
+
+fn redact_value(v: &serde_json::Value, depth: usize) -> serde_json::Value {
+    match v {
+        serde_json::Value::String(s) => cut(s),
+        serde_json::Value::Array(a) if depth < DETAIL_DEPTH => {
+            serde_json::Value::Array(a.iter().map(|x| redact_value(x, depth + 1)).collect())
+        }
+        serde_json::Value::Object(o) if depth < DETAIL_DEPTH => {
+            serde_json::Value::Object(redact_map(o, depth + 1))
+        }
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
+            serde_json::Value::String("[aninhado demais]".into())
+        }
+        other => other.clone(),
+    }
+}
+
+fn redact_map(
+    m: &serde_json::Map<String, serde_json::Value>,
+    depth: usize,
+) -> serde_json::Map<String, serde_json::Value> {
+    m.iter()
+        .map(|(k, v)| {
+            let v = if secret_key(k) {
+                serde_json::Value::String("[removido]".into())
+            } else {
+                redact_value(v, depth)
+            };
+            (k.clone(), v)
+        })
+        .collect()
+}
+
+/// Aplica a redação e o teto de tamanho. Público para o teste e para quem
+/// quiser conferir antes de gravar.
+pub fn redact(details: &serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
+    let mut out = redact_map(details, 0);
+    // Teto do JSON inteiro: joga fora as chaves mais pesadas até caber, em
+    // ordem estável, e deixa dito que cortou — um `details` mudo seria pior.
+    let mut dropped: Vec<String> = Vec::new();
+    while serde_json::to_string(&out).map(|s| s.len()).unwrap_or(0) > DETAILS_MAX {
+        let heaviest = out
+            .iter()
+            .filter(|(k, _)| *k != "cortado")
+            .max_by_key(|(k, v)| (serde_json::to_string(v).map(|s| s.len()).unwrap_or(0), k.len()))
+            .map(|(k, _)| k.clone());
+        match heaviest {
+            Some(k) => {
+                out.remove(&k);
+                dropped.push(k);
+            }
+            None => break,
+        }
+        out.insert(
+            "cortado".into(),
+            serde_json::Value::String(format!("campos removidos por tamanho: {}", dropped.join(", "))),
+        );
+    }
+    serde_json::Value::Object(out)
+}
+
+/// Id do evento no formato UUID v4 (aleatório). Não há crate de uuid no
+/// projeto, e 128 bits de `rand` servem: o id só precisa ser único.
+fn new_event_id() -> String {
+    let mut b: [u8; 16] = rand::random();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// Campo opcional vira string vazia na cadeia. O separador é `\u{1f}` (unit
+/// separator) para que nenhum conteúdo consiga imitar a borda de um campo.
+fn chain_hash(prev: &str, seq: i64, e: &Record) -> String {
+    let mut h = Sha256::new();
+    let o = |v: &Option<String>| v.clone().unwrap_or_default();
+    let fields = [
+        prev.to_string(),
+        seq.to_string(),
+        e.event_id.clone(),
+        e.occurred_at.to_string(),
+        e.actor_type.clone(),
+        o(&e.actor_id),
+        e.action.clone(),
+        o(&e.resource_type),
+        o(&e.resource_id),
+        o(&e.project_id),
+        o(&e.session_id),
+        e.task_id.map(|v| v.to_string()).unwrap_or_default(),
+        e.origin.clone(),
+        e.decision.clone(),
+        e.result.clone(),
+        o(&e.correlation_id),
+        serde_json::to_string(&e.details).unwrap_or_default(),
+        e.schema_version.to_string(),
+    ];
+    h.update(fields.join("\u{1f}").as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A trilha. Uma conexão, protegida por Mutex, como o `Db`.
+pub struct Trail {
+    conn: Mutex<Connection>,
+}
+
+impl Trail {
+    pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Self> {
+        if let Some(p) = path.as_ref().parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> rusqlite::Result<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS audit(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                occurred_at INTEGER NOT NULL,
+                actor_type TEXT NOT NULL,
+                actor_id TEXT,
+                action TEXT NOT NULL,
+                resource_type TEXT,
+                resource_id TEXT,
+                project_id TEXT,
+                session_id TEXT,
+                task_id INTEGER,
+                origin TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                result TEXT NOT NULL,
+                correlation_id TEXT,
+                details TEXT NOT NULL,
+                schema_version INTEGER NOT NULL,
+                prev_hash TEXT NOT NULL,
+                hash TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS idx_audit_time ON audit(occurred_at);
+             CREATE INDEX IF NOT EXISTS idx_audit_corr ON audit(correlation_id);
+             CREATE INDEX IF NOT EXISTS idx_audit_task ON audit(task_id);
+             CREATE INDEX IF NOT EXISTS idx_audit_action ON audit(action);",
+        )?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Grava o evento e devolve a linha como ficou (com `seq`, hash e `details`
+    /// já redigido). A transação pega o último hash e insere junto: dois
+    /// gravadores concorrentes não podem partir do mesmo elo.
+    pub fn record(&self, e: Event) -> rusqlite::Result<Record> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        let (last_seq, prev_hash): (i64, String) = tx
+            .query_row("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?
+            .unwrap_or((0, GENESIS.to_string()));
+        let seq = last_seq + 1;
+        let mut rec = Record {
+            seq,
+            event_id: new_event_id(),
+            occurred_at: e.occurred_at,
+            actor_type: e.actor_type.as_str().into(),
+            actor_id: e.actor_id,
+            action: e.action,
+            resource_type: e.resource_type,
+            resource_id: e.resource_id,
+            project_id: e.project_id,
+            session_id: e.session_id,
+            task_id: e.task_id,
+            origin: e.origin.as_str().into(),
+            decision: e.decision.as_str().into(),
+            result: e.result.as_str().into(),
+            correlation_id: e.correlation_id,
+            details: redact(&e.details),
+            schema_version: SCHEMA_VERSION,
+            prev_hash: prev_hash.clone(),
+            hash: String::new(),
+        };
+        rec.hash = chain_hash(&prev_hash, seq, &rec);
+        tx.execute(
+            "INSERT INTO audit(seq, event_id, occurred_at, actor_type, actor_id, action,
+                resource_type, resource_id, project_id, session_id, task_id, origin,
+                decision, result, correlation_id, details, schema_version, prev_hash, hash)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+            params![
+                rec.seq,
+                rec.event_id,
+                rec.occurred_at,
+                rec.actor_type,
+                rec.actor_id,
+                rec.action,
+                rec.resource_type,
+                rec.resource_id,
+                rec.project_id,
+                rec.session_id,
+                rec.task_id,
+                rec.origin,
+                rec.decision,
+                rec.result,
+                rec.correlation_id,
+                serde_json::to_string(&rec.details).unwrap_or_else(|_| "{}".into()),
+                rec.schema_version,
+                rec.prev_hash,
+                rec.hash,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(rec)
+    }
+
+    /// Lista do mais novo para o mais velho. Devolve `limit` linhas e o cursor.
+    pub fn list(&self, f: &Filter) -> rusqlite::Result<Page> {
+        let limit = f.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
+        let (mut where_sql, args) = build_where(f);
+        let total: i64 = {
+            let c = self.c();
+            let sql = format!("SELECT COUNT(*) FROM audit{where_sql}");
+            c.query_row(&sql, rusqlite::params_from_iter(args.iter()), |r| r.get(0))?
+        };
+        // O cursor entra depois da contagem: o total é do filtro, não da página.
+        let mut args = args;
+        if let Some(b) = f.before {
+            where_sql = if where_sql.is_empty() {
+                " WHERE seq < ?1".to_string()
+            } else {
+                format!("{where_sql} AND seq < ?{}", args.len() + 1)
+            };
+            args.push(rusqlite::types::Value::Integer(b));
+        }
+        let sql = format!(
+            "SELECT seq, event_id, occurred_at, actor_type, actor_id, action, resource_type,
+                    resource_id, project_id, session_id, task_id, origin, decision, result,
+                    correlation_id, details, schema_version, prev_hash, hash
+             FROM audit{where_sql} ORDER BY seq DESC LIMIT {}",
+            limit + 1
+        );
+        let c = self.c();
+        let mut st = c.prepare(&sql)?;
+        let mut rows: Vec<Record> = st
+            .query_map(rusqlite::params_from_iter(args.iter()), read_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        // Puxou uma a mais só para saber se há próxima página.
+        let next = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|r| r.seq)
+        } else {
+            None
+        };
+        Ok(Page { rows, next, total })
+    }
+
+    pub fn get(&self, seq: i64) -> rusqlite::Result<Option<Record>> {
+        let c = self.c();
+        c.query_row(
+            "SELECT seq, event_id, occurred_at, actor_type, actor_id, action, resource_type,
+                    resource_id, project_id, session_id, task_id, origin, decision, result,
+                    correlation_id, details, schema_version, prev_hash, hash
+             FROM audit WHERE seq=?1",
+            [seq],
+            read_row,
+        )
+        .optional()
+    }
+
+    /// Refaz a cadeia do começo e para no primeiro elo que não bate. Confere
+    /// três coisas: o `prev_hash` gravado é o `hash` do anterior, o `hash`
+    /// gravado é o dos campos como estão agora, e não falta `seq` no meio.
+    pub fn verify(&self) -> rusqlite::Result<Integrity> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT seq, event_id, occurred_at, actor_type, actor_id, action, resource_type,
+                    resource_id, project_id, session_id, task_id, origin, decision, result,
+                    correlation_id, details, schema_version, prev_hash, hash
+             FROM audit ORDER BY seq ASC",
+        )?;
+        let mut prev = GENESIS.to_string();
+        let mut expected_seq = 1i64;
+        let mut checked = 0i64;
+        for row in st.query_map([], read_row)? {
+            let r = row?;
+            if r.seq != expected_seq {
+                return Ok(Integrity {
+                    checked,
+                    broken_at: Some(r.seq),
+                    problem: Some(format!("falta o evento {expected_seq}: a numeração pula para {}", r.seq)),
+                });
+            }
+            if r.prev_hash != prev {
+                return Ok(Integrity {
+                    checked,
+                    broken_at: Some(r.seq),
+                    problem: Some(format!("o elo {} não aponta para o evento anterior", r.seq)),
+                });
+            }
+            if chain_hash(&prev, r.seq, &r) != r.hash {
+                return Ok(Integrity {
+                    checked,
+                    broken_at: Some(r.seq),
+                    problem: Some(format!("o evento {} foi alterado depois de gravado", r.seq)),
+                });
+            }
+            prev = r.hash.clone();
+            expected_seq += 1;
+            checked += 1;
+        }
+        Ok(Integrity { checked, broken_at: None, problem: None })
+    }
+
+    /// Valores distintos para os seletores de filtro.
+    pub fn facets(&self) -> rusqlite::Result<Facets> {
+        let c = self.c();
+        let col = |name: &str| -> rusqlite::Result<Vec<String>> {
+            let sql = format!("SELECT DISTINCT {name} FROM audit WHERE {name} IS NOT NULL AND {name}<>'' ORDER BY {name}");
+            let mut st = c.prepare(&sql)?;
+            let v = st.query_map([], |r| r.get::<_, String>(0))?.collect();
+            v
+        };
+        Ok(Facets {
+            actions: col("action")?,
+            origins: col("origin")?,
+            actor_types: col("actor_type")?,
+            projects: col("project_id")?,
+        })
+    }
+
+    /// Apaga os eventos anteriores a `before` e devolve quantos saíram.
+    ///
+    /// Não é edição pela interface: é a retenção do 7.5, chamada só pela
+    /// rotina de limpeza, e **quebra a cadeia de propósito** — por isso a
+    /// numeração restante continua a mesma e a verificação passa a acusar o
+    /// corte. Exporte antes de descartar.
+    pub fn prune(&self, before: i64) -> rusqlite::Result<usize> {
+        let c = self.c();
+        c.execute("DELETE FROM audit WHERE occurred_at < ?1", [before]).map(|n| n)
+    }
+}
+
+fn read_row(r: &Row<'_>) -> rusqlite::Result<Record> {
+    let details: String = r.get(15)?;
+    Ok(Record {
+        seq: r.get(0)?,
+        event_id: r.get(1)?,
+        occurred_at: r.get(2)?,
+        actor_type: r.get(3)?,
+        actor_id: r.get(4)?,
+        action: r.get(5)?,
+        resource_type: r.get(6)?,
+        resource_id: r.get(7)?,
+        project_id: r.get(8)?,
+        session_id: r.get(9)?,
+        task_id: r.get(10)?,
+        origin: r.get(11)?,
+        decision: r.get(12)?,
+        result: r.get(13)?,
+        correlation_id: r.get(14)?,
+        details: serde_json::from_str(&details).unwrap_or(serde_json::Value::Null),
+        schema_version: r.get(16)?,
+        prev_hash: r.get(17)?,
+        hash: r.get(18)?,
+    })
+}
+
+/// Monta o `WHERE` e os valores na ordem dos `?N`.
+fn build_where(f: &Filter) -> (String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value;
+    let mut parts: Vec<String> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+    let eq = |col: &str, v: &Option<String>, parts: &mut Vec<String>, args: &mut Vec<Value>| {
+        if let Some(s) = v.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            args.push(Value::Text(s.to_string()));
+            parts.push(format!("{col}=?{}", args.len()));
+        }
+    };
+    if let Some(t) = f.from {
+        args.push(Value::Integer(t));
+        parts.push(format!("occurred_at>=?{}", args.len()));
+    }
+    if let Some(t) = f.to {
+        args.push(Value::Integer(t));
+        parts.push(format!("occurred_at<=?{}", args.len()));
+    }
+    eq("project_id", &f.project_id, &mut parts, &mut args);
+    eq("session_id", &f.session_id, &mut parts, &mut args);
+    eq("actor_type", &f.actor_type, &mut parts, &mut args);
+    eq("origin", &f.origin, &mut parts, &mut args);
+    eq("action", &f.action, &mut parts, &mut args);
+    eq("decision", &f.decision, &mut parts, &mut args);
+    eq("result", &f.result, &mut parts, &mut args);
+    eq("correlation_id", &f.correlation_id, &mut parts, &mut args);
+    if let Some(id) = f.task_id {
+        args.push(Value::Integer(id));
+        parts.push(format!("task_id=?{}", args.len()));
+    }
+    if let Some(q) = f.q.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        // `LIKE` com `%` dos dois lados: a busca do 7.4 é por id de tarefa,
+        // sessão ou correlação, e um id colado no meio do texto tem de achar.
+        args.push(Value::Text(format!("%{q}%")));
+        let n = args.len();
+        parts.push(format!(
+            "(event_id LIKE ?{n} OR correlation_id LIKE ?{n} OR action LIKE ?{n} \
+             OR resource_id LIKE ?{n} OR session_id LIKE ?{n} OR details LIKE ?{n})"
+        ));
+    }
+    if parts.is_empty() {
+        (String::new(), args)
+    } else {
+        (format!(" WHERE {}", parts.join(" AND ")), args)
+    }
+}
+
+/// Uma linha JSONL por evento, na ordem em que vieram.
+pub fn to_jsonl(rows: &[Record]) -> String {
+    let mut s = String::new();
+    for r in rows {
+        if let Ok(line) = serde_json::to_string(r) {
+            s.push_str(&line);
+            s.push('\n');
+        }
+    }
+    s
+}
+
+fn csv_cell(s: &str) -> String {
+    // Aspas duplicadas e o campo inteiro entre aspas: o `details` tem vírgula,
+    // aspas e quebra de linha, e sem isso a planilha abre torta.
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// CSV com cabeçalho, as mesmas colunas do modelo do 7.3 mais `seq` e `hash`.
+pub fn to_csv(rows: &[Record]) -> String {
+    let mut s = String::from(
+        "seq,event_id,occurred_at,actor_type,actor_id,action,resource_type,resource_id,\
+         project_id,session_id,task_id,origin,decision,result,correlation_id,details,\
+         schema_version,hash\n",
+    );
+    for r in rows {
+        let o = |v: &Option<String>| v.clone().unwrap_or_default();
+        let cells = [
+            r.seq.to_string(),
+            r.event_id.clone(),
+            r.occurred_at.to_string(),
+            r.actor_type.clone(),
+            o(&r.actor_id),
+            r.action.clone(),
+            o(&r.resource_type),
+            o(&r.resource_id),
+            o(&r.project_id),
+            o(&r.session_id),
+            r.task_id.map(|v| v.to_string()).unwrap_or_default(),
+            r.origin.clone(),
+            r.decision.clone(),
+            r.result.clone(),
+            o(&r.correlation_id),
+            serde_json::to_string(&r.details).unwrap_or_default(),
+            r.schema_version.to_string(),
+            r.hash.clone(),
+        ];
+        s.push_str(&cells.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(","));
+        s.push('\n');
+    }
+    s
+}
+
+static TRILHA: OnceLock<Trail> = OnceLock::new();
+
+/// Abre a trilha global no mesmo arquivo do banco. Chamar uma vez, na subida
+/// do app. Devolve `false` se já estava aberta ou se o arquivo não abriu — o
+/// app sobe sem auditoria em vez de não subir.
+pub fn init_global(path: impl AsRef<Path>) -> bool {
+    if TRILHA.get().is_some() {
+        return false;
+    }
+    match Trail::open(path) {
+        Ok(t) => TRILHA.set(t).is_ok(),
+        Err(e) => {
+            eprintln!("auditoria indisponível: {e}");
+            false
+        }
+    }
+}
+
+/// Para os testes: trilha global em memória.
+pub fn init_global_in_memory() -> bool {
+    if TRILHA.get().is_some() {
+        return false;
+    }
+    Trail::open_in_memory().map(|t| TRILHA.set(t).is_ok()).unwrap_or(false)
+}
+
+pub fn global() -> Option<&'static Trail> {
+    TRILHA.get()
+}
+
+/// Registra sem olhar o resultado. É o que os emissores usam: falha de
+/// auditoria nunca pode derrubar a ação que estava sendo auditada — mas sai no
+/// stderr, porque trilha que some calada é pior que trilha que não existe.
+pub fn log(e: Event) {
+    if let Some(t) = global() {
+        if let Err(err) = t.record(e) {
+            eprintln!("auditoria não gravou: {err}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(action: &str) -> Event {
+        Event::new(ActorType::User, Origin::Desktop, action)
+    }
+
+    #[test]
+    fn cadeia_fecha_e_verificacao_passa() {
+        let t = Trail::open_in_memory().unwrap();
+        for i in 0..5 {
+            t.record(ev("teste.acao").detail("i", i)).unwrap();
+        }
+        let v = t.verify().unwrap();
+        assert!(v.ok(), "cadeia devia estar íntegra: {v:?}");
+        assert_eq!(v.checked, 5);
+    }
+
+    #[test]
+    fn primeiro_elo_parte_do_genesis() {
+        let t = Trail::open_in_memory().unwrap();
+        let r = t.record(ev("teste.acao")).unwrap();
+        assert_eq!(r.prev_hash, GENESIS);
+        assert_eq!(r.seq, 1);
+    }
+
+    #[test]
+    fn alterar_linha_por_fora_quebra_a_verificacao() {
+        let t = Trail::open_in_memory().unwrap();
+        for _ in 0..3 {
+            t.record(ev("teste.acao")).unwrap();
+        }
+        t.c().execute("UPDATE audit SET action='mexido' WHERE seq=2", []).unwrap();
+        let v = t.verify().unwrap();
+        assert_eq!(v.broken_at, Some(2), "{v:?}");
+        assert!(v.problem.unwrap().contains("alterado"));
+    }
+
+    #[test]
+    fn arrancar_linha_do_meio_quebra_a_verificacao() {
+        let t = Trail::open_in_memory().unwrap();
+        for _ in 0..3 {
+            t.record(ev("teste.acao")).unwrap();
+        }
+        t.c().execute("DELETE FROM audit WHERE seq=2", []).unwrap();
+        let v = t.verify().unwrap();
+        assert_eq!(v.broken_at, Some(3), "{v:?}");
+        assert!(v.problem.unwrap().contains("falta o evento 2"));
+    }
+
+    #[test]
+    fn acao_que_falha_tambem_vira_evento() {
+        let t = Trail::open_in_memory().unwrap();
+        let r: Result<(), String> = Err("porta ocupada".into());
+        let rec = t.record(ev("servidor.iniciar").outcome_of(&r)).unwrap();
+        assert_eq!(rec.result, "failure");
+        assert_eq!(rec.details["erro"], serde_json::json!("porta ocupada"));
+    }
+
+    #[test]
+    fn segredo_nao_entra_em_details() {
+        let t = Trail::open_in_memory().unwrap();
+        let rec = t
+            .record(
+                ev("remoto.parear")
+                    .detail("token", "abc123segredo")
+                    .detail("Authorization", "Bearer xyz")
+                    .detail("host", "127.0.0.1"),
+            )
+            .unwrap();
+        assert_eq!(rec.details["token"], serde_json::json!("[removido]"));
+        assert_eq!(rec.details["Authorization"], serde_json::json!("[removido]"));
+        assert_eq!(rec.details["host"], serde_json::json!("127.0.0.1"));
+        assert!(!serde_json::to_string(&rec.details).unwrap().contains("abc123segredo"));
+    }
+
+    #[test]
+    fn segredo_aninhado_tambem_sai() {
+        let d = serde_json::json!({ "config": { "senha": "p", "porta": 8080 } });
+        let m = d.as_object().unwrap().clone();
+        let out = redact(&m);
+        assert_eq!(out["config"]["senha"], serde_json::json!("[removido]"));
+        assert_eq!(out["config"]["porta"], serde_json::json!(8080));
+    }
+
+    #[test]
+    fn texto_longo_e_cortado() {
+        let t = Trail::open_in_memory().unwrap();
+        let rec = t.record(ev("x").detail("saida", "a".repeat(5000))).unwrap();
+        let s = rec.details["saida"].as_str().unwrap();
+        assert!(s.chars().count() < 600, "cortado: {}", s.chars().count());
+        assert!(s.contains("caracteres"));
+    }
+
+    #[test]
+    fn details_gigante_cabe_no_teto() {
+        let t = Trail::open_in_memory().unwrap();
+        let mut e = ev("x");
+        for i in 0..50 {
+            e = e.detail(&format!("campo{i}"), "b".repeat(400));
+        }
+        let rec = t.record(e).unwrap();
+        let len = serde_json::to_string(&rec.details).unwrap().len();
+        assert!(len <= DETAILS_MAX, "{len} bytes");
+        assert!(rec.details.get("cortado").is_some(), "tinha de dizer que cortou");
+    }
+
+    #[test]
+    fn correlacao_liga_eventos_da_mesma_tarefa() {
+        let t = Trail::open_in_memory().unwrap();
+        t.record(ev("tarefa.iniciou").task(7)).unwrap();
+        t.record(ev("ferramenta.executou").task(7)).unwrap();
+        t.record(ev("tarefa.terminou").task(9)).unwrap();
+        let p = t
+            .list(&Filter { correlation_id: Some("task:7".into()), ..Default::default() })
+            .unwrap();
+        assert_eq!(p.total, 2);
+        assert_eq!(p.rows.len(), 2);
+    }
+
+    #[test]
+    fn correlacao_posta_a_mao_nao_e_sobrescrita() {
+        let e = ev("x").correlation("op-42").task(7);
+        assert_eq!(e.correlation_id.as_deref(), Some("op-42"));
+    }
+
+    #[test]
+    fn filtro_de_periodo_e_decisao() {
+        let t = Trail::open_in_memory().unwrap();
+        t.record(ev("a").at(100).decision(Decision::Denied)).unwrap();
+        t.record(ev("b").at(200).decision(Decision::Allowed)).unwrap();
+        t.record(ev("c").at(300).decision(Decision::Denied)).unwrap();
+        let p = t
+            .list(&Filter { from: Some(150), decision: Some("denied".into()), ..Default::default() })
+            .unwrap();
+        assert_eq!(p.rows.len(), 1);
+        assert_eq!(p.rows[0].action, "c");
+    }
+
+    #[test]
+    fn busca_livre_acha_pelo_id_de_sessao() {
+        let t = Trail::open_in_memory().unwrap();
+        t.record(ev("a").session("sess-abc123")).unwrap();
+        t.record(ev("b").session("outra")).unwrap();
+        let p = t.list(&Filter { q: Some("abc123".into()), ..Default::default() }).unwrap();
+        assert_eq!(p.rows.len(), 1);
+        assert_eq!(p.rows[0].action, "a");
+    }
+
+    #[test]
+    fn paginacao_anda_sem_repetir_nem_pular() {
+        let t = Trail::open_in_memory().unwrap();
+        for i in 0..25 {
+            t.record(ev("x").detail("i", i)).unwrap();
+        }
+        let mut vistos: Vec<i64> = Vec::new();
+        let mut before = None;
+        loop {
+            let p = t.list(&Filter { limit: Some(10), before, ..Default::default() }).unwrap();
+            assert_eq!(p.total, 25, "o total é do filtro, não da página");
+            vistos.extend(p.rows.iter().map(|r| r.seq));
+            match p.next {
+                Some(n) => before = Some(n),
+                None => break,
+            }
+        }
+        assert_eq!(vistos.len(), 25);
+        vistos.sort_unstable();
+        vistos.dedup();
+        assert_eq!(vistos.len(), 25, "nenhum evento repetido ou pulado");
+    }
+
+    #[test]
+    fn exportacao_respeita_o_filtro_e_nao_vaza_segredo() {
+        let t = Trail::open_in_memory().unwrap();
+        t.record(ev("remoto.ligar").detail("token", "segredo-do-par")).unwrap();
+        t.record(ev("servidor.parar")).unwrap();
+        let p = t.list(&Filter { action: Some("remoto.ligar".into()), ..Default::default() }).unwrap();
+        let jsonl = to_jsonl(&p.rows);
+        assert_eq!(jsonl.lines().count(), 1);
+        assert!(!jsonl.contains("segredo-do-par"));
+        assert!(!jsonl.contains("servidor.parar"));
+        let csv = to_csv(&p.rows);
+        assert_eq!(csv.lines().count(), 2, "cabeçalho + 1 linha");
+        assert!(!csv.contains("segredo-do-par"));
+    }
+
+    #[test]
+    fn csv_escapa_aspas_e_virgula() {
+        let t = Trail::open_in_memory().unwrap();
+        t.record(ev("x").detail("cmd", "echo \"a,b\"")).unwrap();
+        let p = t.list(&Filter::default()).unwrap();
+        let csv = to_csv(&p.rows);
+        assert!(csv.contains("\"\""), "aspas do conteúdo têm de vir dobradas: {csv}");
+    }
+
+    #[test]
+    fn facetas_listam_so_o_que_existe() {
+        let t = Trail::open_in_memory().unwrap();
+        t.record(Event::new(ActorType::Agent, Origin::Cli, "ferramenta.negada")).unwrap();
+        t.record(Event::new(ActorType::User, Origin::Desktop, "servidor.parar")).unwrap();
+        let f = t.facets().unwrap();
+        assert_eq!(f.actions, vec!["ferramenta.negada", "servidor.parar"]);
+        assert_eq!(f.origins, vec!["cli", "desktop"]);
+        assert_eq!(f.actor_types, vec!["agent", "user"]);
+    }
+
+    #[test]
+    fn id_do_evento_e_unico() {
+        let t = Trail::open_in_memory().unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for _ in 0..200 {
+            assert!(ids.insert(t.record(ev("x")).unwrap().event_id));
+        }
+    }
+}

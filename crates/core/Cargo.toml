@@ -20,6 +20,9 @@ tower-http = { version = "0.6", features = ["fs", "cors"] }
 qrcode = "0.14"
 local-ip-address = "0.6.13"
 rand = "0.9"
+# Encadeamento de hash da trilha de auditoria (já vinha como dependência
+# indireta do rustls; aqui é direta porque o `audit.rs` chama).
+sha2 = "0.10"
 base64 = "0.23.1"
 sysinfo = "0.40.3"
 futures = "0.3.34"
