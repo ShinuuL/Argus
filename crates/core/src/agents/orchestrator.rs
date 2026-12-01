@@ -360,6 +360,50 @@ pub fn compact_reason(context: Option<u64>, limit: u64, idle_secs: Option<i64>) 
     None
 }
 
+/// O que fazer com a compactação antes do turno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compactar {
+    /// Compactar agora, pelo motivo dado.
+    Agora(CompactReason),
+    /// Adiar para o próximo turno: há trabalho em segundo plano que a
+    /// compactação mataria, porque ela descarta o host e mata a árvore.
+    Adiar { motivo: CompactReason, tarefas: usize },
+    Nao,
+}
+
+/// Junta os três fatores da decisão. Vive fora do fluxo do turno porque lá era
+/// um `if let` de três campos dentro de um `tokio::spawn`, impossível de testar
+/// sem subir CLI — e justamente o caso que importa (adiar com trabalho vivo)
+/// ficava sem teste. Nenhum log real tem compactação e tarefa de fundo juntas
+/// (27 logs com uma, 5 com a outra, interseção vazia em 2026-12-01), então este
+/// teste é a única prova que existe até alguém reproduzir na janela.
+pub fn decide_compactar(motivo: Option<CompactReason>, provedor: &str, segundo_plano: usize) -> Compactar {
+    match (motivo, provedor, segundo_plano) {
+        // Só o claude tem `/compact` no `-p`.
+        (Some(m), "claude", 0) => Compactar::Agora(m),
+        (Some(m), "claude", n) => Compactar::Adiar { motivo: m, tarefas: n },
+        _ => Compactar::Nao,
+    }
+}
+
+/// Trabalho em segundo plano de uma conversa. `listed` é o último tamanho da
+/// lista que a CLI informou; `detached` são os subagentes soltos que ainda não
+/// voltaram. As duas fontes se somam porque contam coisas diferentes: shell em
+/// segundo plano na primeira, subagentes na segunda.
+#[derive(Debug, Default, Clone)]
+struct BackgroundWork {
+    listed: usize,
+    /// Ids dos subagentes soltos, não uma contagem: o `SubagentEnd` de um
+    /// subagente comum (que nunca foi solto) não pode descontar um solto.
+    detached: std::collections::HashSet<String>,
+}
+
+impl BackgroundWork {
+    fn total(&self) -> usize {
+        self.listed + self.detached.len()
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum OrchestratorError {
     #[error("provedor desconhecido: {0}")]
@@ -404,6 +448,12 @@ struct Inner {
     acp_asks: Mutex<HashMap<TaskId, Vec<super::acp::Ask>>>,
     /// Conversas ACP cujo host deve ficar vivo depois de um cancelamento confirmado.
     acp_keep: Mutex<std::collections::HashSet<TaskId>>,
+    /// Trabalho em segundo plano vivo por conversa. Duas fontes, porque nenhuma
+    /// sozinha cobre tudo: a lista corrente da CLI (`background_tasks_changed`,
+    /// que vê shell em segundo plano) e os subagentes soltos (`SubagentDetached`,
+    /// que a lista não traz). Matar a CLI com isto acima de zero é jogar fora
+    /// trabalho que o usuário não sabe que estava andando.
+    bg_live: Mutex<HashMap<TaskId, BackgroundWork>>,
     tx: broadcast::Sender<OrchestratorEvent>,
     next_id: AtomicU64,
     db: Option<Arc<Db>>,
@@ -569,6 +619,7 @@ impl Orchestrator {
                 acp_pids: Mutex::new(HashMap::new()),
                 acp_asks: Mutex::new(HashMap::new()),
                 acp_keep: Mutex::new(std::collections::HashSet::new()),
+                bg_live: Mutex::new(HashMap::new()),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
@@ -880,7 +931,15 @@ impl Orchestrator {
             // para o turno (e cada ferramenta dele) não reler/regravar o histórico
             // inteiro. Só o claude tem `/compact` no `-p`.
             if let (Some(sid), false) = (session.as_deref(), t.handoff) {
-                if let (Some(why), "claude") = (this.needs_compact(id, idle), prov.id()) {
+                // Trabalho em segundo plano de pé: a compactação descarta o host
+                // e mataria a árvore. Fica para o próximo turno — o caso comum
+                // (deixar um job longo rodando e voltar no dia seguinte) caía
+                // justamente aqui, no gatilho de conversa parada.
+                let decisao = decide_compactar(this.needs_compact(id, idle), prov.id(), this.background_live(id));
+                if let Compactar::Adiar { motivo, tarefas } = decisao {
+                    tracing::info!(task = id, tarefas, motivo = motivo.id(), "compact adiado: trabalho em segundo plano");
+                }
+                if let Compactar::Agora(why) = decisao {
                     // `/compact` é um turno à parte e troca a sessão da CLI: um
                     // host vivo não pode receber isso. Descarta; o turno seguinte
                     // abre outro com `--resume` da nova sessão.
@@ -1482,6 +1541,27 @@ impl Orchestrator {
                 let _ = self.inner.tx.send(OrchestratorEvent::Mural { claim, conflicts });
             }
         }
+        // Contagem do trabalho em segundo plano, antes de qualquer `return` dos
+        // ramos abaixo. `BackgroundTasks` para aqui: não é histórico nem tela.
+        match ev.inner() {
+            AgentEvent::BackgroundTasks { live } => {
+                self.inner.bg_live.lock().unwrap().entry(id).or_default().listed = *live;
+                return;
+            }
+            // O fim de um subagente solto só chega pelo `task_notification`, que
+            // pode cair num turno seguinte: é exatamente o trabalho que não se
+            // pode matar no meio.
+            AgentEvent::SubagentDetached { id: sub } => {
+                self.inner.bg_live.lock().unwrap().entry(id).or_default().detached.insert(sub.clone());
+            }
+            AgentEvent::SubagentEnd { id: sub, .. } => {
+                let mut m = self.inner.bg_live.lock().unwrap();
+                if let Some(w) = m.get_mut(&id) {
+                    w.detached.remove(sub);
+                }
+            }
+            _ => {}
+        }
         match &ev {
             AgentEvent::Session(s) => {
                 let changed = {
@@ -1594,9 +1674,46 @@ impl Orchestrator {
         self.record(id, task, turn, ev);
     }
 
+    /// Quanto trabalho em segundo plano esta conversa tem de pé agora.
+    fn background_live(&self, id: TaskId) -> usize {
+        self.inner.bg_live.lock().unwrap().get(&id).map_or(0, BackgroundWork::total)
+    }
+
+    /// Zera a contagem da conversa e, se havia trabalho de pé, avisa no chat.
+    /// Chamado por todo caminho que mata a árvore da CLI.
+    fn warn_background_killed(&self, id: TaskId) {
+        let live = self.inner.bg_live.lock().unwrap().remove(&id).map_or(0, |w| w.total());
+        if live == 0 {
+            return;
+        }
+        let plural = if live == 1 { "tarefa encerrada" } else { "tarefas encerradas" };
+        let ev = AgentEvent::Notice {
+            level: "warn".into(),
+            text: format!("{live} {plural} em segundo plano junto com o processo do agente"),
+        };
+        // Vai ao histórico, não só à tela. O descarte costuma acontecer *entre*
+        // turnos (compactação, troca de opções, cancelamento sem ack), quando
+        // ninguém está olhando: um aviso que só existe ao vivo some justamente
+        // no caso que ele foi feito para cobrir. Sem tarefa conhecida resta a
+        // transmissão — é o caminho da exclusão, onde não há histórico a gravar.
+        match self.task(id) {
+            Some(t) => {
+                let turn = t.turns as i64;
+                self.record(id, &t, turn, ev);
+            }
+            None => {
+                let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+            }
+        }
+    }
+
     /// Remove o host da conversa e mata a árvore da CLI. Serve também em contexts
     /// síncronos (troca de provedor, exclusão): o kill roda numa task do runtime.
     fn discard_host(&self, id: TaskId) {
+        // Matar a árvore leva junto shell em segundo plano e subagentes soltos.
+        // Antes isso era silencioso: o usuário só descobria pelo silêncio, e o
+        // turno seguinte ainda reabria a CLI como se nada tivesse acontecido.
+        self.warn_background_killed(id);
         self.inner.hosts.lock().unwrap().remove(&id);
         // Mata todo host já aberto nesta conversa, não só o que estava no mapa:
         // um pid que saiu do mapa por outro caminho ficava vivo até o Argus
@@ -2136,7 +2253,9 @@ impl Orchestrator {
             })
         };
         if let Some(pid) = stale_pid {
-            log.line("meta", &format!("host descartado: opcoes mudaram entre turnos (pid {:?})", pid));
+            let bg = self.background_live(id);
+            log.line("meta", &format!("host descartado: opcoes mudaram entre turnos (pid {pid:?}, {bg} em segundo plano)"));
+            self.warn_background_killed(id);
             self.inner.hosts.lock().unwrap().remove(&id);
             kill_pid(pid).await;
         }
@@ -2207,8 +2326,6 @@ impl Orchestrator {
         let model_out = turn_model.clone();
         let tracker = Arc::new(Mutex::new(prov.turn_tracker()));
         let tracker_out = tracker.clone();
-        let looped = Arc::new(Notify::new());
-        let looped_out = looped.clone();
         let prov_out = prov.clone();
         let log_out = log.clone();
         let timer_out = *timer;
@@ -2216,7 +2333,6 @@ impl Orchestrator {
         let mut saw_event = false;
         let mut ended = false;
         let mut cancelled = false;
-        let mut stopped = false;
         let mut eof = false;
         let mut cancel_acknowledged = false;
         let mut cancel_deadline: Option<std::time::Instant> = None;
@@ -2260,7 +2376,6 @@ impl Orchestrator {
                         cancel_deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
                         continue;
                     }
-                    _ = looped_out.notified() => { stopped = true; break; }
                 }
             };
             let Some(msg) = msg else { eof = true; break; };
@@ -2329,11 +2444,10 @@ impl Orchestrator {
                 tr.transform(evs)
             };
             for ev in evs {
-                let stop = guard.observe(&ev);
+                let repeating = guard.observe(&ev);
                 this.record_turn_event(id, &t, turn, ev, model_out.as_deref(), &used);
-                if let Some(msg) = stop {
-                    this.record_turn_event(id, &t, turn, AgentEvent::Result { ok: false, summary: msg, cost: None }, model_out.as_deref(), &used);
-                    looped_out.notify_one();
+                if let Some(msg) = repeating {
+                    this.record_turn_event(id, &t, turn, AgentEvent::Notice { level: "warn".into(), text: msg }, model_out.as_deref(), &used);
                 }
             }
             if ends_turn {
@@ -2357,7 +2471,7 @@ impl Orchestrator {
         if cancelled && !cancel_confirmed {
             log.line("meta", "cancel sem confirmacao: host descartado");
         }
-        let keep = (ended && !eof && !cancelled && !stopped && correlated) || cancel_confirmed;
+        let keep = (ended && !eof && !cancelled && correlated) || cancel_confirmed;
         if ended && !correlated && !cancel_confirmed {
             log.line("meta", "result sem correlacao: host descartado");
         }
@@ -2380,7 +2494,7 @@ impl Orchestrator {
             self.discard_host(id);
         }
         log.latency("result", timer.elapsed_ms());
-        let end = if cancelled || stopped {
+        let end = if cancelled {
             TurnEnd::Cancelled
         } else if ended {
             TurnEnd::Exited { ok: true }
@@ -2391,7 +2505,7 @@ impl Orchestrator {
         for ev in tail {
             self.record_turn_event(id, task, turn, ev, turn_model.as_deref(), &used_model);
         }
-        let st = if cancelled || stopped {
+        let st = if cancelled {
             TaskState::Cancelled
         } else if ended {
             TaskState::Completed
@@ -2566,9 +2680,6 @@ impl Orchestrator {
         let tracker = Arc::new(std::sync::Mutex::new(prov.turn_tracker()));
         let tracker_out = tracker.clone();
         let model_out = turn_model.clone();
-        // Loop (mesma ferramenta 3x seguidas): para o turno pelo core.
-        let looped = Arc::new(Notify::new());
-        let looped_out = looped.clone();
         let log_out = log.clone();
         let log_err = log.clone();
         let log_first = log.clone();
@@ -2590,12 +2701,12 @@ impl Orchestrator {
                     tr.transform(evs)
                 };
                 for ev in evs {
-                    let stop = guard.observe(&ev);
+                    // Repetição avisa e segue: o turno continua, e quem para é o
+                    // usuário pelo "Interromper".
+                    let repeating = guard.observe(&ev);
                     this.record_turn_event(id, &t, turn, ev, model_out.as_deref(), &used);
-                    if let Some(msg) = stop {
-                        this.record_turn_event(id, &t, turn, AgentEvent::Result { ok: false, summary: msg, cost: None }, model_out.as_deref(), &used);
-                        looped_out.notify_one();
-                        return;
+                    if let Some(msg) = repeating {
+                        this.record_turn_event(id, &t, turn, AgentEvent::Notice { level: "warn".into(), text: msg }, model_out.as_deref(), &used);
                     }
                 }
             }
@@ -2625,7 +2736,7 @@ impl Orchestrator {
                 (if s.success() { TaskState::Completed } else { TaskState::Failed(format!("código de saída {:?}", s.code())) },
                  TurnEnd::Exited { ok: s.success() })
             }
-            _ = async { tokio::select! { _ = cancel.notified() => {}, _ = looped.notified() => {} } } => {
+            _ = cancel.notified() => {
                 kill_tree(&mut child).await;
                 out_task.abort();
                 err_task.abort();
@@ -3698,6 +3809,52 @@ mod tests {
         o.discard_host(id);
     }
 
+    /// A contagem do trabalho em segundo plano soma a lista corrente da CLI e os
+    /// subagentes soltos, e o `SubagentEnd` de um subagente comum não desconta um
+    /// solto. Ao descartar o host, o que morre vira aviso no chat.
+    #[tokio::test]
+    async fn conta_trabalho_em_segundo_plano_e_avisa_ao_descartar() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = Orchestrator::new(vec![Arc::new(HostFake::new(dir.path()))]);
+        let id = o.submit(dir.path(), "hostfake", "um").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        let t = o.task(id).unwrap();
+
+        o.record(id, &t, 1, AgentEvent::BackgroundTasks { live: 2 });
+        o.record(id, &t, 1, AgentEvent::SubagentDetached { id: "solto".into() });
+        assert_eq!(o.background_live(id), 3);
+
+        // Subagente comum terminando: não mexe no solto.
+        o.record(id, &t, 1, AgentEvent::SubagentEnd { id: "outro".into(), ok: true, result: String::new() });
+        assert_eq!(o.background_live(id), 3);
+        o.record(id, &t, 1, AgentEvent::SubagentEnd { id: "solto".into(), ok: true, result: String::new() });
+        assert_eq!(o.background_live(id), 2);
+
+        // A lista é o valor corrente, não um acumulado.
+        o.record(id, &t, 1, AgentEvent::BackgroundTasks { live: 1 });
+        assert_eq!(o.background_live(id), 1);
+
+        let mut rx = o.subscribe();
+        o.discard_host(id);
+        let aviso = loop {
+            match rx.try_recv() {
+                Ok(OrchestratorEvent::Agent { event: AgentEvent::Notice { text, .. }, .. }) => break Some(text),
+                Ok(_) => continue,
+                Err(_) => break None,
+            }
+        };
+        assert_eq!(aviso.as_deref(), Some("1 tarefa encerrada em segundo plano junto com o processo do agente"));
+        assert_eq!(o.background_live(id), 0, "o descarte zera a contagem");
+
+        // Sem trabalho de pé, o descarte é mudo: aviso só quando morreu algo.
+        let mut rx = o.subscribe();
+        o.discard_host(id);
+        assert!(
+            !matches!(rx.try_recv(), Ok(OrchestratorEvent::Agent { event: AgentEvent::Notice { .. }, .. })),
+            "descarte sem trabalho vivo não avisa nada"
+        );
+    }
+
     /// Espera o fim de um turno que fala com a CLI de verdade (minutos, não
     /// segundos como o `wait_final` dos falsos).
     async fn wait_final_real(o: &Orchestrator, id: TaskId) -> TaskState {
@@ -4626,6 +4783,26 @@ mod tests {
         assert_eq!(compact_reason(Some(80_000), l, Some(CACHE_TTL_SECS)), None);
         assert_eq!(compact_reason(Some(59_999), l, Some(CACHE_TTL_SECS * 5)), None);
         assert_eq!(compact_reason(Some(80_000), l, None), None);
+    }
+
+    /// A regra que protege o trabalho em segundo plano da compactação. É o
+    /// gatilho `Idle` que importa: o caso real é deixar um job longo rodando e
+    /// voltar no dia seguinte, quando a pausa passou da vida do cache.
+    #[test]
+    fn compact_adia_com_trabalho_em_segundo_plano() {
+        use CompactReason::{Idle, Size};
+        // Sem trabalho de pé, compacta pelos dois motivos.
+        assert_eq!(decide_compactar(Some(Idle), "claude", 0), Compactar::Agora(Idle));
+        assert_eq!(decide_compactar(Some(Size), "claude", 0), Compactar::Agora(Size));
+        // Uma tarefa viva já adia, e o motivo sobrevive para o log.
+        assert_eq!(decide_compactar(Some(Idle), "claude", 1), Compactar::Adiar { motivo: Idle, tarefas: 1 });
+        assert_eq!(decide_compactar(Some(Size), "claude", 4), Compactar::Adiar { motivo: Size, tarefas: 4 });
+        // Sem motivo não há o que adiar: trabalho vivo sozinho não decide nada.
+        assert_eq!(decide_compactar(None, "claude", 3), Compactar::Nao);
+        // Fora do claude não existe `/compact` no `-p`: nem compacta nem adia,
+        // senão o log anunciaria um adiamento que nunca ia acontecer.
+        assert_eq!(decide_compactar(Some(Idle), "opencode", 0), Compactar::Nao);
+        assert_eq!(decide_compactar(Some(Idle), "opencode", 2), Compactar::Nao);
     }
 
     /// O que o popover de limites recebe: só janela informada e ciclo vivo, no

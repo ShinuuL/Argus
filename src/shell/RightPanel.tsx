@@ -6,6 +6,7 @@ import { AgentsPanel } from "@/views/agentmap/AgentsPanel";
 import { ChangesPanel, diffFiles } from "@/views/session/panels";
 import { ChecklistPanel } from "@/views/session/ChecklistPanel";
 import ServersView from "@/views/servers";
+import PreviewPanel from "@/views/preview";
 import { Tab, Tabs } from "@/ui";
 import type { ActiveContext } from "./useActiveContext";
 
@@ -61,6 +62,7 @@ export function RightPanel({ ctx }: { ctx: ActiveContext }) {
         {tab === "changes" && <ChangesPanel taskId={ctx.taskId} project={ctx.project} />}
         {tab === "agents" && <AgentsPanel taskId={ctx.taskId} />}
         {tab === "servers" && <ServersView />}
+        {tab === "preview" && <PreviewPanel project={ctx.project} />}
         {tab === "checklist" && <ChecklistPanel taskId={ctx.taskId} project={ctx.project} />}
       </div>
     </aside>

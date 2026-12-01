@@ -161,6 +161,11 @@ pub enum AgentEvent {
     /// Aviso da CLI que vale mostrar: nova tentativa na API, hook que falhou,
     /// notificação. `level`: "info", "warn" ou "err".
     Notice { level: String, text: String },
+    /// Lista corrente de trabalho em segundo plano informada pela CLI (claude
+    /// `background_tasks_changed`): só o tamanho interessa. Não vai ao histórico
+    /// nem à interface: serve ao orquestrador para não matar a CLI com trabalho
+    /// em voo (compactação automática, troca de opções, descarte do host).
+    BackgroundTasks { live: usize },
     /// Andamento de um subagente (claude `task_progress`): o que ele está
     /// fazendo agora e os números até aqui. Só ao vivo, não vai ao histórico.
     SubagentProgress { id: String, activity: String, tokens: Option<u64>, tool_uses: Option<u64>, duration_ms: Option<u64> },
@@ -405,6 +410,7 @@ impl AgentEvent {
             AgentEvent::ProviderSwitch { .. } => "ProviderSwitch",
             AgentEvent::Denied { .. } => "Denied",
             AgentEvent::Context(_) => "Context",
+            AgentEvent::BackgroundTasks { .. } => "BackgroundTasks",
         }
     }
 }

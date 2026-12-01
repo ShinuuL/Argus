@@ -981,6 +981,14 @@ impl StreamParser {
                     }
                     vec![AgentEvent::Notice { level: "warn".into(), text }]
                 }
+                // Lista corrente do trabalho em segundo plano (conferido na 2.1.220:
+                // `tasks` com `task_id`/`task_type`/`description`, e `[]` quando
+                // nada está de pé). É a única fonte que diz, a qualquer momento,
+                // se matar a CLI agora joga trabalho fora.
+                (Some("background_tasks_changed"), _) => match v.get("tasks").and_then(Value::as_array) {
+                    Some(tasks) => vec![AgentEvent::BackgroundTasks { live: tasks.len() }],
+                    None => vec![],
+                },
                 // task_started/task_progress/task_updated, status e hooks ok: sem evento de UI.
                 _ => vec![],
             },
@@ -1407,6 +1415,21 @@ mod tests {
     /// Sem o `SubagentDetached` a tela não distinguia este caso de um subagente
     /// morto no meio: os dois ficavam sem fim, e o fim do turno rotulava ambos
     /// de "interrompido" — o que levava a relançar trabalho ainda em andamento.
+    /// Linhas reais da 2.1.220: a lista vem cheia enquanto o shell em segundo
+    /// plano roda e vazia quando ele acaba. É o sinal que diz se matar a CLI
+    /// agora joga trabalho fora.
+    #[test]
+    fn lista_de_trabalho_em_segundo_plano() {
+        let p = ClaudeProvider::new();
+        let cheia = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bs2q823af","task_type":"local_bash","description":"cargo test workspace"}],"session_id":"s"}"#;
+        let vazia = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"s"}"#;
+        assert_eq!(p.parse_line(cheia), vec![AgentEvent::BackgroundTasks { live: 1 }]);
+        assert_eq!(p.parse_line(vazia), vec![AgentEvent::BackgroundTasks { live: 0 }]);
+        // Sem a lista não há o que afirmar: melhor nenhum evento que um zero falso.
+        let sem = r#"{"type":"system","subtype":"background_tasks_changed","session_id":"s"}"#;
+        assert_eq!(p.parse_line(sem), vec![]);
+    }
+
     #[test]
     fn subagente_em_segundo_plano_nao_e_interrupcao() {
         let p = ClaudeProvider::new();

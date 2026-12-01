@@ -1,0 +1,23 @@
+/* Prévia do servidor de dev do projeto ativo (painel direito). */
+.pv { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+
+.pv-bar {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.pv-state { flex: 1 1 auto; min-width: 0; font-size: var(--fs-2); color: var(--text-2); }
+.pv-state b { color: var(--text); font-weight: 600; }
+.pv-actions { display: flex; gap: 6px; flex: none; }
+.pv-actions button { display: inline-flex; align-items: center; gap: 5px; }
+
+.pv-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
+
+.pv-note {
+  flex: none; margin: 0; padding: 6px 10px; border-top: 1px solid var(--border);
+  font-size: var(--fs-1); color: var(--text-2); line-height: 1.45;
+}
+
+.pv-empty { display: flex; flex-direction: column; gap: var(--space-2); padding: 14px 12px; }
+.pv-empty h2 { margin: 0; font-size: var(--fs-2); font-weight: 600; color: var(--text); }
+.pv-empty p { margin: 0; font-size: var(--fs-2); color: var(--text-2); line-height: 1.5; }
+.pv-empty .pv-actions { justify-content: flex-start; }

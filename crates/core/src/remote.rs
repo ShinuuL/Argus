@@ -568,6 +568,33 @@ fn known_projects(st: &AppState) -> Vec<std::path::PathBuf> {
     v
 }
 
+/// Rota `/mcp`: o Argus servindo as próprias fontes por MCP (ver
+/// [`crate::mcp_server`]). Mesmo token das outras rotas, mesmo `127.0.0.1`.
+///
+/// O corpo é uma mensagem JSON-RPC ou um lote delas. Notificação (mensagem sem
+/// `id`) não gera resposta: um lote só de notificações sai como `202`, com
+/// corpo vazio, que é o que o protocolo pede.
+async fn mcp(State(st): State<AppState>, body: String) -> Response {
+    let Ok(v) = serde_json::from_str::<Value>(&body) else {
+        // -32700: JSON inválido. Sem `id`, porque não deu para ler qual era.
+        return Json(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "JSON inválido" } })).into_response();
+    };
+    let ctx = crate::mcp_server::McpCtx::new(known_projects(&st));
+    match &v {
+        Value::Array(msgs) => {
+            let out: Vec<Value> = msgs.iter().filter_map(|m| crate::mcp_server::handle(m, &ctx)).collect();
+            if out.is_empty() {
+                return StatusCode::ACCEPTED.into_response();
+            }
+            Json(Value::Array(out)).into_response()
+        }
+        _ => match crate::mcp_server::handle(&v, &ctx) {
+            Some(r) => Json(r).into_response(),
+            None => StatusCode::ACCEPTED.into_response(),
+        },
+    }
+}
+
 /// Projetos conhecidos: `[{ "name", "path" }]`, por nome.
 async fn projects(State(st): State<AppState>) -> Response {
     let mut v: Vec<Value> = known_projects(&st)
@@ -744,6 +771,7 @@ fn router(st: AppState) -> Router {
         .route("/icon.svg", get(icon))
         .route("/api/tasks", get(list_tasks).post(create_task))
         .route("/api/projects", get(projects))
+        .route("/mcp", post(mcp))
         .route("/api/providers", get(providers))
         .route("/api/pricing", get(pricing))
         .route("/api/servers", get(servers_list))
@@ -1042,7 +1070,7 @@ mod tests {
         }
         let posts = [
             "/api/tasks", "/api/tasks/1/reply", "/api/tasks/1/cancel", "/api/autowork", "/api/tasks/1/autowork/pause", "/api/servers/1/kill",
-            "/api/uploads", "/api/permissions/allow",
+            "/api/uploads", "/api/permissions/allow", "/mcp",
         ];
         for path in posts {
             let r = http(port, post(path, "", "{}")).await;
@@ -1052,6 +1080,39 @@ mod tests {
         assert!(ws_status(port, "").await.starts_with("HTTP/1.1 401"));
         assert!(ws_status(port, "Cookie: argus_token=errado\r\n").await.starts_with("HTTP/1.1 401"));
         assert!(ws_status(port, &format!("Cookie: {COOKIE}={token}\r\n")).await.starts_with("HTTP/1.1 101"));
+        srv.stop();
+    }
+
+    /// A rota `/mcp` pelo fio: aperto de mão, catálogo e uma chamada de
+    /// ferramenta, com o mesmo token das outras rotas. Notificação sai `202`
+    /// sem corpo, e JSON quebrado vira erro de protocolo, não 500.
+    #[tokio::test]
+    async fn mcp_route_speaks_json_rpc() {
+        let srv = RemoteServer::new();
+        let port = srv.start(Orchestrator::new(vec![]), 0, Exposure::Lan).await.unwrap().port;
+        let token = srv.token.read().unwrap().clone();
+        let auth = format!("Authorization: Bearer {token}\r\n");
+        let pedir = |body: String| {
+            let auth = auth.clone();
+            async move { http(port, post("/mcp", &auth, &body)).await }
+        };
+
+        let r = pedir(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }).to_string()).await;
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+        assert!(r.contains(crate::mcp_server::PROTOCOL_VERSION), "{r}");
+
+        let r = pedir(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }).to_string()).await;
+        assert!(r.contains("memoria_buscar") && r.contains("mural_postar"), "{r}");
+
+        let r = pedir(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "mural_postar", "arguments": { "texto": "pelo fio", "de": "teste" } } }).to_string()).await;
+        assert!(r.contains("postado para todos"), "{r}");
+
+        // Notificação: aceita e cala.
+        let r = pedir(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string()).await;
+        assert!(r.starts_with("HTTP/1.1 202"), "{r}");
+
+        let r = pedir("{isto não é json".into()).await;
+        assert!(r.starts_with("HTTP/1.1 200") && r.contains("-32700"), "{r}");
         srv.stop();
     }
 

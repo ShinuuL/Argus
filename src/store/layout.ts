@@ -16,19 +16,21 @@ export const AREAS: { id: Area; label: string }[] = [
   { id: "devices", label: "Dispositivos" },
   { id: "metrics", label: "Métricas" },
   { id: "terminal", label: "Terminal" },
-  { id: "tasks", label: "Tarefas agendadas" },
+  { id: "tasks", label: "Rotinas" },
   { id: "settings", label: "Configurações" },
   { id: "agents", label: "Agentes" },
 ];
 
 /** Abas do inspetor (painel direito da área chat). */
-export type RightTab = "changes" | "files" | "agents" | "servers" | "checklist";
+export type RightTab = "changes" | "files" | "agents" | "servers" | "preview" | "checklist";
 
 export const RIGHT_TABS: { id: RightTab; label: string }[] = [
   { id: "changes", label: "Alterações" },
   { id: "files", label: "Arquivos" },
   { id: "agents", label: "Agentes" },
   { id: "servers", label: "Servidores" },
+  // Depois de Servidores: a prévia embute o servidor de dev que aquela aba inicia.
+  { id: "preview", label: "Prévia" },
   { id: "checklist", label: "Pendências" },
 ];
 

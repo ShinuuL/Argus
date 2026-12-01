@@ -2,10 +2,15 @@
 //! várias vezes seguidas. Roda no core, então vale com a aba fechada e no remoto.
 //! Só conta as ferramentas do agente principal (eventos `Scoped` de subagente
 //! não entram nem quebram a sequência).
+//!
+//! Avisa, não interrompe. Antes isto encerrava o turno, e encerrava errado: ler
+//! o mesmo arquivo três vezes enquanto outro agente o reescreve, ou repetir um
+//! comando esperando o estado mudar, é trabalho legítimo. Quem decide parar é o
+//! usuário, pelo "Interromper" — aqui só fica o recado de que está repetindo.
 
 use super::provider::AgentEvent;
 
-/// Quantas chamadas idênticas seguidas param o turno.
+/// Quantas chamadas idênticas seguidas rendem um aviso.
 pub const REPEAT_LIMIT: u32 = 3;
 
 #[derive(Debug, Default)]
@@ -40,7 +45,7 @@ impl RepeatGuard {
 }
 
 pub fn message(tool: &str) -> String {
-    format!("Parei: o agente repetiu {tool} {REPEAT_LIMIT} vezes seguidas")
+    format!("O agente repetiu {tool} {REPEAT_LIMIT} vezes seguidas com a mesma entrada")
 }
 
 #[cfg(test)]
@@ -53,13 +58,13 @@ mod tests {
     }
 
     #[test]
-    fn stops_on_third_identical_call() {
+    fn warns_on_third_identical_call() {
         let mut g = RepeatGuard::new();
         let a = tool("Read", json!({"file": "a.rs", "n": 1}));
         assert_eq!(g.observe(&a), None);
         assert_eq!(g.observe(&AgentEvent::Text("pensando".into())), None, "texto não quebra a sequência");
         assert_eq!(g.observe(&tool("Read", json!({"n": 1, "file": "a.rs"}))), None, "ordem das chaves não importa");
-        assert_eq!(g.observe(&a).as_deref(), Some("Parei: o agente repetiu Read 3 vezes seguidas"));
+        assert_eq!(g.observe(&a).as_deref(), Some("O agente repetiu Read 3 vezes seguidas com a mesma entrada"));
         // Recomeça depois de disparar.
         assert_eq!(g.observe(&a), None);
     }

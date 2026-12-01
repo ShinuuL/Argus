@@ -118,11 +118,41 @@ Ideia do usuário: em vez de cada projeto reaprender onde fica a memória, o Arg
 
 **Como:** o `remote.rs` já é um servidor axum com token; a rota `/mcp` (HTTP streamable) entra nele e aproveita a mesma autenticação. O registro na CLI o Argus já sabe fazer sozinho — `mcp.rs` tem o `add`, então é um botão em Configurações, não um passo manual.
 
-**Três coisas para decidir antes de escrever código**, porque todas mudam o desenho:
+### Feito em 2026-12-01 — a rota existe
 
-1. **Escopo de leitura.** A memória é pessoal e atravessa projetos. Um agente trabalhando no projeto A consultando uma nota do projeto B copia aquele conteúdo para o histórico de A. O frontmatter já tem `projetos:` — o filtro natural é servir por projeto e exigir pedido explícito para sair dele. Credencial nenhuma passa, em hipótese alguma.
-2. **Recursão.** Um agente *do Argus* consultando o Argus no meio de um turno do Argus. O `loop_guard` existe, mas foi feito para outro problema; vale conferir antes, não depois.
-3. **Quando o servidor liga.** O remoto hoje sobe sob demanda e com Funnel; o MCP precisa estar de pé sempre que houver agente rodando. A resposta compatível com o que já foi decidido é: `127.0.0.1`, sem Funnel, sem prompt de firewall.
+- [x] **Rota `POST /mcp`** no router protegido de `remote.rs`, com o mesmo token
+      (`Bearer` ou cookie) das outras. Novo módulo `crates/core/src/mcp_server.rs`
+      — o contrário de `mcp.rs`, que registra servidores de terceiros nas CLIs.
+      Transporte: JSON-RPC 2.0 por requisição, sem sessão e sem SSE (nada aqui
+      transmite ao vivo; inventar estado seria peso morto). Trata `initialize`,
+      `ping`, `tools/list` e `tools/call`, aceita lote, e **notificação**
+      (mensagem sem `id`) sai `202` sem corpo, como o protocolo pede.
+- [x] **As três decisões**, respondidas e gravadas no topo do módulo:
+      1. *Escopo de leitura*: `memoria_buscar` filtra pelo `projetos:` do
+         frontmatter; só sai disso com `todos_os_projetos: true`, e a resposta
+         **diz** que foi mais longe. Nota sem `projetos:` vale para todos (é
+         preferência geral; esconder seria pior). Nenhuma ferramenta lê arquivo
+         fora da pasta da memória nem devolve credencial.
+      2. *Recursão*: resolvida por **omissão de poder** — nenhuma ferramenta
+         daqui cria turno, tarefa ou subagente. Um agente do Argus chamando o
+         Argus lê e posta recado; não se multiplica. Conferido que o
+         `loop_guard` só avisa de chamada repetida e não precisou mudar.
+      3. *Quando liga*: junto com o resto do `remote.rs`, em `127.0.0.1`, sem
+         Funnel e sem prompt de firewall.
+- [x] Ferramentas v1: `memoria_buscar`, `projetos_listar`, `mural_ver`,
+      `mural_postar`. Erro de ferramenta volta como `isError` no resultado (o
+      agente lê a explicação), e erro de protocolo como `error` do JSON-RPC.
+- [ ] Faltam do catálogo proposto: `memoria_gravar`, `sessoes_buscar`,
+      `projeto_status` e `fontes_projeto`. As duas primeiras são escrita no
+      vault e consulta ao `db.rs` — cada uma é um desenho próprio.
+- [ ] **Botão em Configurações** que registra o Argus na CLI com `mcp.rs::add`.
+      Sem ele, o agente até pode usar a rota, mas alguém tem de registrar o
+      servidor à mão — e o servidor remoto precisa estar ligado.
+
+Testes: 8 em `mcp_server::tests` (aperto de mão, catálogo, notificação sem
+resposta, ferramenta desconhecida, escopo por projeto, recado vazio) e
+`remote::tests::mcp_route_speaks_json_rpc` pelo fio, com token. A `/mcp` entrou
+na lista de `every_route_requires_the_token`.
 
 ## Pendências por prioridade (2026-11-19)
 
@@ -416,17 +446,34 @@ tempo.
 
 **Fase 1 — o mural vira mural de verdade** (`mural.rs`, sem tocar em CLI)
 
-- [ ] `Recado { de, para: Vec<Alvo>, texto, at }` ao lado de `Claim`, no mesmo
-      módulo e na mesma linha do tempo. `Alvo` é `Agente(String)`, `Grupo` ou
-      `Todos`. Sem mensagem privada, pela mesma razão do Swarm: conversa
-      partida não dá para auditar.
-- [ ] O aviso de início de turno (`Mural::aviso`) passa a carregar os recados
-      endereçados àquele agente desde o último turno dele, junto das `Claim`
-      que já carrega. **É assim que um agente "ouve" o outro sem a CLI
-      cooperar** — o mesmo truque que já funciona para arquivos.
-- [ ] Ferramenta `mural_postar(para, texto)` exposta por MCP (aproveitando a
-      seção "Argus como servidor MCP" acima, que já prevê a rota `/mcp` em
-      `remote.rs`). Sem isso o agente só lê o mural; com isso ele responde.
+- [x] (2026-12-01) `Recado { id, de, para: Vec<Alvo>, texto, at }` ao lado de
+      `Claim`, no mesmo módulo e na mesma linha do tempo. `Alvo` é
+      `Agente(String)`, `Grupo(String)` ou `Todos`; `Quem { task, agent }` é a
+      identidade — a que existe hoje é a conversa e, dentro dela, o subagente;
+      os nomes próprios do Enxame entram pelo `Brief` da Fase 2 **sem mudar o
+      tipo**. `Grupo` hoje é a conversa (`tarefa 3`), que já é um grupo útil.
+      `Alvo::casa` ignora caixa e o `@` da frente: quem escreve a menção é um
+      modelo, e ele escreve dos dois jeitos. Sem mensagem privada.
+- [x] (2026-12-01) `Mural::aviso` carrega os recados endereçados ao agente
+      desde o último turno dele, junto das `Claim`. A marca de leitura é por
+      destinatário e por `id` (data não serve: dois recados cabem no mesmo
+      segundo); `Mural::aviso_de(&Quem, now)` atende um subagente, e
+      `aviso(task, now)` é o agente principal. Entrega é uma vez só.
+      **Política de retenção** (risco 3 da lista abaixo): recado não vence por
+      tempo como a `Claim` — um agente que dormiu duas horas tem de acordar com
+      o que lhe disseram. O freio é de tamanho (`RECADOS_MAX = 500`), e o aviso
+      corta em 10 pelos **mais novos**. `clear_task` (que roda a cada fim de
+      turno) de propósito **não** toca em recado nem na marca de leitura —
+      zerar a marca faria o turno seguinte reler a conversa inteira.
+- [x] (2026-12-01) Ferramentas `mural_postar(texto, de, para)` e `mural_ver`
+      expostas por MCP — ver "Argus como servidor MCP" acima, rota `/mcp` feita
+      no mesmo dia. Quem chama de fora não está em conversa nenhuma: o autor sai
+      como `tarefa 0 / <de>` (sem `de`, como `mcp`), e um alvo que começa com
+      "tarefa " vira `Grupo`, o resto vira `Agente`.
+- [ ] Falta fechar o circuito: os **subagentes** só recebem quando alguém chamar
+      `aviso_de` por eles. Hoje o orquestrador cola o aviso só no prompt do
+      agente principal (`orchestrator.rs:2535`), que é o único prompt que o
+      Argus escreve — o prompt do subagente quem monta é a CLI.
 
 **Fase 2 — dono declarado antes, não depois**
 
@@ -473,8 +520,8 @@ tempo.
 2. **Recursão.** Um agente do Argus postando no mural do Argus pelo MCP do
    Argus. O `loop_guard.rs` foi feito para outro problema — conferir antes, e
    não depois, como já está anotado na seção do MCP.
-3. **O mural crescer.** `VALIDADE_SECS` de 15 minutos serve para `Claim`;
-   recado expirar seria perder a conversa. Precisa de política própria.
+3. ~~**O mural crescer.**~~ Resolvido na Fase 1: freio de tamanho
+   (`RECADOS_MAX`), não de relógio. Ver o item da Fase 1 acima.
 
 ## Selecionar componentes na tela (proposto em 2026-11-30)
 
@@ -535,9 +582,25 @@ Metade disto já está montada e ninguém ligou os fios:
   real" é literalmente o HMR do projeto do usuário dentro de um painel do
   Argus** — não precisa de protocolo novo.
 
-- [ ] Aba "Prévia" no painel direito: o `iframe` do servidor de dev do projeto
+- [x] Aba "Prévia" no painel direito: o `iframe` do servidor de dev do projeto
       ativo, com a legenda honesta ("é o seu app, servido pelo seu Vite") e o
-      botão de abrir no navegador.
+      botão de abrir no navegador. **Feito em 2026-12-01**: `src/views/preview/`
+      (`index.tsx` + `preview.css`), `RightTab "preview"` em
+      `src/store/layout.ts`, render em `src/shell/RightPanel.tsx`. Reusa
+      `useRuns`/`serverOf`/`preferredServer`/`startCommand` de
+      `src/views/builds/runs` e o padrão de `iframe` de `src/views/devices`.
+      Estados: pronto (com Recarregar/Abrir/Parar), subindo (com Parar), parado
+      (botão Iniciar quando há comando detectado). Sem dependência nova e sem
+      protocolo novo (HMR do projeto). Gates: `npm run typecheck` (0),
+      `cargo test --workspace` (0), `cargo check -p argus-desktop` (0),
+      `npm run teste:celular` (0), `npm run build` (0),
+      `node --check crates/core/assets/remote/app.js` (0). **Validado na
+      janela** (2026-12-01, `ARGUS_PONTE=1 npm run app:dev` + `scripts/ui.mjs`):
+      a aba "Prévia" aparece no inspetor; com projeto sem `dev` mostra "Nenhum
+      servidor de dev detectado…"; com o projeto Argus mostra "Servidor detectado:
+      npm run app:dev (porta 1420)" e o botão "Iniciar". **Falta** exercitar o
+      ramo com servidor no ar (`iframe`) e o "Parar"/"Subindo" — precisam de um
+      projeto de teste com porta livre.
 - [ ] O modo "apontar" da seção anterior vale dentro dessa prévia. Aí o ciclo
       fecha: o usuário aponta no app dele, o agente edita, o HMR repinta, o
       usuário aponta de novo. Ressalva de implementação: `iframe` de outra
@@ -794,7 +857,7 @@ Tudo em `src/views/chat`, com os comandos Rust em `src-tauri/src/commands/extra_
 | 1.6 Comandos de barra | `/nova`, `/parar`, `/diff`, `/aplicar`, `/descartar`, `/sessoes`, `/modelo`, `/ajuda` e os comandos da CLI do claude | ✓ na janela: menu com os do Argus e os da CLI, `/ajuda`, `/diff`; `/modelo` abre a lista de modelos da pílula (visto); `/nova` abre uma conversa nova e `/diff` abre a aba Alterações do painel direito (não reconferidos depois do redesenho). Desde 2026-11-18, a barra abre o menu **em qualquer ponto da mensagem** (começo, depois de um espaço ou de um parêntese), como o `@`, e a escolha troca só o trecho sob o cursor; os comandos do Argus continuam executando apenas quando a barra é a primeira coisa escrita (no meio da frase, o texto vai inteiro ao agente). Não conferido na janela |
 | 1.7 Chamada de ferramenta escrita como texto | aviso com o botão "Executar de verdade" | ⚠ compila; detecção testada por script |
 | 1.8 Uso do dia | pílula "hoje: X tokens · ≈ US$ Y (equivalente em API)" | ✓ na janela (status bar; atualiza a cada turno) |
-| 2.4 (atalho) Detecção de loop | cancela o turno quando o agente repete a mesma chamada; só vale com a conversa aberta numa aba | ✓ na janela com agente real: o turno foi cancelado no terceiro `Read` igual, com o aviso "Parei: o agente repetiu Read 3 vezes seguidas" |
+| 2.4 (atalho) Detecção de loop | **avisa** quando o agente repete a mesma chamada 3 vezes seguidas; roda no core, então vale com a aba fechada e no remoto | ✓ na janela com agente real (2026-11-16), quando ainda cancelava o turno no terceiro `Read` igual. **Virou aviso em 2026-12-01** e a camada do frontend saiu: o `Notice` novo ainda não foi visto na janela |
 
 Ficou pendente do Digitama:
 
@@ -807,7 +870,7 @@ Ficou pendente do Digitama:
 - **`@agente`** vai como texto; os agentes embutidos de cada CLI não entram na lista.
 - **Fila e anexos** vivem só na memória da janela: não sobrevivem a reinício nem aparecem no remoto.
 - **Realce de sintaxe:** feito (2026-11-16, `src/views/chat/highlight.ts`, sem dependência nova; cores das variáveis existentes). A função foi conferida dentro da janela; um bloco de código numa conversa real ainda não foi visto.
-- **Detecção de loop no core:** feita (2026-11-16, `crates/core/src/agents/loop_guard.rs`): 3 chamadas iguais seguidas (nome + entrada) encerram o turno com "Parei: o agente repetiu X 3 vezes seguidas", com a aba fechada e no remoto. Só testes unitários. **Pendente:** o `RepeatDetector` do frontend (`src/views/chat/toolcall.ts`, usado em `src/views/session`) continua ligado e pode dar aviso duplicado; tirar a parte de "seguidas" dele.
+- **Detecção de loop no core:** feita (2026-11-16, `crates/core/src/agents/loop_guard.rs`): 3 chamadas iguais seguidas (nome + entrada) são reconhecidas com a aba fechada e no remoto. Só testes unitários. **Virou aviso em 2026-12-01**: antes encerrava o turno (`Result { ok: false }` + `Notify` que matava a árvore); hoje grava um `Notice` de nível `warn` e o turno segue. O motivo é que repetir às vezes é legítimo — ler de novo um arquivo que outro agente está reescrevendo, repetir um comando esperando o estado mudar — e quem decide parar é o usuário, pelo "Interromper". O `RepeatDetector` do frontend foi **removido** junto (`src/views/chat/toolcall.ts`): disparava com 2 chamadas, antes do core, e só com a conversa aberta, então a mesma sessão parava ou não conforme a aba estivesse à vista. Com isso some também o aviso duplicado. O `Notice` aparece recolhido no transcript (`Transcript.tsx`, deduplicado por texto em `events.ts`), sem UI nova.
 - **Ctrl+C no Explorer + Ctrl+V** anexando pelo caminho real.
 - **Licença:** a lógica de menções e fila veio da versão reescrita do Digitama, que cita um projeto MIT de terceiros. Conferir antes de distribuir.
 
@@ -1110,6 +1173,119 @@ Consumo (análise de 2026-11-19, banco real: 162 turnos, US$ 299,71): opus[1m] =
 - [x] Causa: a própria CLI do Claude. Em `-p`, ao sair, ela encerra os comandos que abriu com `run_in_background`. Reproduzido fora do Argus: `python -m http.server 4199` em segundo plano e, com o `claude -p` encerrado, a porta já estava fechada. O Argus não mata nada no fim normal do turno: `kill_tree` só roda em cancelar/laço (`orchestrator.rs`), e "parar servidores da sessão" só com a escolha do usuário ao cancelar/descartar.
 - [x] Correção: o `SHELL_NOTE` (texto fixo, não quebra o cache) avisa o agente que o fim do turno encerra o segundo plano e pede servidor duradouro como processo independente (`Start-Process -WindowStyle Hidden`), com PID e como parar. Processos com a pasta de trabalho da conversa continuam associados à sessão (`procs::track_dir`) e aparecem em Servidores, com Parar.
 - [~] Solução de fundo (maior): manter um processo da CLI vivo por conversa (`--input-format stream-json`), para o segundo plano sobreviver entre turnos. Muda o ciclo de vida do turno e o cancelamento. **Parcial em 2026-11-23:** a medição de latência e o pre-warm das CLIs estão no lugar (Fase 1) e o `AgentHost` do claude foi implementado (Fase 3, ver seção no fim). Falta a validação com o claude logado e o equivalente do OpenCode.
+
+### Diagnóstico na 0.1.6 (2026-12-01): os processos ainda morrem
+
+O usuário reportou que, na 0.1.6, os processos da sessão continuam morrendo.
+Lido o transcript real de uma sessão de validação
+(`C:\Users\kinga\AppData\Local\Temp\opencode\sessao-20261201\sessao-principal.jsonl`,
+1404 linhas), há três marcas `[Tool call interrupted: the session ended before
+this call's result was recorded…]` — a CLI as escreve ao retomar um transcript
+com chamada de ferramenta sem resultado, ou seja, **o processo anterior morreu
+com trabalho em voo**:
+
+- linha 386, **30/11 19:04:12** — a mensagem seguinte é "Continua reiniciaram
+  meu pc"; foi reinício da máquina.
+- linha 734, **30/11 20:22:31** — "Agente tinha travado retome"; um subagente
+  Playwright foi relançado às 20:22:53 e não voltou.
+- linha 766, **01/12 10:50:47** — `/compact` às 10:50:53 e `Compacted` às
+  10:51:32; a compactação derrubou o trabalho em voo.
+
+Também há 4 subagentes em `subagents/` sem `finished` e 74 `task-notification`
+duplicadas (o log em dobro foi corrigido no commit `719a3f6`). O gatilho da
+compactação da manhã foi `CompactReason::Idle` (pausa > 60 min e contexto
+≥ 60 k), não o tamanho: o contexto de ~200 k ficou abaixo do limite configurado.
+
+**Causa no código:** todo descarte de host é `discard_host` → `kill_pid`, que
+mata a árvore inteira (`orchestrator.rs`). Os caminhos que descartam:
+
+- `finish` (`orchestrator.rs:1316`) só preserva com estado `Completed`;
+  `Failed`/`Cancelled` sem ack descartam.
+- `/compact` automático antes do turno (`orchestrator.rs:887`) descarta **antes**
+  de ler a mensagem nova.
+- Opções diferentes entre turnos (`:2138-2142`) descartam — log real
+  `host descartado: opcoes mudaram entre turnos`, tasks 46 e 55.
+- Cancelamento sem ack em 5 s (`:2356-2360`) descarta — o caso do agente
+  travado.
+- ~~O core **não sabe** que vai matar algo: `background_tasks_changed`,
+  `task_started` e `task_updated` são ignorados (`claude.rs:984`).~~
+  **Resolvido em 2026-12-01**: `background_tasks_changed` virou evento e
+  alimenta `bg_live`. `task_started`/`task_updated` continuam ignorados de
+  propósito — a lista corrente já diz o que está de pé, e somar os dois seria
+  contar duas vezes.
+
+**Correção (2026-12-01):**
+
+- [x] Contador de trabalho vivo por conversa. `background_tasks_changed` traz a
+      lista **corrente** (visto `tasks: [{task_id,task_type,description}]` e
+      `tasks: []` 21 s depois em `claude-46-1795726702046.log`) e vira
+      `AgentEvent::BackgroundTasks { live }` (`claude.rs`); os subagentes soltos
+      entram por `SubagentDetached`/`SubagentEnd`, guardados por **id** e não por
+      contagem — o fim de um subagente comum não pode descontar um solto.
+      O estado fica em `Inner::bg_live` (`BackgroundWork { listed, detached }`).
+      O evento para em `record`: não vai ao banco nem à interface.
+- [x] Adiar a compactação automática enquanto houver tarefa viva
+      (`orchestrator.rs`, antes do `/compact`): com `bg > 0` o turno segue sem
+      compactar e sai `compact adiado: trabalho em segundo plano` no tracing.
+- [x] (corrigido na validação) O aviso vai ao **histórico**, não só à tela.
+      Primeira versão só transmitia pelo `tx`, como o `Compacting` — e o
+      descarte costuma acontecer *entre* turnos (compactação, troca de opções,
+      cancelamento sem ack), quando ninguém está olhando. Um aviso que só existe
+      ao vivo sumia justamente no caso que ele foi feito para cobrir. Agora
+      passa pelo `record`; sem tarefa conhecida (caminho da exclusão, onde não
+      há histórico a gravar) resta a transmissão. Teste: descarte **sem**
+      trabalho vivo continua mudo.
+- [x] `Notice` antes de qualquer `discard_host` com trabalho vivo
+      (`warn_background_killed`): "N tarefas encerradas em segundo plano junto
+      com o processo do agente". O descarte por troca de opções (`:2138`) não
+      passa por `discard_host` — chama o aviso direto e grava o número na linha
+      `host descartado: opcoes mudaram entre turnos`.
+- [ ] Pedir **confirmação** na troca de modelo/esforço/acesso que for descartar
+      o host com trabalho vivo. Não implementado: exige ida e volta à interface
+      no meio do turno; por ora o usuário é avisado depois, não antes.
+- [~] Equivalente no OpenCode: **sem fonte de sinal** (levantado em 2026-12-01).
+      Não é trabalho pendente, é um dado que falta. Os dois provedores OpenCode
+      não têm host persistente — `opencode` (`opencode.rs:64`) faz spawn por
+      turno com `opencode run --format json`, e `opencode-acp` (`acp.rs:558`)
+      mantém processo vivo pelo caminho JSON-RPC, não por `host_command` (o
+      único `host_command` que devolve `Some` é o do claude, `claude.rs:188`).
+      Nenhum dos dois anuncia segundo plano: `update_events` do ACP
+      (`acp.rs:182-230`) só traz trechos de mensagem, `tool_call` e plano; a
+      ferramenta `task` do opencode é subagente **síncrono**, resolvido dentro
+      do turno (`opencode.rs:248-278`). Conferido em log real
+      (`opencode-33-1795701523826.log`, 1107 linhas): tipos `text`, `tool_use`,
+      `tool`, `step_start`, `step_finish`, nenhum campo `async`/`detached`/
+      `background` — as ocorrências de "background" são texto do `--help` e CSS
+      de arquivo editado. **Fica de pé um risco menor**: `discard_acp_host`
+      (`orchestrator.rs:1407`) mata a árvore com `kill_pid` sem aviso nenhum.
+      Dá para chamar `warn_background_killed` ali por simetria, mas hoje o
+      contador seria sempre zero — o aviso só teria valor se o OpenCode passar
+      a anunciar trabalho solto.
+
+Testes: `claude::tests::lista_de_trabalho_em_segundo_plano` (as três formas da
+linha real, incluindo a sem `tasks`, que não vira evento) e
+`orchestrator::tests::conta_trabalho_em_segundo_plano_e_avisa_ao_descartar`
+(soma das duas fontes, lista como valor corrente, e o aviso no descarte) e
+`orchestrator::tests::compact_adia_com_trabalho_em_segundo_plano` (a regra do
+adiamento, extraída para `decide_compactar` em 2026-12-01 — antes era um
+`if let` de três campos dentro de um `tokio::spawn`, sem teste possível).
+Efeito colateral da extração: "compact adiado" só sai para o claude. Antes saía
+para qualquer provedor com trabalho vivo, anunciando um adiamento que nunca ia
+acontecer, porque só o claude tem `/compact` no `-p`.
+
+**Estado da validação (2026-12-01): a correção não foi exercitada.** O zip
+`TK-77888-sessao-46baf350` (571 linhas) não serve: zero
+`background_tasks_changed`, zero marcas de chamada interrompida, uma
+compactação. Varri os 107 logs `claude-*.log`: 27 têm
+`"subtype":"background_tasks_changed"` real e 5 têm `"subtype":"compact_boundary"`
+real, e a **interseção é vazia** — o cenário que a correção previne nunca foi
+gravado. (Cuidado ao repetir a varredura: `grep` por `compact_boundary` solto dá
+falso positivo, porque os logs contêm o texto deste próprio arquivo, que cita o
+termo. Filtre por `"subtype":"..."`.) Validar de verdade pede uma sessão ao
+vivo: deixar um comando em segundo plano, forçar o gatilho `Idle` (pausa >
+60 min com contexto ≥ 60 k) e conferir que sai `compact adiado: trabalho em
+segundo plano` e que o processo sobrevive.
+
 - [ ] TODO em crates/core/src/autowork.rs:2 — /FIXME no código, falhas de
 - [ ] TODO em crates/core/src/autowork.rs:20 — .md`, nessa ordem). Sem nenhum,
 - [ ] TODO em crates/core/src/autowork.rs:253 — `/`FIXME` (palavra inteira, depois de um marcador de comentário).
