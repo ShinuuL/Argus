@@ -1487,6 +1487,20 @@ impl Orchestrator {
         // descarte do host, porque é este estado — e não o "interrompido" que
         // o descarte marca — o fim verdadeiro do turno.
         self.inner.painel.turno_terminou(id, turno_de(&st));
+        // Rotina e sincronização abriram esta conversa e vivem por ela.
+        let (fim, motivo) = match &st {
+            TaskState::Completed | TaskState::Applied | TaskState::Discarded => {
+                (super::segundo_plano::BackgroundTaskState::Succeeded, String::new())
+            }
+            TaskState::Failed(e) => (super::segundo_plano::BackgroundTaskState::Failed, e.clone()),
+            TaskState::Cancelled => (super::segundo_plano::BackgroundTaskState::Cancelled, String::new()),
+            TaskState::Queued | TaskState::Running => {
+                (super::segundo_plano::BackgroundTaskState::Running, String::new())
+            }
+        };
+        if fim.terminal() {
+            self.inner.painel.conversa_terminou(id, fim, &motivo, crate::mural::agora());
+        }
         // Só uma conversa que terminou bem — ou cujo cancelamento a CLI confirmou
         // sem encerrar o processo — mantém a CLI viva para o próximo turno.
         if !matches!(st, TaskState::Completed) {
@@ -3180,8 +3194,14 @@ impl Orchestrator {
 
     /// Estado da conversa nos três ciclos de vida separados: o turno, o
     /// trabalho em segundo plano e o processo que hospeda a sessão.
-    pub fn painel(&self, id: TaskId) -> Option<super::segundo_plano::Conversa> {
+    pub fn painel_da(&self, id: TaskId) -> Option<super::segundo_plano::Conversa> {
         self.inner.painel.conversa(id)
+    }
+
+    /// O painel inteiro, para quem registra trabalho que não nasce de conversa
+    /// (rotina, servidor, sincronia, comando do próprio Argus).
+    pub fn painel(&self) -> &super::segundo_plano::Painel {
+        &self.inner.painel
     }
 
     /// Ciclo de vida da tarefa na trilha de auditoria (7.2, primeiro item).
@@ -4248,7 +4268,7 @@ mod tests {
         o.record(id, &t, 1, AgentEvent::SubagentDetached { id: "tA".into() });
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
 
-        let c = o.painel(id).expect("painel da conversa");
+        let c = o.painel_da(id).expect("painel da conversa");
         assert_eq!(c.turno, TurnState::Completed);
         assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Running);
         assert_eq!(c.ativas().len(), 1);
@@ -4258,7 +4278,7 @@ mod tests {
         // Descartar o host é decisão do Argus, e aí o que estava vivo fica
         // desconhecido — nunca concluído, porque não devolveu nada.
         o.discard_host(id);
-        let c = o.painel(id).unwrap();
+        let c = o.painel_da(id).unwrap();
         assert_eq!(c.host, SessionHostState::Stopped);
         assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Unknown);
         assert_eq!(c.turno, TurnState::Completed, "o turno já tinha terminado bem");
@@ -4305,7 +4325,7 @@ mod tests {
 
         // App fechado e reaberto sobre o mesmo banco.
         let o = Orchestrator::with_db(vec![], Some(Db::open(&dbp).unwrap()));
-        let c = o.painel(id).expect("o painel volta do banco");
+        let c = o.painel_da(id).expect("o painel volta do banco");
         assert_eq!(c.tarefa("feito").unwrap().status, S::Succeeded, "o que terminou continua terminado");
         assert_eq!(c.tarefa("feito").unwrap().summary, "terminou");
         let solto = c.tarefa("solto").unwrap();

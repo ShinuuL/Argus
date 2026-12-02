@@ -114,6 +114,22 @@ pub fn run(orch: &Orchestrator, root: &Path) -> Option<u64> {
     match orch.submit_with(root.to_path_buf(), "claude", &prompt(root, &changes, &date), opts) {
         Ok(id) => {
             mark(root, t);
+            // A sincronização é trabalho do Argus: ela decide sozinha que há o
+            // que sincronizar e abre a conversa. Nasce e morre junto com ela,
+            // e é fechada pelo mesmo caminho das outras origens sem conversa.
+            let agora = t.max(0) as u64;
+            orch.painel().registrar(
+                crate::agents::segundo_plano::BackgroundTask::nova(
+                    format!("sincronia:{agora}"),
+                    None,
+                    crate::agents::segundo_plano::Tipo::Sincronia,
+                    crate::agents::segundo_plano::Origem::Argus,
+                    agora,
+                )
+                .no_projeto(root.to_string_lossy())
+                .resumindo(format!("{} projeto(s) com novidade", changes.len()))
+                .com_metadata(serde_json::json!({ "conversa": id })),
+            );
             Some(id)
         }
         Err(e) => {

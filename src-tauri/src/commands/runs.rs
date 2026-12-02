@@ -14,6 +14,7 @@
 use super::{blocking, err};
 use crate::events::{RUNS_CHANGED, RUN_FINISHED};
 use crate::state::AppCtx;
+use argus_core::agents::segundo_plano::{BackgroundTask, BackgroundTaskState, Origem, Tipo};
 use argus_core::db::BuildRecord;
 use argus_core::procs::{self, Owner};
 use argus_core::pty::CommandSpec;
@@ -141,6 +142,12 @@ fn emit_changed(app: &AppHandle, g: &mut Registry) {
 }
 
 /// Cria a execução (e a linha do histórico, se for build).
+/// Id da execução no painel de segundo plano. O contador do registro reinicia
+/// com o app; o instante de início é o que separa uma execução da seguinte.
+fn id_execucao(run: &RunInfo) -> String {
+    format!("execucao:{}:{}", run.started_at, run.id)
+}
+
 fn start_run(app: &AppHandle, g: &mut Registry, project: &Path, cmd: &DetectedCommand, origin: &str, pty: Option<u64>, root: PathBuf, cmdline: String, port: Option<u16>) -> u64 {
     g.next += 1;
     let mut run = RunInfo {
@@ -172,6 +179,22 @@ fn start_run(app: &AppHandle, g: &mut Registry, project: &Path, cmd: &DetectedCo
         }
     }
     let id = run.id;
+    // Build e servidor do projeto são trabalho em segundo plano do Argus: foi
+    // ele quem os disparou. O id leva o instante de início porque o contador
+    // reinicia junto com o app, e sem isso a execução de hoje escreveria por
+    // cima da de ontem no histórico.
+    app.state::<AppCtx>().orch.painel().registrar(
+        BackgroundTask::nova(
+            id_execucao(&run),
+            None,
+            if run.kind == RunKind::Servidor { Tipo::Servidor } else { Tipo::Shell },
+            Origem::Argus,
+            u64::try_from(run.started_at / 1000).unwrap_or(0),
+        )
+        .no_projeto(run.project.to_string_lossy())
+        .resumindo(run.label.clone())
+        .com_metadata(serde_json::json!({ "cmdline": run.cmdline, "origem": run.origin, "porta": run.port })),
+    );
     g.runs.push(run);
     // Só as encerradas mais recentes ficam na memória.
     let finished: Vec<u64> = g.runs.iter().filter(|r| !r.active()).map(|r| r.id).collect();
@@ -210,6 +233,22 @@ fn finish(app: &AppHandle, g: &mut Registry, id: u64, code: Option<i64>) {
     }
     .into();
     let run = run.clone();
+    // "ended" é o caso da regra 9: o processo sumiu sem código de saída e sem
+    // artefato. Não há evidência de sucesso nem de falha, então o estado é
+    // desconhecido — e não "deu certo porque não reclamou".
+    let (fim, motivo) = match run.state.as_str() {
+        "ok" => (BackgroundTaskState::Succeeded, String::new()),
+        "failed" => (BackgroundTaskState::Failed, format!("código {}", code.unwrap_or(-1))),
+        "stopped" => (BackgroundTaskState::Cancelled, "interrompido".to_string()),
+        _ => (BackgroundTaskState::Unknown, "terminou sem código de saída".to_string()),
+    };
+    app.state::<AppCtx>().orch.painel().mudar(
+        None,
+        &id_execucao(&run),
+        fim,
+        &motivo,
+        argus_core::mural::agora(),
+    );
     if run.kind == RunKind::Build {
         if let (Some(db), Some(_)) = (app.state::<AppCtx>().orch.db(), run.db_id) {
             let _ = db.finish_build(&record_of(&run), KEEP_BUILDS);

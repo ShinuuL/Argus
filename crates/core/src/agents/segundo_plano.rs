@@ -274,8 +274,13 @@ pub struct BackgroundTask {
     /// Raiz da árvore: agrupa tudo o que descende de um mesmo pedido.
     pub root_task_id: String,
     pub origin: Origem,
-    /// Conversa do orquestrador a que pertence.
-    pub conversa: u64,
+    /// Conversa do orquestrador a que pertence. `None` no trabalho que não
+    /// nasceu de uma conversa: servidor, rotina, sincronia — e é por isso que
+    /// o `project` existe, porque para esses é o projeto que agrupa.
+    pub conversa: Option<u64>,
+    /// Projeto relacionado, quando houver.
+    #[serde(default)]
+    pub project: Option<String>,
     pub session_id: Option<String>,
     pub process_id: Option<u32>,
     pub kind: Tipo,
@@ -299,13 +304,17 @@ pub struct BackgroundTask {
 }
 
 impl BackgroundTask {
-    fn nova(id: String, conversa: u64, kind: Tipo, origin: Origem, agora: u64) -> BackgroundTask {
+    /// Um trabalho novo, ainda em `Created`. `conversa` é `None` no que não
+    /// nasceu de uma conversa.
+    pub fn nova(id: impl Into<String>, conversa: Option<u64>, kind: Tipo, origin: Origem, agora: u64) -> BackgroundTask {
+        let id = id.into();
         BackgroundTask {
             root_task_id: id.clone(),
             id,
             parent_task_id: None,
             origin,
             conversa,
+            project: None,
             session_id: None,
             process_id: None,
             kind,
@@ -319,6 +328,32 @@ impl BackgroundTask {
             solto: false,
             metadata: serde_json::Value::Null,
         }
+    }
+
+    /// Projeto a que o trabalho pertence.
+    pub fn no_projeto(mut self, p: impl Into<String>) -> BackgroundTask {
+        self.project = Some(p.into());
+        self
+    }
+    /// A linha legível que a tela mostra.
+    pub fn resumindo(mut self, s: impl Into<String>) -> BackgroundTask {
+        self.summary = s.into();
+        self
+    }
+    /// Processo do sistema, quando houver.
+    pub fn no_processo(mut self, pid: u32) -> BackgroundTask {
+        self.process_id = Some(pid);
+        self
+    }
+    /// Pendura o trabalho sob outro: herda a raiz, que é o que agrupa a árvore.
+    pub fn sob(mut self, pai: &BackgroundTask) -> BackgroundTask {
+        self.parent_task_id = Some(pai.id.clone());
+        self.root_task_id = pai.root_task_id.clone();
+        self
+    }
+    pub fn com_metadata(mut self, v: serde_json::Value) -> BackgroundTask {
+        self.metadata = v;
+        self
     }
 
     /// Leva a tarefa a `novo`, se isso for permitido. Devolve se mudou.
@@ -390,7 +425,28 @@ impl Conversa {
     }
 }
 
-/// Quadro de estado por conversa.
+/// Escopo de um grupo de trabalho no painel.
+///
+/// Quase tudo nasce dentro de uma conversa, mas servidor, rotina e sincronia
+/// não têm nenhuma — e inventar uma para eles faria a tela mostrar trabalho do
+/// Argus como se fosse de um agente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Escopo {
+    Conversa(u64),
+    /// Trabalho do próprio Argus, sem conversa. Quem agrupa é o projeto.
+    Avulso,
+}
+
+impl Escopo {
+    pub fn de(conversa: Option<u64>) -> Escopo {
+        match conversa {
+            Some(c) => Escopo::Conversa(c),
+            None => Escopo::Avulso,
+        }
+    }
+}
+
+/// Quadro de estado por escopo.
 ///
 /// Só as tarefas em segundo plano são gravadas, e de propósito: o estado do
 /// host é do processo, que não sobrevive ao fechamento do app, e o fim do turno
@@ -399,7 +455,7 @@ impl Conversa {
 /// tomar como prova.
 #[derive(Default)]
 pub struct Painel {
-    conversas: Mutex<HashMap<u64, Conversa>>,
+    conversas: Mutex<HashMap<Escopo, Conversa>>,
     db: Option<std::sync::Arc<crate::db::Db>>,
 }
 
@@ -439,7 +495,7 @@ impl Painel {
                     let _ = db.save_background_task(&t);
                 }
             }
-            m.entry(t.conversa).or_default().tarefas.push(t);
+            m.entry(Escopo::de(t.conversa)).or_default().tarefas.push(t);
             n += 1;
         }
         n
@@ -447,17 +503,136 @@ impl Painel {
 
     /// Cópia do estado de uma conversa (None se nunca houve evento dela).
     pub fn conversa(&self, conv: u64) -> Option<Conversa> {
-        self.conversas.lock().unwrap().get(&conv).cloned()
+        self.conversas.lock().unwrap().get(&Escopo::Conversa(conv)).cloned()
+    }
+
+    /// O trabalho que não nasceu de conversa nenhuma: servidor, rotina,
+    /// sincronia e comando que o próprio Argus disparou.
+    pub fn avulsas(&self) -> Vec<BackgroundTask> {
+        self.conversas
+            .lock()
+            .unwrap()
+            .get(&Escopo::Avulso)
+            .map(|c| c.tarefas.clone())
+            .unwrap_or_default()
+    }
+
+    /// Uma tarefa qualquer, esteja ela numa conversa ou solta no Argus.
+    pub fn tarefa(&self, conversa: Option<u64>, id: &str) -> Option<BackgroundTask> {
+        self.conversas.lock().unwrap().get(&Escopo::de(conversa)).and_then(|c| c.tarefa(id).cloned())
     }
 
     /// Esquece a conversa (ela foi apagada).
     pub fn esquecer(&self, conv: u64) {
-        self.conversas.lock().unwrap().remove(&conv);
+        self.conversas.lock().unwrap().remove(&Escopo::Conversa(conv));
     }
 
-    fn com<R>(&self, conv: u64, f: impl FnOnce(&mut Conversa) -> R) -> R {
+    /// Registra um trabalho que já nasce andando. Devolve `false` se o id já
+    /// existia naquele escopo — nada é sobrescrito, porque um começo repetido
+    /// faria uma tarefa em curso voltar ao início.
+    pub fn registrar(&self, t: BackgroundTask) -> bool {
+        let agora = t.created_at;
+        let esc = Escopo::de(t.conversa);
+        self.com_em(esc, agora, |c| {
+            if c.tarefa(&t.id).is_some() {
+                return false;
+            }
+            let mut t = t;
+            t.ir_para(BackgroundTaskState::Running, agora);
+            c.tarefas.push(t);
+            true
+        })
+    }
+
+    /// Leva uma tarefa a outro estado, com a causa quando não for fim limpo.
+    /// Vale para qualquer origem; as regras de terminal continuam as mesmas.
+    pub fn mudar(
+        &self,
+        conversa: Option<u64>,
+        id: &str,
+        novo: BackgroundTaskState,
+        motivo: &str,
+        agora: u64,
+    ) -> bool {
+        self.com_em(Escopo::de(conversa), agora, |c| match c.tarefa_mut(id) {
+            Some(t) => {
+                if !motivo.is_empty() && !t.status.terminal() {
+                    t.motivo = motivo.to_string();
+                }
+                t.ir_para(novo, agora)
+            }
+            None => false,
+        })
+    }
+
+    /// Fecha o trabalho avulso que abriu uma conversa, quando ela termina.
+    ///
+    /// Rotina e sincronização existem antes da conversa e vivem por ela: o
+    /// vínculo está em `metadata.conversa`. Ter um fechador só, aqui, evita o
+    /// que seria pior que não fechar — dois donos gravando vereditos diferentes
+    /// sobre o mesmo trabalho.
+    pub fn conversa_terminou(&self, conv: u64, fim: BackgroundTaskState, motivo: &str, agora: u64) -> usize {
+        let tocadas: Vec<BackgroundTask> = {
+            let mut m = self.conversas.lock().unwrap();
+            let Some(c) = m.get_mut(&Escopo::Avulso) else { return 0 };
+            let mut out = Vec::new();
+            for t in c.tarefas.iter_mut() {
+                if t.status.terminal() || t.metadata.get("conversa").and_then(|v| v.as_u64()) != Some(conv) {
+                    continue;
+                }
+                if !motivo.is_empty() {
+                    t.motivo = motivo.to_string();
+                }
+                if t.ir_para(fim, agora) {
+                    out.push(t.clone());
+                }
+            }
+            out
+        };
+        if let Some(db) = &self.db {
+            for t in &tocadas {
+                if let Err(e) = db.save_background_task(t) {
+                    tracing::warn!("trabalho em segundo plano não gravado ({}): {e}", t.id);
+                }
+            }
+        }
+        tocadas.len()
+    }
+
+    /// Encerra o trabalho ligado a um processo do sistema. Devolve quantos
+    /// mudaram — normalmente um, zero se aquele processo não era do Argus.
+    ///
+    /// Vale para o que tem PID (servidor, comando). O processo é procurado em
+    /// todos os escopos: quem derruba um servidor sabe o PID, não a conversa.
+    pub fn encerrar_processo(&self, pid: u32, novo: BackgroundTaskState, motivo: &str, agora: u64) -> usize {
+        let tocadas: Vec<BackgroundTask> = {
+            let mut m = self.conversas.lock().unwrap();
+            let mut out = Vec::new();
+            for c in m.values_mut() {
+                for t in c.tarefas.iter_mut().filter(|t| t.process_id == Some(pid) && !t.status.terminal()) {
+                    if !motivo.is_empty() {
+                        t.motivo = motivo.to_string();
+                    }
+                    if t.ir_para(novo, agora) {
+                        out.push(t.clone());
+                    }
+                }
+            }
+            out
+        };
+        if let Some(db) = &self.db {
+            for t in &tocadas {
+                if let Err(e) = db.save_background_task(t) {
+                    tracing::warn!("trabalho em segundo plano não gravado ({}): {e}", t.id);
+                }
+            }
+        }
+        tocadas.len()
+    }
+
+    fn com<R>(&self, esc: Escopo, f: impl FnOnce(&mut Conversa) -> R) -> R {
         let mut m = self.conversas.lock().unwrap();
-        f(m.entry(conv).or_default())
+        f(m.entry(esc).or_default())
     }
 
     /// Como [`Painel::com`], mas grava o que foi tocado nesta chamada.
@@ -465,10 +640,10 @@ impl Painel {
     /// Toda mutação de tarefa carimba `updated_at` com `agora`, então é por ele
     /// que se sabe o que mudou. Duas chamadas no mesmo segundo regravam uma
     /// tarefa que não mudou — custo de um `UPSERT`, e nenhum erro.
-    fn com_em<R>(&self, conv: u64, agora: u64, f: impl FnOnce(&mut Conversa) -> R) -> R {
+    fn com_em<R>(&self, esc: Escopo, agora: u64, f: impl FnOnce(&mut Conversa) -> R) -> R {
         let (r, tocadas) = {
             let mut m = self.conversas.lock().unwrap();
-            let c = m.entry(conv).or_default();
+            let c = m.entry(esc).or_default();
             let r = f(c);
             let tocadas: Vec<BackgroundTask> =
                 if self.db.is_some() { c.tarefas.iter().filter(|t| t.updated_at >= agora).cloned().collect() } else { Vec::new() };
@@ -486,7 +661,7 @@ impl Painel {
 
     /// O usuário pediu um turno: o host vai subir (ou já está de pé).
     pub fn turno_pedido(&self, conv: u64) {
-        self.com(conv, |c| {
+        self.com(Escopo::Conversa(conv), |c| {
             // Turno novo: o anterior já terminou, e o estado dele não trava este.
             c.turno = TurnState::Queued;
             if !c.host.reaproveitavel() {
@@ -497,7 +672,7 @@ impl Painel {
 
     /// O processo subiu e o turno começou a andar.
     pub fn turno_comecou(&self, conv: u64) {
-        self.com(conv, |c| {
+        self.com(Escopo::Conversa(conv), |c| {
             c.turno = TurnState::Starting;
             c.host_para(SessionHostState::Busy);
         });
@@ -506,7 +681,7 @@ impl Painel {
     /// O usuário pediu cancelamento. Não cancela as tarefas-filhas: a política
     /// de cascata é de quem chama, por tipo de tarefa.
     pub fn cancelamento_pedido(&self, conv: u64) {
-        self.com(conv, |c| {
+        self.com(Escopo::Conversa(conv), |c| {
             c.turno_para(TurnState::CancelRequested);
         });
     }
@@ -518,7 +693,7 @@ impl Painel {
     /// estão: um subagente solto segue vivo, e dizer o contrário aqui era
     /// exatamente o "falso interrompido". O host fica ocioso, reaproveitável.
     pub fn turno_terminou(&self, conv: u64, fim: TurnState) {
-        self.com(conv, |c| {
+        self.com(Escopo::Conversa(conv), |c| {
             c.turno_para(fim);
             if !c.host.terminal() {
                 c.host = SessionHostState::Idle;
@@ -529,7 +704,7 @@ impl Painel {
     /// O processo da conversa morreu. O turno em andamento vira `Interrupted`
     /// com a causa — não `Completed`, que seria inventar um fim.
     pub fn host_caiu(&self, conv: u64, motivo: &str, agora: u64) {
-        self.com_em(conv, agora, |c| {
+        self.com_em(Escopo::Conversa(conv), agora, |c| {
             c.host = SessionHostState::Crashed;
             c.turno_para(TurnState::Interrupted);
             // O que estava correndo dentro dele parou junto, mas não se sabe
@@ -543,7 +718,7 @@ impl Painel {
 
     /// O host foi encerrado de propósito pelo Argus.
     pub fn host_encerrado(&self, conv: u64) {
-        self.com(conv, |c| {
+        self.com(Escopo::Conversa(conv), |c| {
             c.host = SessionHostState::Stopped;
         });
     }
@@ -554,7 +729,7 @@ impl Painel {
     /// prompt volta à sessão principal mesmo quando nasceu num subagente em
     /// segundo plano, e é por isso que o vínculo é guardado.
     pub fn permissao(&self, conv: u64, tarefa: Option<&str>, pedindo: bool, agora: u64) {
-        self.com_em(conv, agora, |c| match tarefa {
+        self.com_em(Escopo::Conversa(conv), agora, |c| match tarefa {
             Some(id) => {
                 let destino =
                     if pedindo { BackgroundTaskState::WaitingPermission } else { BackgroundTaskState::Running };
@@ -573,7 +748,7 @@ impl Painel {
     ///
     /// O aviso é anexado à conversa de origem: não vira turno novo do usuário.
     pub fn conclusao_avisada(&self, conv: u64, tarefa: &str, agora: u64) -> bool {
-        self.com_em(conv, agora, |c| match c.tarefa_mut(tarefa) {
+        self.com_em(Escopo::Conversa(conv), agora, |c| match c.tarefa_mut(tarefa) {
             Some(t) => t.ir_para(BackgroundTaskState::CompletionNotified, agora),
             None => false,
         })
@@ -586,7 +761,7 @@ impl Painel {
     /// `Succeeded`: o banco dizer `running` não é prova de processo vivo.
     /// Devolve quantas tarefas mudaram.
     pub fn reconciliar(&self, conv: u64, vivos: &[String], agora: u64) -> usize {
-        self.com_em(conv, agora, |c| {
+        self.com_em(Escopo::Conversa(conv), agora, |c| {
             let mut n = 0;
             for t in c.tarefas.iter_mut().filter(|t| t.status.ativa()) {
                 if !vivos.iter().any(|v| v == &t.id) {
@@ -612,7 +787,7 @@ impl Painel {
     /// de subagente nenhum.
     pub fn aplicar(&self, conv: u64, ev: &AgentEvent, agora: u64) -> bool {
         let sub = ev.subagent_id().map(|s| s.to_string());
-        self.com_em(conv, agora, |c| match ev {
+        self.com_em(Escopo::Conversa(conv), agora, |c| match ev {
             AgentEvent::Session(s) => {
                 let mudou = c.host_para(SessionHostState::Ready);
                 for t in c.tarefas.iter_mut() {
@@ -624,7 +799,7 @@ impl Painel {
                 if c.tarefa(id).is_some() {
                     return false; // evento repetido
                 }
-                let mut t = BackgroundTask::nova(id.clone(), conv, Tipo::Subagente, Origem::Agente, agora);
+                let mut t = BackgroundTask::nova(id.clone(), Some(conv), Tipo::Subagente, Origem::Agente, agora);
                 t.parent_task_id = parent.clone();
                 // Herda a raiz do pai; sem pai, a raiz é ele mesmo.
                 t.root_task_id = parent
@@ -857,7 +1032,7 @@ mod tests {
 
         assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().status, BackgroundTaskState::Running);
         assert_eq!(p.conversa(2).unwrap().tarefa("tA").unwrap().status, BackgroundTaskState::Failed);
-        assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().conversa, 1);
+        assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().conversa, Some(1));
     }
 
     #[test]
@@ -981,7 +1156,7 @@ mod tests {
         assert_eq!(f.parent_task_id.as_deref(), Some("pai"));
         assert_eq!(f.summary, "trabalho filho");
         assert_eq!(f.metadata["tokens"], 12);
-        assert_eq!(f.conversa, 7);
+        assert_eq!(f.conversa, Some(7));
     }
 
     /// Regra 10, agora com banco: o que estava ativo não volta ativo. O
@@ -1022,6 +1197,91 @@ mod tests {
         let resto = db.list_background_tasks().unwrap();
         assert_eq!(resto.len(), 1);
         assert_eq!(resto[0].id, "vivo");
+    }
+
+    fn avulsa(id: &str, kind: Tipo) -> BackgroundTask {
+        BackgroundTask::nova(id, None, kind, Origem::Argus, T)
+    }
+
+    /// Servidor, rotina e sincronia não têm conversa, e não podem ser
+    /// empurrados para dentro de uma: quem os agrupa é o projeto.
+    #[test]
+    fn trabalho_sem_conversa_vive_no_escopo_avulso() {
+        let p = Painel::new();
+        assert!(p.registrar(avulsa("servidor:1", Tipo::Servidor).no_projeto("D:/p").no_processo(4242)));
+        assert!(p.registrar(avulsa("rotina:9:100", Tipo::Rotina)));
+
+        let av = p.avulsas();
+        assert_eq!(av.len(), 2);
+        assert!(av.iter().all(|t| t.conversa.is_none() && t.status == BackgroundTaskState::Running));
+        assert_eq!(av[0].project.as_deref(), Some("D:/p"));
+        // E não aparecem em conversa nenhuma.
+        assert!(p.conversa(1).is_none());
+    }
+
+    /// Registrar duas vezes o mesmo id não reinicia o que está andando.
+    #[test]
+    fn comeco_repetido_nao_reinicia_trabalho_em_curso() {
+        let p = Painel::new();
+        assert!(p.registrar(avulsa("servidor:1", Tipo::Servidor)));
+        p.mudar(None, "servidor:1", BackgroundTaskState::WaitingChildProcess, "", T + 5);
+        assert!(!p.registrar(avulsa("servidor:1", Tipo::Servidor)));
+        assert_eq!(p.tarefa(None, "servidor:1").unwrap().status, BackgroundTaskState::WaitingChildProcess);
+    }
+
+    /// Derrubar um servidor fecha a linha dele pelo PID, que é o que quem
+    /// derruba tem em mãos — e só a dele.
+    #[test]
+    fn encerrar_por_processo_pega_so_o_dono_do_pid() {
+        let p = Painel::new();
+        p.registrar(avulsa("servidor:a", Tipo::Servidor).no_processo(10));
+        p.registrar(avulsa("servidor:b", Tipo::Servidor).no_processo(20));
+
+        assert_eq!(p.encerrar_processo(10, BackgroundTaskState::Cancelled, "derrubado", T + 1), 1);
+        assert_eq!(p.tarefa(None, "servidor:a").unwrap().status, BackgroundTaskState::Cancelled);
+        assert_eq!(p.tarefa(None, "servidor:a").unwrap().motivo, "derrubado");
+        assert_eq!(p.tarefa(None, "servidor:b").unwrap().status, BackgroundTaskState::Running);
+        // Processo que não era do Argus: nada a fechar, e nenhum erro.
+        assert_eq!(p.encerrar_processo(999, BackgroundTaskState::Cancelled, "", T + 2), 0);
+    }
+
+    /// Rotina e sincronia vivem pela conversa que abriram, e com o mesmo
+    /// veredito dela.
+    #[test]
+    fn trabalho_que_abriu_conversa_fecha_com_ela() {
+        let p = Painel::new();
+        p.registrar(avulsa("rotina:9:100", Tipo::Rotina).com_metadata(serde_json::json!({ "conversa": 5 })));
+        p.registrar(avulsa("sincronia:1", Tipo::Sincronia).com_metadata(serde_json::json!({ "conversa": 6 })));
+        p.registrar(avulsa("servidor:1", Tipo::Servidor));
+
+        assert_eq!(p.conversa_terminou(5, BackgroundTaskState::Failed, "deu ruim", T + 10), 1);
+        assert_eq!(p.tarefa(None, "rotina:9:100").unwrap().status, BackgroundTaskState::Failed);
+        assert_eq!(p.tarefa(None, "rotina:9:100").unwrap().motivo, "deu ruim");
+        // A da outra conversa e a que não tem conversa não são tocadas.
+        assert_eq!(p.tarefa(None, "sincronia:1").unwrap().status, BackgroundTaskState::Running);
+        assert_eq!(p.tarefa(None, "servidor:1").unwrap().status, BackgroundTaskState::Running);
+        // Repetir o fim não mexe mais em nada.
+        assert_eq!(p.conversa_terminou(5, BackgroundTaskState::Succeeded, "", T + 20), 0);
+    }
+
+    /// O trabalho avulso também volta do banco, e também não volta vivo.
+    #[test]
+    fn trabalho_avulso_atravessa_o_reinicio() {
+        let db = std::sync::Arc::new(crate::db::Db::open_in_memory().unwrap());
+        let p = Painel::com_banco(Some(db.clone()));
+        p.registrar(avulsa("execucao:100:1", Tipo::Shell).no_projeto("D:/p"));
+        p.registrar(avulsa("execucao:100:2", Tipo::Shell).no_projeto("D:/p"));
+        p.mudar(None, "execucao:100:1", BackgroundTaskState::Succeeded, "", T + 1);
+
+        let p2 = Painel::com_banco(Some(db.clone()));
+        p2.carregar(db.list_background_tasks().unwrap(), T + 100);
+        let av = p2.avulsas();
+        assert_eq!(av.len(), 2);
+        assert_eq!(p2.tarefa(None, "execucao:100:1").unwrap().status, BackgroundTaskState::Succeeded);
+        let viva = p2.tarefa(None, "execucao:100:2").unwrap();
+        assert_eq!(viva.status, BackgroundTaskState::Unknown);
+        assert_eq!(viva.project.as_deref(), Some("D:/p"), "o projeto é quem agrupa o avulso");
+        assert!(viva.conversa.is_none());
     }
 
     #[test]

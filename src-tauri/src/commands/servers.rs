@@ -1,8 +1,18 @@
 //! Servidores vinculados às sessões e terminais, e os "Comandos permitidos ao agente".
 //! A lista atualizada chega no evento `servers-changed`.
 use super::{blocking, err};
+use crate::state::AppCtx;
+use argus_core::agents::segundo_plano::{BackgroundTask, BackgroundTaskState, Origem, Tipo};
 use argus_core::procs::{self, OwnedProc, Owner, ServerInfo};
 use std::path::PathBuf;
+use tauri::State;
+
+/// Id do servidor no painel de segundo plano. O PID não serve sozinho: o
+/// sistema reaproveita número de processo, e duas execuções diferentes acabariam
+/// na mesma linha. O instante em que subiu desempata.
+fn id_servidor(pid: u32, desde: u64) -> String {
+    format!("servidor:{pid}:{desde}")
+}
 
 /// Servidores em execução rastreados (de sessões e terminais).
 #[tauri::command]
@@ -24,9 +34,17 @@ pub async fn owner_processes(owner: Owner) -> Result<Vec<OwnedProc>, String> {
 
 /// Derruba um servidor (o processo e os filhos). Devolve a lista atualizada.
 #[tauri::command]
-pub async fn server_kill(pid: u32) -> Result<Vec<ServerInfo>, String> {
+pub async fn server_kill(ctx: State<'_, AppCtx>, pid: u32) -> Result<Vec<ServerInfo>, String> {
+    let orch = ctx.orch.clone();
     blocking(move || {
         procs::tracker().kill(pid).map_err(err)?;
+        // Derrubado por quem mandou: cancelado, não "falhou".
+        orch.painel().encerrar_processo(
+            pid,
+            BackgroundTaskState::Cancelled,
+            "derrubado pelo usuário",
+            argus_core::mural::agora(),
+        );
         Ok(procs::tracker().servers())
     })
     .await
@@ -39,9 +57,27 @@ pub async fn servers_stop_all(owner: Owner) -> Result<usize, String> {
 }
 
 /// Reinicia um servidor com a mesma linha de comando. Devolve o novo PID.
+///
+/// É aqui que um servidor entra no painel de segundo plano: foi o Argus que o
+/// subiu. O servidor apenas detectado pelo rastreador continua fora — atribuí-lo
+/// ao Argus seria a heurística que o 4.3 manda não fazer.
 #[tauri::command]
-pub async fn server_restart(server: ServerInfo) -> Result<u32, String> {
-    blocking(move || procs::restart(&server).map_err(err)).await
+pub async fn server_restart(ctx: State<'_, AppCtx>, server: ServerInfo) -> Result<u32, String> {
+    let orch = ctx.orch.clone();
+    blocking(move || {
+        let pid = procs::restart(&server).map_err(err)?;
+        let agora = argus_core::mural::agora();
+        let mut t = BackgroundTask::nova(id_servidor(pid, agora), None, Tipo::Servidor, Origem::Argus, agora)
+            .no_processo(pid)
+            .resumindo(server.name.clone())
+            .com_metadata(serde_json::json!({ "porta": server.port, "reiniciado": true }));
+        if let Some(cwd) = &server.cwd {
+            t = t.no_projeto(cwd.to_string_lossy());
+        }
+        orch.painel().registrar(t);
+        Ok(pid)
+    })
+    .await
 }
 
 /// Padrões de comando liberados ao agente no projeto (viram `--allowedTools`).

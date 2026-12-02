@@ -369,6 +369,13 @@ impl Db {
                 conn.execute_batch(&format!("ALTER TABLE tasks ADD COLUMN {col};"))?;
             }
         }
+        // `background_tasks` nasceu presa a uma conversa. Servidor, rotina e
+        // sincronia não têm nenhuma, e para elas quem agrupa é o projeto.
+        let has_bg_project: bool =
+            conn.prepare("SELECT 1 FROM pragma_table_info('background_tasks') WHERE name='project'")?.exists([])?;
+        if !has_bg_project {
+            conn.execute_batch("ALTER TABLE background_tasks ADD COLUMN project TEXT;")?;
+        }
         // Idem em `events`: id do subagente dono do evento.
         let has_sub: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name='subagent'")?.exists([])?;
@@ -612,9 +619,10 @@ impl Db {
         self.c().execute(
             "INSERT INTO background_tasks(
                 task_id, id, parent_id, root_id, origin, kind, status, session_id, process_id,
-                created_at, started_at, updated_at, finished_at, summary, motivo, solto, metadata)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+                created_at, started_at, updated_at, finished_at, summary, motivo, solto, metadata, project)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
              ON CONFLICT(task_id, id) DO UPDATE SET
+                project=excluded.project,
                 parent_id=excluded.parent_id, root_id=excluded.root_id, origin=excluded.origin,
                 kind=excluded.kind, status=excluded.status, session_id=excluded.session_id,
                 process_id=excluded.process_id, started_at=excluded.started_at,
@@ -622,7 +630,7 @@ impl Db {
                 summary=excluded.summary, motivo=excluded.motivo, solto=excluded.solto,
                 metadata=excluded.metadata",
             params![
-                t.conversa as i64,
+                t.conversa.map(|c| c as i64).unwrap_or(SEM_CONVERSA),
                 t.id,
                 t.parent_task_id,
                 t.root_task_id,
@@ -639,6 +647,7 @@ impl Db {
                 t.motivo,
                 t.solto as i64,
                 (!t.metadata.is_null()).then(|| t.metadata.to_string()),
+                t.project,
             ],
         )?;
         Ok(())
@@ -650,7 +659,7 @@ impl Db {
         self.c()
             .prepare(
                 "SELECT task_id, id, parent_id, root_id, origin, kind, status, session_id, process_id,
-                        created_at, started_at, updated_at, finished_at, summary, motivo, solto, metadata
+                        created_at, started_at, updated_at, finished_at, summary, motivo, solto, metadata, project
                  FROM background_tasks ORDER BY task_id, created_at, rowid",
             )?
             .query_map([], bg_row)?
@@ -967,11 +976,18 @@ fn event_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EventRecord> {
     })
 }
 
+/// Valor de `task_id` do trabalho que não nasceu de conversa nenhuma. É um
+/// sentinela, e não `NULL`, porque no SQLite dois `NULL` não conflitam entre si:
+/// a chave `(task_id, id)` deixaria de ser única e cada gravação de um servidor
+/// viraria uma linha nova em vez de atualizar a dele.
+const SEM_CONVERSA: i64 = -1;
+
 fn bg_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<BackgroundTask> {
     let conversa: i64 = r.get(0)?;
     let metadata: Option<String> = r.get(16)?;
     Ok(BackgroundTask {
-        conversa: conversa.max(0) as u64,
+        conversa: (conversa != SEM_CONVERSA).then(|| conversa.max(0) as u64),
+        project: r.get(17)?,
         id: r.get(1)?,
         parent_task_id: r.get(2)?,
         root_task_id: r.get(3)?,

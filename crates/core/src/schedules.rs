@@ -10,6 +10,7 @@
 //! Horários no fuso do computador (`chrono::Local`). O cálculo é genérico no fuso
 //! para os testes usarem um fixo.
 use crate::agents::orchestrator::{Orchestrator, OrchestratorEvent, SubmitOptions, TaskId, TaskState, WorkMode};
+use crate::agents::segundo_plano::{BackgroundTask, Origem, Tipo};
 use crate::db::now;
 use chrono::{Datelike, Duration as CDuration, LocalResult, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -515,10 +516,20 @@ impl Scheduler {
             ScheduleKind::Agent => {
                 let project = s.project.clone().unwrap_or_default();
                 let opts = SubmitOptions { model: s.model.clone(), mode: s.mode, ..Default::default() };
-                match self.inner.orch.submit_with(project, &s.provider, &s.prompt, opts) {
+                match self.inner.orch.submit_with(project.clone(), &s.provider, &s.prompt, opts) {
                     Ok(task) => {
                         s.last_task = Some(task);
                         s.last_status = Some(RunStatus::Running);
+                        // A execução da rotina é trabalho do Argus, não da
+                        // conversa: ela existe antes da conversa e sobrevive a
+                        // ela. A conversa fica no `metadata`, que é o que liga
+                        // uma coisa à outra na tela.
+                        self.inner.orch.painel().registrar(
+                            BackgroundTask::nova(format!("rotina:{}:{t}", s.id), None, Tipo::Rotina, Origem::Rotina, t.max(0) as u64)
+                                .no_projeto(project.to_string_lossy())
+                                .resumindo(s.name.clone())
+                                .com_metadata(serde_json::json!({ "conversa": task, "rotina": s.id })),
+                        );
                         self.inner.watching.lock().unwrap_or_else(|e| e.into_inner()).insert(task, s.id);
                     }
                     Err(e) => {
