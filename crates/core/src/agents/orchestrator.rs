@@ -439,6 +439,10 @@ impl BackgroundWork {
     }
 }
 
+/// Por quanto tempo um trabalho em segundo plano já terminado fica consultável
+/// (uma semana). Ainda não é configurável — ver 7.9 do PENDENCIAS.
+const JANELA_HISTORICO_BG: i64 = 7 * 24 * 60 * 60;
+
 /// O fim do turno, no vocabulário da máquina de estados do turno.
 ///
 /// `Applied` e `Discarded` são destino do worktree, não fim de turno: para o
@@ -691,19 +695,32 @@ impl Orchestrator {
                 acp_asks: Mutex::new(HashMap::new()),
                 acp_keep: Mutex::new(std::collections::HashSet::new()),
                 bg_live: Mutex::new(HashMap::new()),
-                painel: super::segundo_plano::Painel::new(),
+                painel: super::segundo_plano::Painel::com_banco(db.clone()),
                 tool_voo: Mutex::new(HashMap::new()),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
             }),
         };
-        // Reconciliação do reinício: nenhum processo do app anterior sobreviveu,
-        // então o painel não tem nada vivo para herdar. Dizer isso é diferente
-        // de dizer que o trabalho deu certo — ele fica interrompido, com causa.
+        // Reconciliação do reinício: o trabalho guardado volta, mas nenhum
+        // processo do app anterior sobreviveu, então nada volta vivo. Dizer
+        // isso é diferente de dizer que deu certo — fica desconhecido, com causa.
         let agora = crate::mural::agora();
+        if let Some(db) = o.inner.db.as_ref() {
+            // Histórico curto, como o `/tasks` do Claude Code: o que terminou há
+            // mais de uma semana sai. O que ainda está ativo fica, por mais
+            // velho que seja.
+            if let Err(e) = db.prune_background_tasks(agora as i64 - JANELA_HISTORICO_BG) {
+                tracing::warn!("limpeza do histórico de segundo plano falhou: {e}");
+            }
+            match db.list_background_tasks() {
+                Ok(guardadas) => {
+                    o.inner.painel.carregar(guardadas, agora);
+                }
+                Err(e) => tracing::warn!("falha ao carregar trabalho em segundo plano: {e}"),
+            }
+        }
         for id in interrompidas {
-            o.inner.painel.reconciliar(id, &[], agora);
             o.inner.painel.host_caiu(id, "app fechado", agora);
         }
         o
@@ -4073,6 +4090,7 @@ mod tests {
         assert_eq!(crate::mural::global().briefs().len(), antes, "sem elenco, nada é declarado");
     }
 
+    #[tokio::test]
     async fn subagent_events_are_persisted_and_read_back() {
         const SUB: &str = "toolu_01CsNFNQqgKLL88nwZezfZRE";
         let dir = tempfile::tempdir().unwrap();
@@ -4244,6 +4262,56 @@ mod tests {
         assert_eq!(c.host, SessionHostState::Stopped);
         assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Unknown);
         assert_eq!(c.turno, TurnState::Completed, "o turno já tinha terminado bem");
+    }
+
+    /// Reiniciar o Argus não transforma tarefa concluída em tarefa em execução,
+    /// nem tarefa em execução em tarefa concluída (4.5 e regra 10 do 4.7).
+    #[tokio::test]
+    async fn reiniciar_reconcilia_o_trabalho_em_segundo_plano() {
+        use super::super::segundo_plano::BackgroundTaskState as S;
+        let dir = tempfile::tempdir().unwrap();
+        let dbp = dir.path().join("t.db");
+        let id = {
+            let o = Orchestrator::with_db(
+                vec![Arc::new(HostFake::new(dir.path()))],
+                Some(Db::open(&dbp).unwrap()),
+            );
+            let id = o.submit(dir.path(), "hostfake", "um").unwrap();
+            let t = o.task(id).unwrap();
+            for ev in [
+                AgentEvent::SubagentStart {
+                    id: "feito".into(),
+                    parent: None,
+                    description: "terminou".into(),
+                    subagent_type: "general-purpose".into(),
+                    prompt: "p".into(),
+                },
+                AgentEvent::SubagentEnd { id: "feito".into(), ok: true, result: "r".into() },
+                AgentEvent::SubagentStart {
+                    id: "solto".into(),
+                    parent: None,
+                    description: "continuava".into(),
+                    subagent_type: "general-purpose".into(),
+                    prompt: "p".into(),
+                },
+                AgentEvent::SubagentDetached { id: "solto".into() },
+            ] {
+                o.record(id, &t, 1, ev);
+            }
+            assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+            o.discard_host(id);
+            id
+        };
+
+        // App fechado e reaberto sobre o mesmo banco.
+        let o = Orchestrator::with_db(vec![], Some(Db::open(&dbp).unwrap()));
+        let c = o.painel(id).expect("o painel volta do banco");
+        assert_eq!(c.tarefa("feito").unwrap().status, S::Succeeded, "o que terminou continua terminado");
+        assert_eq!(c.tarefa("feito").unwrap().summary, "terminou");
+        let solto = c.tarefa("solto").unwrap();
+        assert_eq!(solto.status, S::Unknown, "o que estava vivo não volta vivo nem vira sucesso");
+        assert!(!solto.motivo.is_empty(), "e a causa fica registrada");
+        assert!(c.ativas().is_empty(), "nada volta como trabalho em andamento");
     }
 
     /// A contagem do trabalho em segundo plano soma a lista corrente da CLI e os

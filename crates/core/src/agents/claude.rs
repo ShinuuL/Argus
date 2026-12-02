@@ -1592,7 +1592,6 @@ mod tests {
     const N_B_END: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tB","is_error":true,"content":"falhou"}]},"parent_tool_use_id":"tA"}"#;
     const N_A_END: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tA","content":[{"type":"text","text":"ok"},{"type":"text","text":"agentId: x"}]}]},"parent_tool_use_id":null,"tool_use_result":{"status":"completed","content":[{"type":"text","text":"ok"}]}}"#;
 
-    #[test]
     /// Hand-back: o `tool_result` traz só o ponteiro e o relatório vem em
     /// `tool_use_result.handbackReport.text`.
     ///

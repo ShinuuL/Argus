@@ -2,6 +2,7 @@
 //! Nunca guarda credenciais: só o que as CLIs imprimem na saída da tarefa.
 
 use crate::agents::provider::TokenUsage;
+use crate::agents::segundo_plano::{BackgroundTask, BackgroundTaskState, Origem, Tipo};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -321,7 +322,27 @@ impl Db {
                 state TEXT NOT NULL,
                 task_id INTEGER,
                 note TEXT);
-             CREATE INDEX IF NOT EXISTS idx_outbox_cursor ON outbox(updated_at, id);",
+             CREATE INDEX IF NOT EXISTS idx_outbox_cursor ON outbox(updated_at, id);
+             CREATE TABLE IF NOT EXISTS background_tasks(
+                task_id INTEGER NOT NULL,
+                id TEXT NOT NULL,
+                parent_id TEXT,
+                root_id TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                status TEXT NOT NULL,
+                session_id TEXT,
+                process_id INTEGER,
+                created_at INTEGER NOT NULL,
+                started_at INTEGER,
+                updated_at INTEGER NOT NULL,
+                finished_at INTEGER,
+                summary TEXT NOT NULL,
+                motivo TEXT NOT NULL,
+                solto INTEGER NOT NULL,
+                metadata TEXT,
+                PRIMARY KEY(task_id, id));
+             CREATE INDEX IF NOT EXISTS idx_bgt_conversa ON background_tasks(task_id, updated_at);",
         )?;
         // Migração de bancos antigos: colunas novas em `tasks`.
         for col in [
@@ -573,6 +594,7 @@ impl Db {
         let mut c = self.c();
         let tx = c.transaction()?;
         tx.execute("DELETE FROM events WHERE task_id=?1", [id])?;
+        tx.execute("DELETE FROM background_tasks WHERE task_id=?1", [id])?;
         let n = tx.execute("DELETE FROM tasks WHERE id=?1", [id])?;
         tx.execute(
             "INSERT INTO settings(key, value) VALUES ('last_deleted_task', ?1)
@@ -581,6 +603,68 @@ impl Db {
         )?;
         tx.commit()?;
         Ok(n > 0)
+    }
+
+    /// Grava (ou regrava) um trabalho em segundo plano. A chave é o par
+    /// conversa + id, que é o que o identifica de forma estável: o id do
+    /// `tool_use` só é único dentro da conversa.
+    pub fn save_background_task(&self, t: &BackgroundTask) -> rusqlite::Result<()> {
+        self.c().execute(
+            "INSERT INTO background_tasks(
+                task_id, id, parent_id, root_id, origin, kind, status, session_id, process_id,
+                created_at, started_at, updated_at, finished_at, summary, motivo, solto, metadata)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+             ON CONFLICT(task_id, id) DO UPDATE SET
+                parent_id=excluded.parent_id, root_id=excluded.root_id, origin=excluded.origin,
+                kind=excluded.kind, status=excluded.status, session_id=excluded.session_id,
+                process_id=excluded.process_id, started_at=excluded.started_at,
+                updated_at=excluded.updated_at, finished_at=excluded.finished_at,
+                summary=excluded.summary, motivo=excluded.motivo, solto=excluded.solto,
+                metadata=excluded.metadata",
+            params![
+                t.conversa as i64,
+                t.id,
+                t.parent_task_id,
+                t.root_task_id,
+                t.origin.as_str(),
+                t.kind.as_str(),
+                t.status.as_str(),
+                t.session_id,
+                t.process_id,
+                t.created_at as i64,
+                t.started_at.map(|v| v as i64),
+                t.updated_at as i64,
+                t.finished_at.map(|v| v as i64),
+                t.summary,
+                t.motivo,
+                t.solto as i64,
+                (!t.metadata.is_null()).then(|| t.metadata.to_string()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Todos os trabalhos em segundo plano guardados, na ordem em que nasceram.
+    /// Quem agrupa por conversa é o painel.
+    pub fn list_background_tasks(&self) -> rusqlite::Result<Vec<BackgroundTask>> {
+        self.c()
+            .prepare(
+                "SELECT task_id, id, parent_id, root_id, origin, kind, status, session_id, process_id,
+                        created_at, started_at, updated_at, finished_at, summary, motivo, solto, metadata
+                 FROM background_tasks ORDER BY task_id, created_at, rowid",
+            )?
+            .query_map([], bg_row)?
+            .collect()
+    }
+
+    /// Apaga os trabalhos que terminaram antes de `limite` (segundos desde 1970).
+    /// O que ainda está ativo fica, por mais velho que seja: a janela curta de
+    /// histórico do 4.6 é sobre tarefa concluída.
+    pub fn prune_background_tasks(&self, limite: i64) -> rusqlite::Result<usize> {
+        self.c().execute(
+            "DELETE FROM background_tasks WHERE finished_at IS NOT NULL AND finished_at < ?1",
+            [limite],
+        )
     }
 
     pub fn get_task(&self, id: i64) -> rusqlite::Result<Option<TaskRecord>> {
@@ -880,6 +964,32 @@ fn event_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EventRecord> {
         payload: r.get(3)?,
         created_at: r.get(4)?,
         subagent: r.get(5)?,
+    })
+}
+
+fn bg_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<BackgroundTask> {
+    let conversa: i64 = r.get(0)?;
+    let metadata: Option<String> = r.get(16)?;
+    Ok(BackgroundTask {
+        conversa: conversa.max(0) as u64,
+        id: r.get(1)?,
+        parent_task_id: r.get(2)?,
+        root_task_id: r.get(3)?,
+        origin: Origem::parse(&r.get::<_, String>(4)?),
+        kind: Tipo::parse(&r.get::<_, String>(5)?),
+        status: BackgroundTaskState::parse(&r.get::<_, String>(6)?),
+        session_id: r.get(7)?,
+        process_id: r.get(8)?,
+        created_at: r.get::<_, i64>(9)?.max(0) as u64,
+        started_at: r.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u64),
+        updated_at: r.get::<_, i64>(11)?.max(0) as u64,
+        finished_at: r.get::<_, Option<i64>>(12)?.map(|v| v.max(0) as u64),
+        summary: r.get(13)?,
+        motivo: r.get(14)?,
+        solto: r.get::<_, i64>(15)? != 0,
+        metadata: metadata
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(serde_json::Value::Null),
     })
 }
 

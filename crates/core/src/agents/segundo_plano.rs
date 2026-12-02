@@ -128,6 +128,24 @@ impl BackgroundTaskState {
             BackgroundTaskState::Unknown => "unknown",
         }
     }
+    /// O que o banco guardou. Valor que não se reconhece vira `Unknown` — é o
+    /// que ele é: o Argus não sabe em que estado aquilo parou.
+    pub fn parse(s: &str) -> BackgroundTaskState {
+        match s {
+            "created" => BackgroundTaskState::Created,
+            "starting" => BackgroundTaskState::Starting,
+            "running" => BackgroundTaskState::Running,
+            "waiting_permission" => BackgroundTaskState::WaitingPermission,
+            "waiting_child_process" => BackgroundTaskState::WaitingChildProcess,
+            "completion_notified" => BackgroundTaskState::CompletionNotified,
+            "succeeded" => BackgroundTaskState::Succeeded,
+            "failed" => BackgroundTaskState::Failed,
+            "cancel_requested" => BackgroundTaskState::CancelRequested,
+            "cancelled" => BackgroundTaskState::Cancelled,
+            "interrupted" => BackgroundTaskState::Interrupted,
+            _ => BackgroundTaskState::Unknown,
+        }
+    }
 }
 
 /// Ciclo de vida do processo que hospeda a conversa.
@@ -195,6 +213,18 @@ impl Origem {
             Origem::Externo => "external",
         }
     }
+    pub fn parse(s: &str) -> Origem {
+        match s {
+            "argus" => Origem::Argus,
+            "agent" => Origem::Agente,
+            "autowork" => Origem::Autowork,
+            "schedule" => Origem::Rotina,
+            "remote" => Origem::Remoto,
+            "mobile" => Origem::Celular,
+            // Não se atribui ao Argus o que não se reconhece.
+            _ => Origem::Externo,
+        }
+    }
 }
 
 /// Que tipo de trabalho é. Nem todo PID é tarefa de agente.
@@ -219,6 +249,17 @@ impl Tipo {
             Tipo::Rotina => "schedule",
             Tipo::Sincronia => "sync",
             Tipo::Outro => "other",
+        }
+    }
+    pub fn parse(s: &str) -> Tipo {
+        match s {
+            "agent_turn" => Tipo::Turno,
+            "subagent" => Tipo::Subagente,
+            "shell" => Tipo::Shell,
+            "server" => Tipo::Servidor,
+            "schedule" => Tipo::Rotina,
+            "sync" => Tipo::Sincronia,
+            _ => Tipo::Outro,
         }
     }
 }
@@ -349,16 +390,59 @@ impl Conversa {
     }
 }
 
-/// Quadro de estado por conversa. Em memória: some ao fechar o Argus, e é
-/// remontado dos eventos (ou reconciliado, em [`Painel::reconciliar`]).
-#[derive(Debug, Default)]
+/// Quadro de estado por conversa.
+///
+/// Só as tarefas em segundo plano são gravadas, e de propósito: o estado do
+/// host é do processo, que não sobrevive ao fechamento do app, e o fim do turno
+/// já está no `state` da tarefa. Guardar os três daria ao banco uma certeza que
+/// ele não tem — é exatamente o "o banco diz `running`" que a regra 10 proíbe
+/// tomar como prova.
+#[derive(Default)]
 pub struct Painel {
     conversas: Mutex<HashMap<u64, Conversa>>,
+    db: Option<std::sync::Arc<crate::db::Db>>,
+}
+
+impl std::fmt::Debug for Painel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Painel").field("conversas", &self.conversas).finish_non_exhaustive()
+    }
 }
 
 impl Painel {
     pub fn new() -> Painel {
         Painel::default()
+    }
+
+    /// Painel que grava o que muda. Sem banco ele funciona igual, só não
+    /// lembra depois de fechar.
+    pub fn com_banco(db: Option<std::sync::Arc<crate::db::Db>>) -> Painel {
+        Painel { conversas: Mutex::new(HashMap::new()), db }
+    }
+
+    /// Repõe o que estava guardado, agrupando por conversa. Devolve quantas
+    /// tarefas voltaram.
+    ///
+    /// O que estava ativo não volta ativo: o processo que o executava morreu
+    /// com o app. Fica `Unknown`, com a causa — nunca `Succeeded`.
+    pub fn carregar(&self, guardadas: Vec<BackgroundTask>, agora: u64) -> usize {
+        let mut m = self.conversas.lock().unwrap();
+        let mut n = 0;
+        for mut t in guardadas {
+            if t.status.ativa() {
+                t.motivo = "app fechado com o trabalho em andamento".into();
+                t.status = BackgroundTaskState::Unknown;
+                t.finished_at = Some(agora);
+                t.updated_at = agora;
+                t.solto = false;
+                if let Some(db) = &self.db {
+                    let _ = db.save_background_task(&t);
+                }
+            }
+            m.entry(t.conversa).or_default().tarefas.push(t);
+            n += 1;
+        }
+        n
     }
 
     /// Cópia do estado de uma conversa (None se nunca houve evento dela).
@@ -374,6 +458,30 @@ impl Painel {
     fn com<R>(&self, conv: u64, f: impl FnOnce(&mut Conversa) -> R) -> R {
         let mut m = self.conversas.lock().unwrap();
         f(m.entry(conv).or_default())
+    }
+
+    /// Como [`Painel::com`], mas grava o que foi tocado nesta chamada.
+    ///
+    /// Toda mutação de tarefa carimba `updated_at` com `agora`, então é por ele
+    /// que se sabe o que mudou. Duas chamadas no mesmo segundo regravam uma
+    /// tarefa que não mudou — custo de um `UPSERT`, e nenhum erro.
+    fn com_em<R>(&self, conv: u64, agora: u64, f: impl FnOnce(&mut Conversa) -> R) -> R {
+        let (r, tocadas) = {
+            let mut m = self.conversas.lock().unwrap();
+            let c = m.entry(conv).or_default();
+            let r = f(c);
+            let tocadas: Vec<BackgroundTask> =
+                if self.db.is_some() { c.tarefas.iter().filter(|t| t.updated_at >= agora).cloned().collect() } else { Vec::new() };
+            (r, tocadas)
+        };
+        if let Some(db) = &self.db {
+            for t in &tocadas {
+                if let Err(e) = db.save_background_task(t) {
+                    tracing::warn!("trabalho em segundo plano não gravado ({}): {e}", t.id);
+                }
+            }
+        }
+        r
     }
 
     /// O usuário pediu um turno: o host vai subir (ou já está de pé).
@@ -421,7 +529,7 @@ impl Painel {
     /// O processo da conversa morreu. O turno em andamento vira `Interrupted`
     /// com a causa — não `Completed`, que seria inventar um fim.
     pub fn host_caiu(&self, conv: u64, motivo: &str, agora: u64) {
-        self.com(conv, |c| {
+        self.com_em(conv, agora, |c| {
             c.host = SessionHostState::Crashed;
             c.turno_para(TurnState::Interrupted);
             // O que estava correndo dentro dele parou junto, mas não se sabe
@@ -446,7 +554,7 @@ impl Painel {
     /// prompt volta à sessão principal mesmo quando nasceu num subagente em
     /// segundo plano, e é por isso que o vínculo é guardado.
     pub fn permissao(&self, conv: u64, tarefa: Option<&str>, pedindo: bool, agora: u64) {
-        self.com(conv, |c| match tarefa {
+        self.com_em(conv, agora, |c| match tarefa {
             Some(id) => {
                 let destino =
                     if pedindo { BackgroundTaskState::WaitingPermission } else { BackgroundTaskState::Running };
@@ -465,7 +573,7 @@ impl Painel {
     ///
     /// O aviso é anexado à conversa de origem: não vira turno novo do usuário.
     pub fn conclusao_avisada(&self, conv: u64, tarefa: &str, agora: u64) -> bool {
-        self.com(conv, |c| match c.tarefa_mut(tarefa) {
+        self.com_em(conv, agora, |c| match c.tarefa_mut(tarefa) {
             Some(t) => t.ir_para(BackgroundTaskState::CompletionNotified, agora),
             None => false,
         })
@@ -478,7 +586,7 @@ impl Painel {
     /// `Succeeded`: o banco dizer `running` não é prova de processo vivo.
     /// Devolve quantas tarefas mudaram.
     pub fn reconciliar(&self, conv: u64, vivos: &[String], agora: u64) -> usize {
-        self.com(conv, |c| {
+        self.com_em(conv, agora, |c| {
             let mut n = 0;
             for t in c.tarefas.iter_mut().filter(|t| t.status.ativa()) {
                 if !vivos.iter().any(|v| v == &t.id) {
@@ -504,7 +612,7 @@ impl Painel {
     /// de subagente nenhum.
     pub fn aplicar(&self, conv: u64, ev: &AgentEvent, agora: u64) -> bool {
         let sub = ev.subagent_id().map(|s| s.to_string());
-        self.com(conv, |c| match ev {
+        self.com_em(conv, agora, |c| match ev {
             AgentEvent::Session(s) => {
                 let mudou = c.host_para(SessionHostState::Ready);
                 for t in c.tarefas.iter_mut() {
@@ -844,6 +952,76 @@ mod tests {
         p.aplicar(1, &start("tA", None), T);
         p.esquecer(1);
         assert!(p.conversa(1).is_none());
+    }
+
+    /// O que terminou volta como terminou, com a árvore e os números inteiros.
+    #[test]
+    fn o_que_terminou_volta_igual_depois_de_reabrir() {
+        let db = std::sync::Arc::new(crate::db::Db::open_in_memory().unwrap());
+        let p = Painel::com_banco(Some(db.clone()));
+        p.aplicar(7, &start("pai", None), T);
+        p.aplicar(7, &start("filho", Some("pai")), T + 1);
+        p.aplicar(
+            7,
+            &AgentEvent::SubagentStats { id: "filho".into(), duration_ms: Some(900), tokens: Some(12), tool_uses: Some(3) },
+            T + 2,
+        );
+        p.aplicar(7, &fim("filho", false), T + 3);
+        p.aplicar(7, &fim("pai", true), T + 4);
+
+        // Outro app, outro painel, mesmo banco.
+        let p2 = Painel::com_banco(Some(db.clone()));
+        assert_eq!(p2.carregar(db.list_background_tasks().unwrap(), T + 100), 2);
+        let c = p2.conversa(7).unwrap();
+        assert_eq!(c.tarefa("pai").unwrap().status, BackgroundTaskState::Succeeded);
+        let f = c.tarefa("filho").unwrap();
+        assert_eq!(f.status, BackgroundTaskState::Failed);
+        assert_eq!(f.finished_at, Some(T + 3));
+        assert_eq!(f.root_task_id, "pai");
+        assert_eq!(f.parent_task_id.as_deref(), Some("pai"));
+        assert_eq!(f.summary, "trabalho filho");
+        assert_eq!(f.metadata["tokens"], 12);
+        assert_eq!(f.conversa, 7);
+    }
+
+    /// Regra 10, agora com banco: o que estava ativo não volta ativo. O
+    /// processo morreu com o app, e ninguém viu como.
+    #[test]
+    fn o_que_estava_vivo_volta_desconhecido_e_nao_concluido() {
+        let db = std::sync::Arc::new(crate::db::Db::open_in_memory().unwrap());
+        let p = Painel::com_banco(Some(db.clone()));
+        p.aplicar(7, &start("tA", None), T);
+        p.aplicar(7, &AgentEvent::SubagentDetached { id: "tA".into() }, T + 1);
+
+        let p2 = Painel::com_banco(Some(db.clone()));
+        p2.carregar(db.list_background_tasks().unwrap(), T + 100);
+        let t = p2.conversa(7).unwrap().tarefa("tA").unwrap().clone();
+        assert_eq!(t.status, BackgroundTaskState::Unknown);
+        assert!(!t.solto);
+        assert_eq!(t.finished_at, Some(T + 100));
+        assert!(t.motivo.contains("app fechado"));
+
+        // E a correção foi gravada: reabrir de novo não reabre a dúvida.
+        let p3 = Painel::com_banco(Some(db.clone()));
+        p3.carregar(db.list_background_tasks().unwrap(), T + 200);
+        let t = p3.conversa(7).unwrap().tarefa("tA").unwrap().clone();
+        assert_eq!(t.finished_at, Some(T + 100), "a segunda abertura não recarimba");
+    }
+
+    /// A janela curta de histórico do 4.6 corta por fim, não por idade: o que
+    /// ainda está ativo fica, por mais velho que seja.
+    #[test]
+    fn limpeza_so_tira_o_que_terminou() {
+        let db = std::sync::Arc::new(crate::db::Db::open_in_memory().unwrap());
+        let p = Painel::com_banco(Some(db.clone()));
+        p.aplicar(7, &start("velho", None), T);
+        p.aplicar(7, &fim("velho", true), T + 1);
+        p.aplicar(7, &start("vivo", None), T);
+
+        assert_eq!(db.prune_background_tasks(T as i64 + 50).unwrap(), 1);
+        let resto = db.list_background_tasks().unwrap();
+        assert_eq!(resto.len(), 1);
+        assert_eq!(resto[0].id, "vivo");
     }
 
     #[test]
