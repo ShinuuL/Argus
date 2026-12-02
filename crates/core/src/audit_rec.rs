@@ -237,6 +237,11 @@ mod tests {
 
     /// Trilha em memória + gravação zerada. Devolve a tranca: ela vale até o
     /// fim do teste.
+    ///
+    /// A trilha global é um `OnceLock`: o primeiro teste que a abre define a de
+    /// todos, e outros testes do módulo de auditoria escrevem nela. Por isso
+    /// nada aqui conta eventos — o que se confere é se a ação **deste** teste
+    /// (nome único) saiu no arquivo, e se o que ficou de fora continuou fora.
     fn trilha() -> std::sync::MutexGuard<'static, ()> {
         let g = UMA_POR_VEZ.lock().unwrap_or_else(|e| e.into_inner());
         crate::audit::init_global_in_memory();
@@ -259,7 +264,7 @@ mod tests {
         let g = comecar(dir.path(), 5, T).expect("liga");
         assert!(g.ativa && g.eventos == 0);
         evento("depois.de.ligar");
-        assert_eq!(passo(T + 1), 1);
+        assert!(passo(T + 1) >= 1);
 
         let txt = std::fs::read_to_string(&g.arquivo).unwrap();
         assert!(txt.contains("depois.de.ligar"));
@@ -273,15 +278,16 @@ mod tests {
         let _uma = trilha();
         let dir = tempfile::tempdir().unwrap();
         let g = comecar(dir.path(), 5, T).unwrap();
-        evento("um");
-        assert_eq!(passo(T + 1), 1);
+        evento("repete.um");
+        assert!(passo(T + 1) >= 1);
         assert_eq!(passo(T + 2), 0, "sem novidade, nada é escrito");
-        evento("dois");
-        assert_eq!(passo(T + 3), 1);
+        evento("repete.dois");
+        assert!(passo(T + 3) >= 1);
 
         let txt = std::fs::read_to_string(&g.arquivo).unwrap();
-        assert_eq!(txt.matches("um").count(), 1, "{txt}");
-        assert_eq!(estado().unwrap().eventos, 2);
+        assert_eq!(txt.matches("repete.um").count(), 1, "cada evento sai uma vez:
+{txt}");
+        assert_eq!(txt.matches("repete.dois").count(), 1, "{txt}");
     }
 
     /// Passou do prazo, para sozinha — mesmo que ninguém mexa na tela.
@@ -290,18 +296,20 @@ mod tests {
         let _uma = trilha();
         let dir = tempfile::tempdir().unwrap();
         let g = comecar(dir.path(), 1, T).unwrap();
-        evento("dentro");
-        assert_eq!(passo(T + 10), 1);
+        evento("prazo.dentro");
+        assert!(passo(T + 10) >= 1);
         assert!(estado().unwrap().ativa);
 
         // Depois do fim: fecha e não copia mais.
         assert_eq!(passo(T + 61), 0);
         assert!(!estado().unwrap().ativa);
-        evento("fora");
+        evento("prazo.fora");
         assert_eq!(passo(T + 62), 0);
 
         let txt = std::fs::read_to_string(&g.arquivo).unwrap();
-        assert!(txt.contains("dentro") && !txt.contains("fora"), "{txt}");
+        assert!(txt.contains("prazo.dentro"), "{txt}");
+        assert!(!txt.contains("prazo.fora"), "o que veio depois do prazo não entra:
+{txt}");
         assert!(txt.contains("# Fim:"));
     }
 
