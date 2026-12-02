@@ -7,6 +7,49 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
+## 0.1.8 — 2026-12-01
+
+Um campo `status` respondia por três coisas diferentes, e por isso a primeira a
+terminar falava pelas outras: um turno acabando fazia um subagente ainda vivo
+parecer interrompido — ou, pior, concluído. Esta versão separa os três ciclos de
+vida, mostra o que está em segundo plano numa tela, e acrescenta um pacote para
+Linux. Nenhuma mudança no formato dos dados salvos.
+
+- **Três ciclos de vida, não um** (`crates/core/src/agents/segundo_plano.rs`). O
+  turno, o trabalho em segundo plano e o processo da sessão passam a ter cada um
+  a sua máquina de estados, com duas regras acima de qualquer evento: estado
+  terminal **nunca regride**, e falta de evidência vira `unknown`, nunca
+  `succeeded`. Afirmar que deu certo sem ninguém ter visto é o erro que não dá
+  para desfazer depois, porque apaga o rastro de que houve dúvida.
+- **O reinício deixa de apagar o que estava andando.** As tarefas são
+  persistidas em SQLite; ao abrir, o que o banco dizia ativo volta como
+  `unknown` **com a causa escrita** ("app fechado"), e a correção fica gravada —
+  reabrir de novo não re-carimba. O que já tinha terminado volta exatamente como
+  terminou.
+- **Cinco origens alimentam o painel**, não só os subagentes: comando e build,
+  servidor, rotina, sincronização e trabalho remoto. Servidor apenas *detectado*
+  é rotulado **externo** em vez de ser atribuído ao Argus por semelhança de
+  nome, e só é dado como encerrado depois de faltar em três varreduras — senão
+  uma corrida entre varrer e lançar viraria um "terminou" falso.
+- **A tela, dentro da área Agentes.** Mostra a árvore da conversa (o turno na
+  raiz, os subagentes pendurados) e, à parte, o trabalho do próprio Argus
+  agrupado por projeto. `unknown` aparece como **"Sem resposta"**, em tom de
+  aviso e nunca de falha — é a mesma regra do núcleo sobrevivendo até a
+  interface, que é onde ela costuma se perder. Junto vão o prazo do histórico em
+  Configurações › Segundo plano e a lista dos subagentes da CLI.
+- **"Iniciar registro" na Auditoria** (`crates/core/src/audit_rec.rs`). Copia a
+  trilha para um arquivo de texto por um tempo escolhido, em
+  `%APPDATA%/argus/auditoria`. Começa **do presente** — um arquivo que diz
+  "gravado às 15h" com eventos das 9h dentro engana quem for ler; para o passado
+  existe a exportação. E o prazo é obrigatório: gravação esquecida ligada vira
+  arquivo crescendo sem ninguém olhando.
+- **Pacote para Linux** (`.deb` e `.AppImage`), pelo fluxo `release-linux` no
+  GitHub Actions. Tauri não compila para Linux a partir do Windows, de onde sai
+  a release; então o pacote é construído num runner Ubuntu e anexado à release
+  já publicada. Ele é **para instalar, não para se atualizar sozinho**: a chave
+  do updater não vira segredo de repositório, que é a mesma decisão que mantém a
+  publicação fora do CI.
+
 ## 0.1.7 — 2026-12-01
 
 Dois agentes trabalhando na mesma pasta deixam de depender de sorte: um conta

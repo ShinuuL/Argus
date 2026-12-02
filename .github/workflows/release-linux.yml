@@ -1,0 +1,109 @@
+# Compila o Argus para Linux e anexa os pacotes à release pública.
+#
+# ## Por que isto existe, se a release sai da máquina
+#
+# O `scripts/publicar.mjs` roda no Windows e produz o instalador do Windows.
+# Tauri não compila para Linux a partir do Windows: o bundle precisa do
+# webkit2gtk e das ferramentas de pacote do próprio sistema. Então o lado
+# Linux sai daqui, de um runner Ubuntu, e é **anexado** à release que o script
+# já criou — ele não cria release nenhuma.
+#
+# Ordem, portanto: primeiro `node scripts/publicar.mjs --publicar` na máquina,
+# depois este fluxo.
+#
+# ## O que ele deliberadamente não faz
+#
+# **Não assina para o updater.** A chave privada fica em
+# `~/.tauri/argus-updater.key` e não vira segredo de repositório — é a mesma
+# decisão que mantém a publicação fora do CI. Consequência honesta: o pacote
+# Linux é para **instalar**, não para se atualizar sozinho. Quem usa Linux
+# baixa a versão nova da release. Se um dia a atualização automática no Linux
+# for necessária, a conversa é sobre onde a chave vive, não sobre este arquivo.
+#
+# Por isso também `--bundles deb,appimage` vem pela linha de comando em vez de
+# entrar no `tauri.conf.json`: lá os alvos são `nsis` e nada aqui precisa mexer
+# no que o build do Windows faz.
+name: release-linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release pública (ex.: v0.1.8). Vazio = a versão do package.json."
+        required: false
+        default: ""
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      # Dependências de sistema do Tauri 2 no Ubuntu 22.04. A 24.04 traz uma
+      # glibc mais nova, e um binário compilado lá não roda em distro mais
+      # velha — por isso o runner é fixado, não `ubuntu-latest`.
+      - name: Dependências do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            build-essential \
+            file \
+            wget
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: cargo test --workspace
+
+      - name: Compilar os pacotes
+        run: npm run app:instalador -- --bundles deb,appimage
+
+      - name: Qual tag receber os pacotes
+        id: alvo
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # `--clobber` para que rodar de novo depois de um ajuste substitua o
+      # pacote em vez de falhar com "asset já existe".
+      - name: Anexar à release pública
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.alvo.outputs.tag }}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            target/release/bundle/deb/*.deb \
+            target/release/bundle/appimage/*.AppImage
+
+      # Fica no fluxo também, para quem precisar do pacote sem passar pela
+      # release (um teste antes de publicar, por exemplo).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-linux
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
