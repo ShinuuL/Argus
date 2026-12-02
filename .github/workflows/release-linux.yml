@@ -77,7 +77,7 @@ jobs:
       - run: cargo test --workspace
 
       - name: Compilar os pacotes
-        run: npm run app:instalador -- --bundles deb,appimage
+        run: npm run app:instalador -- --bundles deb,appimage --no-sign
 
       - name: Qual tag receber os pacotes
         id: alvo
