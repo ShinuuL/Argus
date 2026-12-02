@@ -303,8 +303,11 @@ mod tests {
         assert!(passo(T + 10) >= 1);
         assert!(estado().unwrap().ativa);
 
-        // Depois do fim: fecha e não copia mais.
-        assert_eq!(passo(T + 61), 0);
+        // Depois do fim: fecha. Esta volta ainda copia o que chegou antes de
+        // fechar, então o número dela não se afirma — a trilha global é
+        // compartilhada com outros testes e eles escrevem nela. O que importa
+        // é que ela fecha, e que nada posterior entra (conferido no arquivo).
+        passo(T + 61);
         assert!(!estado().unwrap().ativa);
         evento("prazo.fora");
         assert_eq!(passo(T + 62), 0);
