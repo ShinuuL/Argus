@@ -29,6 +29,18 @@
  * dele o nome do `.exe` tem que ser o nome do asset na release. Por isso este
  * script sobe os arquivos com o nome que o Tauri gerou, sem versionar o nome
  * como o `deploy-base publish` faz.
+ *
+ * ## Fora do Windows: o CI compila, a assinatura fica aqui
+ *
+ *   node scripts/publicar.mjs --ci              # força o caminho do CI no Windows também
+ *   node scripts/publicar.mjs --pular-build     # reaproveita um fluxo já feito sobre o HEAD
+ *
+ * O instalador NSIS não compila de forma confiável fora do Windows. Em Linux
+ * (ou com `--ci`), o script dispara o `release-windows.yml` sobre o `main`,
+ * espera, baixa o `.exe` sem assinatura e assina aqui com
+ * `tauri signer sign`. A chave continua sem sair da máquina. Por isso o
+ * commit local tem que ser o `main` do GitHub, sem mudança pendente: o `.exe`
+ * sai de lá, não desta pasta.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdtempSync } from "node:fs";
@@ -45,6 +57,10 @@ const PLATAFORMA = "windows-x86_64";
 const publicar = process.argv.includes("--publicar");
 /** Reaproveita o que já está em `target/release/bundle/nsis` (o build demora minutos). */
 const pularBuild = process.argv.includes("--pular-build");
+/** Compila no `release-windows.yml` e assina aqui. Padrão fora do Windows. */
+const viaCi = process.argv.includes("--ci") || process.platform !== "win32";
+const FLUXO = "release-windows.yml";
+const ARTEFATO = "argus-windows";
 
 /**
  * `execFileSync` não resolve `.cmd` no Windows: `npm` é `npm.cmd`, e sem isso
@@ -53,7 +69,7 @@ const pularBuild = process.argv.includes("--pular-build");
  * consistência.
  */
 function executavel(cmd) {
-  return process.platform === "win32" && cmd === "npm" ? "npm.cmd" : cmd;
+  return process.platform === "win32" && (cmd === "npm" || cmd === "npx") ? `${cmd}.cmd` : cmd;
 }
 
 function run(cmd, args, opts = {}) {
@@ -96,7 +112,7 @@ if (conf.version !== versao || cargo !== versao) {
 const tagPrivada = `${APP}-v${versao}`;
 const tagPublica = `v${versao}`;
 const nomeExe = `Argus_${versao}_x64-setup.exe`;
-const bundle = join(raiz, "target/release/bundle/nsis");
+let bundle = join(raiz, "target/release/bundle/nsis");
 
 console.log(`Argus ${versao}`);
 console.log(`  privado : ${REPO_PRIVADO}  ${tagPrivada}`);
@@ -124,7 +140,82 @@ if (!existsSync(chave)) erro(`chave de assinatura não encontrada em ${chave}`);
 
 // --------------------------------------------------------------------- build
 
-if (pularBuild) {
+/** Espera síncrona curta, para o laço que procura o fluxo recém-disparado. */
+function dormir(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Fluxos do `release-windows.yml` feitos sobre `sha`, do mais novo ao mais velho. */
+function fluxosDoCommit(sha) {
+  const lista = JSON.parse(run("gh", ["run", "list", "--repo", REPO_PUBLICO, "--workflow", FLUXO,
+    "--limit", "20", "--json", "databaseId,headSha,createdAt,status,conclusion"]));
+  return lista.filter((r) => r.headSha === sha);
+}
+
+/**
+ * Compila no `release-windows.yml`, baixa o `.exe` e assina aqui. Devolve a
+ * pasta com o `.exe` e o `.exe.sig`, no mesmo formato do build local.
+ */
+function compilarNoCi() {
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: raiz }).trim();
+  const main = run("git", ["ls-remote", "origin", "refs/heads/main"], { cwd: raiz }).split(/\s/)[0];
+  if (head !== main) {
+    erro(`o commit local (${head.slice(0, 7)}) não é o main do GitHub (${(main || "?").slice(0, 7)}): o CI compila o main, faça o push antes`);
+  }
+  if (run("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: raiz }).trim()) {
+    erro("há mudanças sem commit: o instalador sai do main do GitHub, não desta pasta");
+  }
+
+  let id = pularBuild
+    ? fluxosDoCommit(head).find((r) => r.conclusion === "success")?.databaseId
+    : undefined;
+  if (pularBuild && !id) console.log(`\n--pular-build: nenhum ${FLUXO} bem-sucedido sobre ${head.slice(0, 7)}, disparando um`);
+
+  if (!id) {
+    const antes = new Set(fluxosDoCommit(head).map((r) => r.databaseId));
+    console.log(`\ndisparando ${FLUXO} sobre ${head.slice(0, 7)}…`);
+    run("gh", ["workflow", "run", FLUXO, "--repo", REPO_PUBLICO, "--ref", "main"]);
+    // O `gh workflow run` não devolve o id; o fluxo novo aparece na lista
+    // alguns segundos depois.
+    for (let i = 0; i < 24 && !id; i++) {
+      dormir(5000);
+      id = fluxosDoCommit(head).find((r) => !antes.has(r.databaseId))?.databaseId;
+    }
+    if (!id) erro(`o ${FLUXO} disparado não apareceu na lista em 2 minutos: confira em github.com/${REPO_PUBLICO}/actions`);
+    console.log(`fluxo ${id}: compilando no Windows (uns 15 minutos)…`);
+    try {
+      run("gh", ["run", "watch", String(id), "--repo", REPO_PUBLICO, "--exit-status", "--interval", "30"], {
+        stdio: ["ignore", "ignore", "inherit"],
+      });
+    } catch {
+      erro(`o fluxo ${id} falhou: gh run view ${id} --repo ${REPO_PUBLICO} --log-failed`);
+    }
+  } else {
+    console.log(`\n--pular-build: reaproveitando o fluxo ${id}`);
+  }
+
+  const pasta = mkdtempSync(join(tmpdir(), "argus-windows-"));
+  run("gh", ["run", "download", String(id), "--repo", REPO_PUBLICO, "--name", ARTEFATO, "--dir", pasta]);
+  const baixado = join(pasta, nomeExe);
+  if (!existsSync(baixado)) erro(`o artefato do fluxo ${id} não tem ${nomeExe}: a versão do main é outra?`);
+
+  console.log("assinando aqui com a chave local…");
+  try {
+    // A chave foi gerada sem senha; a variável vazia evita o pedido no terminal.
+    // A saída do comando só repete a assinatura, que vai no latest.json.
+    run("npx", ["tauri", "signer", "sign", "--private-key-path", chave, baixado], {
+      cwd: raiz,
+      env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "" },
+    });
+  } catch (e) {
+    erro(`a assinatura falhou: ${String(e?.stderr || e?.message || e).split(/\r?\n/)[0]}`);
+  }
+  return pasta;
+}
+
+if (viaCi) {
+  bundle = compilarNoCi();
+} else if (pularBuild) {
   console.log("\n--pular-build: usando o que já está em target/release/bundle/nsis");
 } else {
   console.log("\ncompilando (release, demora alguns minutos)…");

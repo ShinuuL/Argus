@@ -1,0 +1,61 @@
+# Compila o instalador do Windows, sem assinatura do updater, e o deixa como
+# artefato do fluxo. Não cria nem mexe em release nenhuma.
+#
+# ## Por que existe
+#
+# A publicação passou a sair de uma máquina Linux, e o instalador NSIS do
+# Tauri não compila de forma confiável fora do Windows. Este fluxo compila o
+# `.exe` num runner Windows; o `scripts/publicar.mjs` baixa o artefato com o
+# `gh`, assina na máquina com `~/.tauri/argus-updater.key`, monta o
+# `latest.json` e cria as duas releases.
+#
+# ## O que ele deliberadamente não faz
+#
+# **Não assina para o updater.** A chave privada não vira segredo de
+# repositório: é a mesma decisão do `release-linux.yml`. Por isso o
+# `--no-sign`; sem ele, o `createUpdaterArtifacts` do `tauri.conf.json` acha a
+# chave pública, não acha a privada e derruba o build.
+#
+# Não roda os testes: o `ci.yml` já roda os gates no Windows a cada push, e o
+# `publicar.mjs` só aceita um fluxo feito sobre o commit que está no `main`.
+#
+# ## Como disparar
+#
+# Normalmente pelo próprio `node scripts/publicar.mjs`. À mão:
+# `gh workflow run release-windows.yml --ref main`.
+name: release-windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - run: npm ci
+
+      - name: Compilar o instalador
+        run: npm run app:instalador -- --no-sign
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-windows
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
