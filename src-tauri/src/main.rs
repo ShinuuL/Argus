@@ -13,6 +13,22 @@ mod state;
 use commands::*;
 use tauri::Manager;
 
+/// Com o driver da NVIDIA, o renderizador DMA-BUF do WebKitGTK não apresenta
+/// quadro novo enquanto não chega um evento de entrada: a conversa recebe os
+/// eventos do agente, mas a tela fica parada até o próximo clique ou tecla (e o
+/// `requestAnimationFrame` que junta os deltas não roda). Sem DMA-BUF o WebKit
+/// desenha por memória compartilhada. Quem já definiu a variável decide.
+#[cfg(target_os = "linux")]
+fn webkit_sem_dmabuf() {
+    const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if std::env::var_os(VAR).is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        std::env::set_var(VAR, "1");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn webkit_sem_dmabuf() {}
+
 fn main() {
     // Aberto por um shell (Git Bash, `npm run tauri dev`), o Argus herda `PWD` e
     // `OLDPWD` apontando para a pasta de onde foi chamado. Os processos filhos
@@ -28,6 +44,7 @@ fn main() {
     // No Linux, aberto pelo menu, o PATH é o da sessão gráfica: sem o que o
     // shell de login acrescenta, os agentes não acham cargo, node etc.
     argus_core::login_path::apply();
+    webkit_sem_dmabuf();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
