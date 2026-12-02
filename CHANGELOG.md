@@ -7,6 +7,29 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
+## 0.1.10 — 2026-12-02
+
+Volta o instalador do Windows, agora assinado com a chave nova, e três correções
+no trabalho com os agentes. Nenhuma mudança no formato dos dados salvos.
+
+- **Windows de volta.** É a primeira versão para Windows com a chave nova do
+  updater. **Quem tem a 0.1.8 ou anterior precisa instalar esta uma vez pelo
+  instalador da release**; daí em diante a atualização automática volta a
+  funcionar.
+- **Comando liberado com a conversa aberta passa a valer.** A permissão nova
+  ia só para conversas novas: a CLI já aberta seguia com a lista antiga e
+  negava o mesmo comando. Agora a mudança reabre a CLI no turno seguinte,
+  continuando a mesma sessão.
+- **Menos espera antes de cada mensagem.** O ponto de retorno lia todo
+  arquivo novo fora do `.gitignore`, e uma pasta de build solta chegava a
+  segurar o pedido por minutos. Arquivo novo acima de 20 MB, ou o que passar
+  de 5.000 arquivos ou 200 MB somados, fica fora do ponto de retorno, e o
+  chat avisa quais pastas ficaram de fora. Desfazer o pedido não mexe nelas.
+- **Modo Auto mais solto para consultas.** Comandos que só leem (processos,
+  rede, discos, leitura de arquivo, versões das ferramentas, `gh` de consulta,
+  pacotes instalados, Docker e git de leitura) passam sem esperar o
+  classificador da CLI. O `find` que apaga ou executa continua negado.
+
 ## 0.1.9 — 2026-12-02
 
 Correções para o Argus rodar no Linux, conferidas num CachyOS com NVIDIA, e uma
