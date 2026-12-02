@@ -5,8 +5,12 @@
 # AppImage não substitui: `sudo pacman -U` instala em /usr e integra o menu.
 # Rode depois do build de release:
 #
-#   CARGO_TARGET_DIR=target/linux npm run app:instalador -- --bundles appimage --no-sign
+#   CARGO_TARGET_DIR="$PWD/target/linux" npm run app:instalador -- --bundles appimage --no-sign
 #   ./scripts/empacotar-arch.sh
+#
+# O caminho do CARGO_TARGET_DIR precisa ser absoluto: o cargo roda dentro de
+# `src-tauri`, e `target/linux` relativo vira `src-tauri/target/linux` — o
+# pacote sairia com o binário antigo da raiz.
 #
 # `--no-sign` evita o erro de chave privada do updater: a assinatura Linux é
 # feita fora do repositório, como no fluxo do GitHub Actions.
