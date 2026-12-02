@@ -18,6 +18,7 @@ import {
 } from "@/api";
 import { useWorkbench } from "@/store";
 import { AreaHeader, AreaStatus, Btn, Chip, Empty, Seg, StatusDot, type Tone } from "@/ui";
+import Registro from "./Registro";
 import { ACTION_LABELS, actorLabel, decisionLabel, originLabel, resultLabel } from "./rotulos";
 import "./audit.css";
 
@@ -248,6 +249,7 @@ export default function AuditArea() {
           sub={total > 0 ? `${total.toLocaleString("pt-BR")} eventos no filtro` : undefined}
           actions={
             <div className="ad-acoes">
+              <Registro />
               <Btn variant="ghost" small onClick={conferir} disabled={conferindo}>
                 {conferindo ? "Conferindo…" : "Conferir integridade"}
               </Btn>

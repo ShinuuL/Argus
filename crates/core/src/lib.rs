@@ -4,6 +4,7 @@ pub mod agentlog;
 pub mod agents;
 pub mod attachments;
 pub mod audit;
+pub mod audit_rec;
 pub mod caveman;
 pub mod autowork;
 pub mod checklist;

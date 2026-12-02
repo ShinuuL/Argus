@@ -242,7 +242,7 @@ impl Event {
 
 /// Linha lida de volta. `seq` é o rowid: é por ele que a cadeia e a paginação
 /// andam, porque dois eventos podem cair no mesmo segundo.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Record {
     pub seq: i64,
     pub event_id: String,

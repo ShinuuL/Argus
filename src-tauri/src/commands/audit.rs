@@ -93,3 +93,74 @@ pub async fn audit_export(app: AppHandle, filter: Filter, format: String) -> Res
     })
     .await
 }
+
+// ------------------------------------------------------------- registro em txt
+
+/// Pasta onde os registros ficam: `%APPDATA%/argus/auditoria`. Fica ao lado do
+/// banco de propósito — o perfil `argus-dev` não escreve no do app instalado.
+fn pasta_registros() -> Result<std::path::PathBuf, String> {
+    let base = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .ok_or("não foi possível achar a pasta de dados")?;
+    Ok(base.join(argus_core::paths::dir_name()).join("auditoria"))
+}
+
+/// Estado da gravação (None = nunca houve uma nesta sessão do app).
+#[tauri::command]
+pub async fn audit_record_status() -> Result<Option<argus_core::audit_rec::Gravacao>, String> {
+    Ok(argus_core::audit_rec::estado())
+}
+
+/// Liga a gravação da trilha num arquivo de texto por `minutes` minutos.
+///
+/// O laço que copia os eventos roda no desktop (`audit_record_tick`), chamado
+/// pela própria tela: enquanto a janela estiver aberta, a cópia anda. Fechar o
+/// app no meio não perde o que já saiu — o arquivo é escrito em modo `append`.
+#[tauri::command]
+pub async fn audit_record_start(minutes: i64) -> Result<argus_core::audit_rec::Gravacao, String> {
+    let pasta = pasta_registros()?;
+    blocking(move || argus_core::audit_rec::comecar(&pasta, minutes, argus_core::db::now())).await
+}
+
+/// Desliga antes do prazo.
+#[tauri::command]
+pub async fn audit_record_stop() -> Result<Option<argus_core::audit_rec::Gravacao>, String> {
+    Ok(argus_core::audit_rec::parar(argus_core::db::now()))
+}
+
+/// Copia o que entrou na trilha desde a última volta. Devolve o estado.
+#[tauri::command]
+pub async fn audit_record_tick() -> Result<Option<argus_core::audit_rec::Gravacao>, String> {
+    blocking(|| {
+        argus_core::audit_rec::passo(argus_core::db::now());
+        Ok(argus_core::audit_rec::estado())
+    })
+    .await
+}
+
+/// Abre a pasta dos registros no explorador do sistema.
+///
+/// Sem plugin: é o explorador do próprio sistema, com o caminho como único
+/// argumento. O caminho é montado aqui, não vem da interface — abrir pasta é
+/// pedido do usuário, mas qual pasta é decisão do Argus.
+#[tauri::command]
+pub async fn audit_record_reveal() -> Result<std::path::PathBuf, String> {
+    let pasta = pasta_registros()?;
+    std::fs::create_dir_all(&pasta).map_err(err)?;
+    let p = pasta.clone();
+    blocking(move || {
+        let prog = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        // O explorer do Windows devolve código 1 mesmo abrindo: o que importa é
+        // ter conseguido lançar o processo.
+        std::process::Command::new(prog).arg(&p).spawn().map(|_| ()).map_err(err)
+    })
+    .await?;
+    Ok(pasta)
+}

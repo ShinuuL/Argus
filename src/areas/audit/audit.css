@@ -206,3 +206,41 @@
   .ad-det { width: 280px; }
   .ad-linha { grid-template-columns: 58px 10px minmax(120px, 180px) minmax(0, 1fr) auto; }
 }
+
+/* Registro em arquivo: o botão e, enquanto grava, o que já saiu e o que falta. */
+.ad-reg {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.ad-reg-prazos {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ad-reg-info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+/* O ponto pulsa só enquanto grava: é o único jeito de a faixa dizer "agora"
+   sem ocupar mais espaço. Com movimento reduzido ele fica aceso e parado. */
+.ad-reg-dot {
+  fill: var(--danger);
+  color: var(--danger);
+  animation: ad-reg-pulso 1.6s ease-in-out infinite;
+}
+@keyframes ad-reg-pulso {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ad-reg-dot { animation: none; }
+}
+.ad-reg-erro {
+  font-size: var(--fs-xs);
+  color: var(--danger);
+}

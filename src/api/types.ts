@@ -1123,6 +1123,22 @@ export interface AuditExportResult {
   truncated: boolean;
 }
 
+/**
+ * Gravação da trilha num arquivo de texto.
+ *
+ * Começa do presente: só entra o que chegar à trilha depois de ligar. Quem
+ * quer o passado usa a exportação.
+ */
+export interface AuditRecording {
+  arquivo: string;
+  /** Segundos desde 1970. */
+  inicio: number;
+  fim: number;
+  ultimo_seq: number;
+  eventos: number;
+  ativa: boolean;
+}
+
 // -------------------------------------------------------------------- enxame
 
 /**

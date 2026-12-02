@@ -257,6 +257,11 @@ fn main() {
             audit::audit_facets,
             audit::audit_verify,
             audit::audit_export,
+            audit::audit_record_status,
+            audit::audit_record_start,
+            audit::audit_record_stop,
+            audit::audit_record_tick,
+            audit::audit_record_reveal,
             // métricas
             metrics::metrics_report,
             metrics::metrics_today,

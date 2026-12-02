@@ -21,6 +21,7 @@ import type {
   AuditFilter,
   AuditIntegrity,
   AuditPage,
+  AuditRecording,
   RateLimitInfo,
   MuralClaim,
   AccessMode,
@@ -760,6 +761,27 @@ export const auditVerify = (): Promise<AuditIntegrity> => invoke("audit_verify")
 /** Exporta o que casa com o filtro no arquivo que o usuário escolher. */
 export const auditExport = (filter: AuditFilter, format: "jsonl" | "csv"): Promise<AuditExportResult> =>
   invoke("audit_export", { filter, format });
+
+/** Estado da gravação (null = nenhuma nesta sessão do app). */
+export const auditRecordStatus = (): Promise<AuditRecording | null> => invoke("audit_record_status");
+
+/** Liga a gravação por `minutes` minutos. */
+export const auditRecordStart = (minutes: number): Promise<AuditRecording> =>
+  invoke("audit_record_start", { minutes });
+
+/** Desliga antes do prazo. */
+export const auditRecordStop = (): Promise<AuditRecording | null> => invoke("audit_record_stop");
+
+/**
+ * Copia para o arquivo o que entrou na trilha desde a última volta.
+ *
+ * Quem chama é a tela, enquanto a gravação estiver ligada: assim o laço só
+ * existe enquanto há janela, e não sobra tarefa de fundo escrevendo sozinha.
+ */
+export const auditRecordTick = (): Promise<AuditRecording | null> => invoke("audit_record_tick");
+
+/** Abre a pasta dos registros e devolve o caminho dela. */
+export const auditRecordReveal = (): Promise<string> => invoke("audit_record_reveal");
 
 // -------------------------------------------------------------------- enxame
 
