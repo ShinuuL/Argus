@@ -63,6 +63,60 @@ pub const INSPECT_POWERSHELL: &[&str] = &[
     "Select-Object:*", "Measure-Object:*", "Where-Object:*", "Sort-Object:*", "Resolve-Path:*", "Get-Item:*", "Get-Date",
 ];
 
+/// Só no modo Auto: consultas do sistema e das ferramentas que não alteram
+/// nada. Sem elas, cada uma passava pelo classificador do `auto` da CLI, que
+/// às vezes negava uma consulta inofensiva (visto: `pacman -Q`, `gh run view`
+/// e `ps` negados em sequência numa conversa real). Ficam de fora os que
+/// escrevem ou executam código qualquer: `sed`, `awk`, `curl`, `python -c`,
+/// `fd` (tem `-x`). O `find` entra, com `-delete`/`-exec` negados em
+/// [`AUTO_DENY`].
+pub const AUTO_READ: &[&str] = &[
+    // Sistema e processos.
+    "ps:*", "pgrep:*", "uptime", "uname:*", "hostname", "whoami", "id", "free:*", "lsblk:*", "findmnt:*", "ss:*",
+    "ip addr:*", "ip a:*", "ip route:*", "ip link:*", "lsof:*", "journalctl:*", "nproc", "lscpu:*", "lsusb:*", "lspci:*",
+    "tasklist:*", "netstat:*", "ipconfig:*", "systeminfo", "where.exe:*",
+    // Arquivos: ler, comparar, conferir.
+    "find:*", "readlink:*", "realpath:*", "od:*", "xxd:*", "hexdump:*", "nl:*", "column:*", "cmp:*", "jq:*",
+    "md5sum:*", "sha1sum:*", "sha256sum:*", "sha512sum:*", "certutil -hashfile:*",
+    // Versão e consulta das ferramentas.
+    "node --version", "node -v", "npm --version", "npm -v", "npm ls:*", "npm list:*", "npm view:*", "npm outdated:*",
+    "npm config get:*", "npx --version", "pnpm --version", "pnpm ls:*", "pnpm list:*", "yarn --version", "bun --version",
+    "deno --version", "cargo --version", "cargo -V", "cargo tree:*", "cargo metadata:*", "cargo search:*", "rustc --version",
+    "rustc -V", "rustup show:*", "rustup target list:*", "rustup toolchain list:*", "python --version", "python3 --version",
+    "python -V", "python3 -V", "pip list:*", "pip show:*", "pip3 list:*", "pip3 show:*", "pip --version", "go version",
+    "go env:*", "java -version", "javac -version", "dotnet --info", "dotnet --version", "dotnet --list-sdks",
+    "git --version", "gh --version", "docker --version", "claude --version", "opencode --version", "codex --version",
+    "gemini --version",
+    // Git que só lê (além do conjunto básico).
+    "git config --get:*", "git config --list:*", "git config -l:*", "git describe:*", "git shortlog:*", "git cat-file:*",
+    "git count-objects:*", "git check-ignore:*", "git worktree list:*", "git tag -l:*", "git tag --list:*", "git rev-list:*",
+    "git merge-base:*", "git for-each-ref:*", "git name-rev:*", "git ls-tree:*", "git ls-remote:*", "git reflog show:*",
+    // GitHub: só consulta.
+    "gh auth status:*", "gh run view:*", "gh run list:*", "gh run watch:*", "gh release view:*", "gh release list:*",
+    "gh pr view:*", "gh pr list:*", "gh pr diff:*", "gh pr checks:*", "gh pr status:*", "gh issue view:*", "gh issue list:*",
+    "gh repo view:*", "gh workflow list:*", "gh workflow view:*",
+    // Pacotes instalados.
+    "pacman -Q:*", "pacman -Qi:*", "pacman -Ql:*", "pacman -Qo:*", "pacman -Ss:*", "pacman -Si:*", "apt list:*",
+    "apt show:*", "apt-cache policy:*", "dpkg -l:*", "dpkg -L:*", "rpm -q:*", "flatpak list:*", "brew list:*", "brew info:*",
+    "winget list:*", "winget show:*", "choco list:*", "scoop list:*",
+    // Banco só de leitura e contêineres só de consulta.
+    "sqlite3 -readonly:*", "docker ps:*", "docker images:*", "docker logs:*", "docker inspect:*", "docker compose ps:*",
+    "docker compose logs:*", "docker stats --no-stream:*",
+];
+
+/// As consultas do PowerShell para o modo Auto (só na ferramenta `PowerShell`).
+pub const AUTO_READ_POWERSHELL: &[&str] = &[
+    "Get-Process:*", "Get-Service:*", "Get-NetTCPConnection:*", "Get-NetIPAddress:*", "Get-CimInstance:*",
+    "Get-ComputerInfo:*", "Get-Volume:*", "Get-Disk:*", "Get-PSDrive:*", "Get-FileHash:*", "Get-Acl:*", "Get-WinEvent:*",
+    "Get-EventLog:*", "Get-ItemProperty:*", "Get-Package:*", "Get-Module:*", "Get-Host", "Get-Culture", "Get-TimeZone",
+    "Format-Table:*", "Format-List:*", "ConvertTo-Json:*", "ConvertFrom-Json:*", "Out-String:*", "Group-Object:*",
+    "Compare-Object:*", "Get-Unique:*",
+];
+
+/// Formas do `find` que apagam ou executam: negadas mesmo com o `find:*` do
+/// modo Auto (a negação vence a liberação na CLI).
+pub const AUTO_DENY: &[&str] = &["find * -delete*", "find * -exec*", "find * -execdir*", "find * -ok*", "find * -fprint*", "find * -fls*"];
+
 /// Nível "Git local": altera o repositório, sem falar com servidor nenhum.
 pub const GIT_LOCAL: &[&str] = &[
     "git add:*",
@@ -465,7 +519,18 @@ pub fn apply(mut spec: CommandSpec, project: &Path, levels: GitLevels, mode: Per
             } else {
                 replace_after(&mut spec.args, "--permission-mode", "auto");
             }
+            // Consultas comuns que só leem: liberadas sem passar pelo
+            // classificador, que às vezes negava uma delas sem motivo.
+            // No Haiku o shell inteiro já está liberado (acima).
+            if let Some(i) = spec.args.iter().position(|a| a == "--allowedTools").filter(|_| !haiku) {
+                let extra = auto_read_tools();
+                let at = i + 1;
+                spec.args.splice(at..at, extra);
+            }
             let mut deny = crate::harmful::claude_disallowed();
+            for tool in ["Bash", "PowerShell"] {
+                deny.extend(AUTO_DENY.iter().map(|p| format!("{tool}({p})")));
+            }
             // Quem liberou algo de propósito na lista do projeto não é contrariado.
             deny.retain(|d| !cmds.iter().any(|c| d.contains(c.trim_end_matches(":*").trim_end_matches('*'))));
             if !spec.args.iter().any(|a| a == "--disallowedTools") {
@@ -485,6 +550,17 @@ pub fn apply(mut spec: CommandSpec, project: &Path, levels: GitLevels, mode: Per
         }
     }
     spec
+}
+
+/// Entradas do `--allowedTools` que o modo Auto acrescenta: [`AUTO_READ`] para
+/// `Bash` e `PowerShell`, e [`AUTO_READ_POWERSHELL`] só para o `PowerShell`.
+pub fn auto_read_tools() -> Vec<String> {
+    let mut v = Vec::new();
+    for tool in ["Bash", "PowerShell"] {
+        v.extend(AUTO_READ.iter().map(|p| format!("{tool}({p})")));
+    }
+    v.extend(AUTO_READ_POWERSHELL.iter().map(|p| format!("PowerShell({p})")));
+    v
 }
 
 /// Argumentos do claude em Planejar: shell só de leitura (git de leitura e
@@ -697,6 +773,32 @@ mod tests {
         let o = apply(CommandSpec::new("opencode").arg("run"), dir, lv, a);
         assert_eq!(o.args, ["run"]);
         assert!(o.env.is_empty());
+    }
+
+    /// As consultas que a conversa 64 viu negadas passam direto no Auto; o
+    /// `find` que apaga ou executa continua negado; o Restrito não ganha nada.
+    #[test]
+    fn auto_libera_consultas_comuns_e_nega_find_que_apaga() {
+        let dir = Path::new("projeto-que-nao-existe");
+        let lv = GitLevels::defaults(WorkMode::Direct);
+        let base = || CommandSpec::new("claude").arg("-p").arg("--permission-mode").arg("acceptEdits");
+        let c = apply(base(), dir, lv, PermissionMode::Auto);
+        let cut = c.args.iter().position(|x| x == "--disallowedTools").unwrap();
+        let (allow, deny) = c.args.split_at(cut);
+        for x in ["Bash(pacman -Q:*)", "Bash(gh run view:*)", "Bash(ps:*)", "Bash(find:*)", "Bash(sqlite3 -readonly:*)", "PowerShell(Get-Process:*)", "PowerShell(ps:*)"] {
+            assert!(allow.iter().any(|a| a == x), "faltou {x}");
+        }
+        for x in ["Bash(find * -delete*)", "Bash(find * -exec*)", "PowerShell(find * -exec*)"] {
+            assert!(deny.iter().any(|a| a == x), "faltou negar {x}");
+        }
+        // Nada que escreva ou execute código qualquer.
+        for x in ["Bash(sed:*)", "Bash(awk:*)", "Bash(curl:*)", "Bash(python:*)", "Bash(fd:*)"] {
+            assert!(!allow.iter().any(|a| a == x), "{x} não pode entrar");
+        }
+        let r = apply(base(), dir, lv, PermissionMode::Restricted);
+        assert!(!r.args.iter().any(|a| a == "Bash(pacman -Q:*)" || a == "Bash(find:*)"));
+        // Toda entrada do Auto é uma regra bem formada (sem espaço sobrando).
+        assert!(auto_read_tools().iter().all(|t| t.ends_with(')') && !t.contains("( ") && !t.contains(" )")));
     }
 
     /// Regras V2 gravadas na sessão do serviço compartilhado. Nunca `ask`: num
