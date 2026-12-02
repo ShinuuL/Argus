@@ -20,9 +20,16 @@
 //!   sozinho não prova que o subagente acabou: desde a 2.1.332 ele costuma ser
 //!   só um ponteiro para o relatório que vem depois.
 //!
-//! Nada disso é gravado: o painel se refaz dos eventos da conversa. A
-//! reconciliação ao reiniciar está em [`Painel::reconciliar`], que marca como
-//! desconhecido o que o Argus achava vivo e não encontrou.
+//! Nem tudo nasce de uma conversa: servidor, rotina, build e sincronização são
+//! trabalho do próprio Argus, e vivem no [`Escopo::Avulso`], agrupados pelo
+//! projeto. Entra no painel só o que o Argus disparou ou de fato detectou — um
+//! processo não é atribuído a ele por parecença de nome.
+//!
+//! As tarefas são gravadas (o banco é opcional); o turno e o host, não. O
+//! estado do host é do processo, que não sobrevive ao fechamento do app, e o
+//! fim do turno já está no `state` da tarefa. Ao reabrir, [`Painel::carregar`]
+//! traz o que estava guardado e marca como desconhecido o que estava ativo —
+//! nunca como concluído.
 
 use super::provider::AgentEvent;
 use serde::{Deserialize, Serialize};
@@ -99,6 +106,14 @@ impl BackgroundTaskState {
                 | BackgroundTaskState::Cancelled
                 | BackgroundTaskState::Interrupted
         )
+    }
+    /// Parou de andar, com ou sem veredito. Inclui o `Unknown`: ele não é
+    /// terminal (um evento atrasado ainda pode corrigi-lo), mas também não é
+    /// trabalho em curso — e é por isso que ele também carimba a hora do fim.
+    /// Sem esse carimbo a limpeza do histórico, que corta por `finished_at`,
+    /// nunca alcançaria o que o Argus perdeu de vista.
+    pub fn repousa(self) -> bool {
+        !self.ativa()
     }
     /// Ainda conta como trabalho em andamento (a tela mostra como ativo).
     pub fn ativa(self) -> bool {
@@ -370,7 +385,7 @@ impl BackgroundTask {
         if self.started_at.is_none() && !matches!(novo, BackgroundTaskState::Created) {
             self.started_at = Some(agora);
         }
-        if novo.terminal() {
+        if novo.repousa() {
             self.finished_at = Some(agora);
             self.solto = false;
         }
@@ -387,6 +402,11 @@ pub struct Conversa {
     pub turno: TurnState,
     /// Na ordem em que nasceram.
     pub tarefas: Vec<BackgroundTask>,
+    /// Id do turno em andamento no painel. É a raiz da árvore: o subagente que
+    /// nasce do agente principal pendura nele, e é assim que a tela mostra uma
+    /// tarefa agrupada em vez de itens sem relação (4.5).
+    #[serde(default)]
+    pub turno_id: Option<String>,
     /// Quantos trabalhos a própria CLI diz ter em voo (`background_tasks_changed`).
     /// Serve para conferir a contagem, nunca para mudar estado: a CLI dizer zero
     /// não é evento terminal de tarefa nenhuma.
@@ -487,10 +507,7 @@ impl Painel {
         for mut t in guardadas {
             if t.status.ativa() {
                 t.motivo = "app fechado com o trabalho em andamento".into();
-                t.status = BackgroundTaskState::Unknown;
-                t.finished_at = Some(agora);
-                t.updated_at = agora;
-                t.solto = false;
+                t.ir_para(BackgroundTaskState::Unknown, agora);
                 if let Some(db) = &self.db {
                     let _ = db.save_background_task(&t);
                 }
@@ -671,10 +688,20 @@ impl Painel {
     }
 
     /// O processo subiu e o turno começou a andar.
-    pub fn turno_comecou(&self, conv: u64) {
-        self.com(Escopo::Conversa(conv), |c| {
+    ///
+    /// O turno também entra como trabalho em segundo plano, e é a raiz da
+    /// árvore da conversa — sem ele, cada subagente seria uma raiz solta.
+    pub fn turno_comecou(&self, conv: u64, agora: u64) {
+        self.com_em(Escopo::Conversa(conv), agora, |c| {
             c.turno = TurnState::Starting;
             c.host_para(SessionHostState::Busy);
+            let id = format!("turno:{conv}:{agora}");
+            if c.tarefa(&id).is_none() {
+                let mut t = BackgroundTask::nova(id.clone(), Some(conv), Tipo::Turno, Origem::Argus, agora);
+                t.ir_para(BackgroundTaskState::Running, agora);
+                c.tarefas.push(t);
+            }
+            c.turno_id = Some(id);
         });
     }
 
@@ -692,11 +719,24 @@ impl Painel {
     /// Encerra **só** o turno. As tarefas em segundo plano continuam como
     /// estão: um subagente solto segue vivo, e dizer o contrário aqui era
     /// exatamente o "falso interrompido". O host fica ocioso, reaproveitável.
-    pub fn turno_terminou(&self, conv: u64, fim: TurnState) {
-        self.com(Escopo::Conversa(conv), |c| {
+    pub fn turno_terminou(&self, conv: u64, fim: TurnState, agora: u64) {
+        self.com_em(Escopo::Conversa(conv), agora, |c| {
             c.turno_para(fim);
             if !c.host.terminal() {
                 c.host = SessionHostState::Idle;
+            }
+            // A linha do turno fecha junto; a dos filhos, não.
+            let destino = match fim {
+                TurnState::Completed => BackgroundTaskState::Succeeded,
+                TurnState::Failed => BackgroundTaskState::Failed,
+                TurnState::Cancelled => BackgroundTaskState::Cancelled,
+                TurnState::Interrupted => BackgroundTaskState::Interrupted,
+                _ => return,
+            };
+            if let Some(id) = c.turno_id.take() {
+                if let Some(t) = c.tarefa_mut(&id) {
+                    t.ir_para(destino, agora);
+                }
             }
         });
     }
@@ -802,10 +842,16 @@ impl Painel {
                 let mut t = BackgroundTask::nova(id.clone(), Some(conv), Tipo::Subagente, Origem::Agente, agora);
                 t.parent_task_id = parent.clone();
                 // Herda a raiz do pai; sem pai, a raiz é ele mesmo.
+                // Sem pai, a raiz é o turno em andamento; sem turno conhecido,
+                // ele mesmo.
                 t.root_task_id = parent
                     .as_deref()
                     .and_then(|p| c.tarefa(p).map(|p| p.root_task_id.clone()))
+                    .or_else(|| c.turno_id.clone())
                     .unwrap_or_else(|| id.clone());
+                if t.parent_task_id.is_none() {
+                    t.parent_task_id = c.turno_id.clone();
+                }
                 t.summary = description.clone();
                 t.session_id = c.tarefas.first().and_then(|f| f.session_id.clone());
                 t.ir_para(BackgroundTaskState::Running, agora);
@@ -909,7 +955,7 @@ mod tests {
     fn turno_termina_com_subagente_vivo() {
         let p = Painel::new();
         p.turno_pedido(1);
-        p.turno_comecou(1);
+        p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
         p.aplicar(1, &AgentEvent::SubagentDetached { id: "tA".into() }, T + 1);
         p.aplicar(1, &AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }, T + 2);
@@ -926,7 +972,7 @@ mod tests {
     #[test]
     fn subagente_termina_depois_do_turno_e_o_aviso_volta_para_a_conversa() {
         let p = Painel::new();
-        p.turno_comecou(1);
+        p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
         p.aplicar(1, &AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }, T + 1);
         assert!(p.conclusao_avisada(1, "tA", T + 5));
@@ -942,7 +988,7 @@ mod tests {
     #[test]
     fn subagente_falha_depois_do_turno_sem_mexer_no_turno() {
         let p = Painel::new();
-        p.turno_comecou(1);
+        p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
         p.aplicar(1, &AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }, T + 1);
         p.aplicar(1, &fim("tA", false), T + 2);
@@ -986,7 +1032,7 @@ mod tests {
     #[test]
     fn host_que_cai_interrompe_sem_inventar_conclusao() {
         let p = Painel::new();
-        p.turno_comecou(1);
+        p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
         p.host_caiu(1, "processo morreu", T + 1);
 
@@ -1076,11 +1122,11 @@ mod tests {
     #[test]
     fn cancelar_turno_nao_cancela_os_subagentes() {
         let p = Painel::new();
-        p.turno_comecou(1);
+        p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
         p.cancelamento_pedido(1);
         assert_eq!(p.conversa(1).unwrap().turno, TurnState::CancelRequested);
-        p.turno_terminou(1, TurnState::Cancelled);
+        p.turno_terminou(1, TurnState::Cancelled, T + 5);
 
         let c = p.conversa(1).unwrap();
         assert_eq!(c.turno, TurnState::Cancelled);
@@ -1104,7 +1150,7 @@ mod tests {
     #[test]
     fn turno_novo_nao_trava_no_terminal_do_anterior() {
         let p = Painel::new();
-        p.turno_comecou(1);
+        p.turno_comecou(1, T);
         p.aplicar(1, &AgentEvent::Result { ok: true, summary: String::new(), cost: None }, T);
         assert_eq!(p.conversa(1).unwrap().turno, TurnState::Completed);
         p.turno_pedido(1);
@@ -1282,6 +1328,63 @@ mod tests {
         assert_eq!(viva.status, BackgroundTaskState::Unknown);
         assert_eq!(viva.project.as_deref(), Some("D:/p"), "o projeto é quem agrupa o avulso");
         assert!(viva.conversa.is_none());
+    }
+
+    /// O turno é a raiz da árvore: o subagente que nasce do agente principal
+    /// pendura nele, e é assim que a tela mostra uma tarefa agrupada (4.5).
+    #[test]
+    fn o_turno_e_a_raiz_da_arvore_da_conversa() {
+        let p = Painel::new();
+        p.turno_comecou(1, T);
+        p.aplicar(1, &start("tA", None), T + 1);
+        p.aplicar(1, &start("tB", Some("tA")), T + 2);
+
+        let c = p.conversa(1).unwrap();
+        let raiz = c.turno_id.clone().expect("o turno entra como trabalho");
+        assert_eq!(c.tarefa(&raiz).unwrap().kind, Tipo::Turno);
+        for id in ["tA", "tB"] {
+            assert_eq!(c.tarefa(id).unwrap().root_task_id, raiz, "{id}");
+        }
+        assert_eq!(c.tarefa("tA").unwrap().parent_task_id.as_deref(), Some(raiz.as_str()));
+        assert_eq!(c.tarefa("tB").unwrap().parent_task_id.as_deref(), Some("tA"));
+
+        // O turno fecha; o subagente vivo não.
+        p.turno_terminou(1, TurnState::Completed, T + 3);
+        let c = p.conversa(1).unwrap();
+        assert_eq!(c.tarefa(&raiz).unwrap().status, BackgroundTaskState::Succeeded);
+        assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Running);
+    }
+
+    /// Pergunta que segura o turno: ele espera, e volta a correr quando é
+    /// respondida. Isto não é falha nem fim.
+    #[test]
+    fn turno_que_espera_resposta_nao_e_falha() {
+        let p = Painel::new();
+        p.turno_comecou(1, T);
+        p.permissao(1, None, true, T + 1);
+        assert_eq!(p.conversa(1).unwrap().turno, TurnState::WaitingPermission);
+        assert!(!p.conversa(1).unwrap().turno.terminal());
+        p.permissao(1, None, false, T + 2);
+        assert_eq!(p.conversa(1).unwrap().turno, TurnState::Running);
+    }
+
+    /// Comando que devolve deixando processo vivo fica esperando o filho, e só
+    /// depois termina — sem passar por "concluído" no caminho.
+    #[test]
+    fn comando_com_filho_vivo_espera_antes_de_terminar() {
+        let p = Painel::new();
+        p.registrar(avulsa("execucao:1:1", Tipo::Shell).no_processo(77));
+        p.mudar(None, "execucao:1:1", BackgroundTaskState::WaitingChildProcess, "", T + 1);
+
+        let t = p.tarefa(None, "execucao:1:1").unwrap();
+        assert_eq!(t.status, BackgroundTaskState::WaitingChildProcess);
+        assert!(t.status.ativa(), "ainda é trabalho em andamento");
+        assert!(t.finished_at.is_none());
+
+        p.mudar(None, "execucao:1:1", BackgroundTaskState::Unknown, "o último processo saiu", T + 9);
+        let t = p.tarefa(None, "execucao:1:1").unwrap();
+        assert_eq!(t.status, BackgroundTaskState::Unknown);
+        assert_eq!(t.finished_at, Some(T + 9));
     }
 
     #[test]

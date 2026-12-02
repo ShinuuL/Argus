@@ -34,6 +34,65 @@ pub struct Papel {
 /// como menção; nome longo vira linha cortada nos dois.
 const NOME_MAX: usize = 32;
 
+/// Um subagente que a CLI oferece por conta própria.
+///
+/// O Argus já lê os agentes em arquivo (`agentdefs`), que são os mesmos que a
+/// CLI lê. O que só a CLI sabe são os embutidos dela — e é por isso que vale
+/// perguntar: sem essa lista, o elenco do Enxame parece ser tudo o que existe.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgenteDaCli {
+    pub nome: String,
+    #[serde(default)]
+    pub descricao: String,
+    /// Veio de arquivo do projeto/usuário (`false` = embutido da CLI).
+    #[serde(default)]
+    pub de_arquivo: bool,
+}
+
+/// Lê a saída de `claude agents --json`.
+///
+/// A CLI mudou o formato mais de uma vez: aceita tanto uma lista solta quanto
+/// um objeto com `agents`, e tanto `name` quanto a chave do mapa. Formato que
+/// não se reconhece devolve lista vazia — o Enxame segue funcionando, só sem
+/// mostrar os embutidos.
+pub fn agentes_da_cli(json: &str) -> Vec<AgenteDaCli> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json.trim()) else { return Vec::new() };
+    let lista = v.get("agents").unwrap_or(&v);
+    let campo = |o: &serde_json::Value, k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let de_arquivo = |o: &serde_json::Value| {
+        o.get("source")
+            .and_then(|s| s.as_str())
+            .map(|s| s != "built-in" && s != "builtin")
+            .unwrap_or_else(|| o.get("path").is_some())
+    };
+    let mut out: Vec<AgenteDaCli> = match lista {
+        serde_json::Value::Array(a) => a
+            .iter()
+            .filter_map(|o| {
+                let nome = campo(o, "name");
+                (!nome.is_empty()).then(|| AgenteDaCli {
+                    nome,
+                    descricao: campo(o, "description"),
+                    de_arquivo: de_arquivo(o),
+                })
+            })
+            .collect(),
+        serde_json::Value::Object(m) => m
+            .iter()
+            .filter(|(k, _)| k.as_str() != "agents")
+            .map(|(k, o)| AgenteDaCli {
+                nome: k.clone(),
+                descricao: campo(o, "description"),
+                de_arquivo: de_arquivo(o),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    out.sort_by(|a, b| a.nome.cmp(&b.nome));
+    out.dedup_by(|a, b| a.nome == b.nome);
+    out
+}
+
 /// Normaliza um nome para servir de menção: minúsculas, `a-z0-9-`, sem repetir
 /// nem terminar em hífen.
 ///
@@ -143,6 +202,35 @@ pub fn papel_de<'a>(papeis: &'a [Papel], subagent_type: &str) -> Option<&'a Pape
 
 #[cfg(test)]
 mod tests {
+    /// A CLI já mudou o formato desta saída: as duas formas são aceitas, e a
+    /// origem separa o que veio de arquivo do que é embutido.
+    #[test]
+    fn le_os_dois_formatos_de_agents_json() {
+        let lista = r#"{"agents":[
+            {"name":"Explore","description":"busca","source":"built-in"},
+            {"name":"revisor","description":"revisa","path":"/p/.claude/agents/revisor.md"}]}"#;
+        let v = agentes_da_cli(lista);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].nome, "Explore");
+        assert!(!v[0].de_arquivo, "embutido da CLI");
+        assert_eq!(v[1].nome, "revisor");
+        assert!(v[1].de_arquivo, "veio de arquivo");
+
+        // Mapa de nome → definição, sem invólucro.
+        let mapa = r#"{"general-purpose":{"description":"geral"},"Plan":{"description":"planeja"}}"#;
+        let v = agentes_da_cli(mapa);
+        assert_eq!(v.iter().map(|a| a.nome.as_str()).collect::<Vec<_>>(), ["Plan", "general-purpose"]);
+        assert_eq!(v[1].descricao, "geral");
+    }
+
+    /// Formato desconhecido não derruba nada: o elenco segue sem os embutidos.
+    #[test]
+    fn saida_estranha_vira_lista_vazia() {
+        for s in ["", "não é json", "[]", "null", "42", r#"{"agents":"oi"}"#] {
+            assert!(agentes_da_cli(s).is_empty(), "{s:?}");
+        }
+    }
+
     use super::*;
 
     fn papel(nome: &str) -> Papel {

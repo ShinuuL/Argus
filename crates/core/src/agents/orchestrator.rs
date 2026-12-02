@@ -439,9 +439,28 @@ impl BackgroundWork {
     }
 }
 
-/// Por quanto tempo um trabalho em segundo plano já terminado fica consultável
-/// (uma semana). Ainda não é configurável — ver 7.9 do PENDENCIAS.
-const JANELA_HISTORICO_BG: i64 = 7 * 24 * 60 * 60;
+/// Por quantos dias um trabalho em segundo plano já terminado fica consultável,
+/// quando o usuário não escolheu outro prazo.
+pub const HISTORICO_BG_DIAS: i64 = 7;
+/// Configuração do prazo, em dias. `0` guarda tudo.
+pub const HISTORICO_BG_KEY: &str = "bg.historico_dias";
+/// Teto do prazo: um ano. Acima disso o número vira "guardar tudo" de fato, e é
+/// melhor dizer isso do que fingir uma limpeza que nunca corta nada.
+pub const HISTORICO_BG_MAX: i64 = 365;
+
+/// Prazo escolhido (dias), já validado. `None` = guardar tudo.
+pub fn historico_bg_dias(db: &Db) -> Option<i64> {
+    let bruto = db
+        .get_setting(HISTORICO_BG_KEY)
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(HISTORICO_BG_DIAS);
+    match bruto {
+        d if d <= 0 => None,
+        d => Some(d.min(HISTORICO_BG_MAX)),
+    }
+}
 
 /// O fim do turno, no vocabulário da máquina de estados do turno.
 ///
@@ -707,11 +726,12 @@ impl Orchestrator {
         // isso é diferente de dizer que deu certo — fica desconhecido, com causa.
         let agora = crate::mural::agora();
         if let Some(db) = o.inner.db.as_ref() {
-            // Histórico curto, como o `/tasks` do Claude Code: o que terminou há
-            // mais de uma semana sai. O que ainda está ativo fica, por mais
-            // velho que seja.
-            if let Err(e) = db.prune_background_tasks(agora as i64 - JANELA_HISTORICO_BG) {
-                tracing::warn!("limpeza do histórico de segundo plano falhou: {e}");
+            // Histórico curto, como o `/tasks` do Claude Code. O que ainda está
+            // ativo fica, por mais velho que seja; prazo zerado guarda tudo.
+            if let Some(dias) = historico_bg_dias(db) {
+                if let Err(e) = db.prune_background_tasks(agora as i64 - dias * 86_400) {
+                    tracing::warn!("limpeza do histórico de segundo plano falhou: {e}");
+                }
             }
             match db.list_background_tasks() {
                 Ok(guardadas) => {
@@ -1486,7 +1506,7 @@ impl Orchestrator {
         // segundo plano, que podem seguir vivas depois deste ponto. Antes do
         // descarte do host, porque é este estado — e não o "interrompido" que
         // o descarte marca — o fim verdadeiro do turno.
-        self.inner.painel.turno_terminou(id, turno_de(&st));
+        self.inner.painel.turno_terminou(id, turno_de(&st), crate::mural::agora());
         // Rotina e sincronização abriram esta conversa e vivem por ela.
         let (fim, motivo) = match &st {
             TaskState::Completed | TaskState::Applied | TaskState::Discarded => {
@@ -1592,8 +1612,11 @@ impl Orchestrator {
                 v.retain(|a| a.id != request);
                 v.is_empty()
             });
+            // Só volta a correr quando não sobra pergunta: com duas abertas,
+            // responder uma não destrava o turno.
             if empty {
                 asks.remove(&id);
+                self.inner.painel.permissao(id, None, false, crate::mural::agora());
             }
         }
         if let Some(t) = self.task(id) {
@@ -2196,6 +2219,11 @@ impl Orchestrator {
                             h.asks.insert(req.clone(), ask.clone());
                         }
                         this.inner.acp_asks.lock().unwrap().entry(id).or_default().push(ask.clone());
+                        // O turno parou de verdade: a CLI não anda até a
+                        // resposta. É o único ponto do Argus em que isso
+                        // acontece — o cartão do claude aparece depois do fim
+                        // do turno, e ali não há nada esperando.
+                        this.inner.painel.permissao(id, None, true, crate::mural::agora());
                         this.record_turn_event(id, &t, turn, acp::ask_event(&ask), model_out.as_deref(), &used);
                     }
                 }
@@ -3185,7 +3213,7 @@ impl Orchestrator {
         // cancelamento confirmado de interrupção.
         match st {
             TaskState::Queued => self.inner.painel.turno_pedido(id),
-            TaskState::Running => self.inner.painel.turno_comecou(id),
+            TaskState::Running => self.inner.painel.turno_comecou(id, crate::mural::agora()),
             _ => {}
         }
         self.audit_state(id, &st, ctx);

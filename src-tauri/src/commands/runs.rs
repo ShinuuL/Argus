@@ -100,6 +100,11 @@ struct Registry {
     rev: u64,
     /// Comandos detectados por projeto (cache curto do watcher).
     detected: HashMap<PathBuf, (Instant, Vec<DetectedCommand>)>,
+    /// Execuções que terminaram deixando descendente vivo: id no painel de
+    /// segundo plano e os processos que sobraram. O `npm` devolve o prompt e o
+    /// servidor que ele subiu continua de pé — dar isso por encerrado seria o
+    /// "falso concluído" da 4.8.
+    sobreviventes: Vec<(String, HashSet<u32>)>,
 }
 
 fn reg() -> MutexGuard<'static, Registry> {
@@ -141,13 +146,13 @@ fn emit_changed(app: &AppHandle, g: &mut Registry) {
     let _ = app.emit(RUNS_CHANGED, g.runs.clone());
 }
 
-/// Cria a execução (e a linha do histórico, se for build).
 /// Id da execução no painel de segundo plano. O contador do registro reinicia
 /// com o app; o instante de início é o que separa uma execução da seguinte.
 fn id_execucao(run: &RunInfo) -> String {
     format!("execucao:{}:{}", run.started_at, run.id)
 }
 
+/// Cria a execução (e a linha do histórico, se for build).
 fn start_run(app: &AppHandle, g: &mut Registry, project: &Path, cmd: &DetectedCommand, origin: &str, pty: Option<u64>, root: PathBuf, cmdline: String, port: Option<u16>) -> u64 {
     g.next += 1;
     let mut run = RunInfo {
@@ -242,13 +247,24 @@ fn finish(app: &AppHandle, g: &mut Registry, id: u64, code: Option<i64>) {
         "stopped" => (BackgroundTaskState::Cancelled, "interrompido".to_string()),
         _ => (BackgroundTaskState::Unknown, "terminou sem código de saída".to_string()),
     };
-    app.state::<AppCtx>().orch.painel().mudar(
-        None,
-        &id_execucao(&run),
-        fim,
-        &motivo,
-        argus_core::mural::agora(),
-    );
+    // O comando devolveu, mas deixou processo vivo: um `npm run dev` que sobe o
+    // servidor e sai é o caso comum. Fechar aqui marcaria como terminado um
+    // trabalho que está no ar — o fim real vem quando o último descendente cair.
+    let sobrou = vivos_de(&run);
+    let painel = &app.state::<AppCtx>().orch;
+    let agora = argus_core::mural::agora();
+    if sobrou.is_empty() {
+        painel.painel().mudar(None, &id_execucao(&run), fim, &motivo, agora);
+    } else {
+        painel.painel().mudar(
+            None,
+            &id_execucao(&run),
+            BackgroundTaskState::WaitingChildProcess,
+            "",
+            agora,
+        );
+        g.sobreviventes.push((id_execucao(&run), sobrou));
+    }
     if run.kind == RunKind::Build {
         if let (Some(db), Some(_)) = (app.state::<AppCtx>().orch.db(), run.db_id) {
             let _ = db.finish_build(&record_of(&run), KEEP_BUILDS);
@@ -306,6 +322,15 @@ pub fn on_pty_exit(app: &AppHandle, pty: u64, code: Option<u32>) {
     if let Some(id) = g.runs.iter().find(|r| r.pty == Some(pty) && r.active()).map(|r| r.id) {
         finish(app, &mut g, id, code.map(i64::from));
     }
+}
+
+/// Processos da execução que continuam vivos agora.
+fn vivos_de(run: &RunInfo) -> HashSet<u32> {
+    if run.pids.is_empty() {
+        return HashSet::new();
+    }
+    let vivos: HashSet<u32> = procs::tracker().owned().iter().map(|p| p.pid).collect();
+    run.pids.intersection(&vivos).copied().collect()
 }
 
 fn detected_cached(g: &mut Registry, project: &Path) -> Vec<DetectedCommand> {
@@ -418,6 +443,30 @@ fn tick(app: &AppHandle, scan: bool) {
     }
     for id in gone {
         finish(app, &mut g, id, None);
+    }
+
+    // Descendentes que sobreviveram ao comando que os criou: a execução fecha
+    // quando o último deles some. Sem código de saída para consultar, o fim é
+    // desconhecido — não "deu certo" (regra 9).
+    let mut acabaram: Vec<String> = Vec::new();
+    for (bg, pids) in g.sobreviventes.iter_mut() {
+        pids.retain(|p| alive.contains(p));
+        if pids.is_empty() {
+            acabaram.push(bg.clone());
+        }
+    }
+    if !acabaram.is_empty() {
+        g.sobreviventes.retain(|(bg, _)| !acabaram.contains(bg));
+        let orch = &app.state::<AppCtx>().orch;
+        for bg in acabaram {
+            orch.painel().mudar(
+                None,
+                &bg,
+                BackgroundTaskState::Unknown,
+                "o último processo saiu sem código de saída",
+                argus_core::mural::agora(),
+            );
+        }
     }
 
     for p in owned {

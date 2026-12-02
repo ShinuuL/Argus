@@ -7,6 +7,7 @@
 
 use crate::agents::orchestrator::{build_command, Orchestrator, OrchestratorEvent, TaskId, TaskState};
 use crate::agents::provider::CommandSpec;
+use crate::agents::segundo_plano;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -860,7 +861,31 @@ impl AutoWork {
         if s.run_checks {
             let checks = detect_checks(workdir);
             if !checks.is_empty() {
+                // Build e testes do AUTO-WORK são trabalho do Argus, não do
+                // agente: ele os dispara sozinho entre dois turnos, e eles
+                // podem demorar mais que o turno que os motivou.
+                let agora = crate::mural::agora();
+                let bg = format!("autowork:{task}:{agora}");
+                let painel = self.inner.orch.painel();
+                painel.registrar(
+                    segundo_plano::BackgroundTask::nova(
+                        bg.clone(),
+                        None,
+                        segundo_plano::Tipo::Shell,
+                        segundo_plano::Origem::Autowork,
+                        agora,
+                    )
+                    .no_projeto(workdir.to_string_lossy())
+                    .resumindo(format!("verificações: {}", checks.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", ")))
+                    .com_metadata(serde_json::json!({ "conversa": task })),
+                );
                 let fails = run_checks(workdir, &checks, Duration::from_secs(s.check_timeout_secs.max(1))).await;
+                // Passou é passou; falhou traz a primeira falha como causa.
+                let (fim, motivo) = match fails.first() {
+                    None => (segundo_plano::BackgroundTaskState::Succeeded, String::new()),
+                    Some(f) => (segundo_plano::BackgroundTaskState::Failed, f.label.clone()),
+                };
+                painel.mudar(None, &bg, fim, &motivo, crate::mural::agora());
                 for f in &fails {
                     checks_ok = false;
                     let text = f.item_text();

@@ -36,6 +36,32 @@ pub struct CliFlags {
     pub agents: bool,
 }
 
+/// Subagentes que a CLI instalada oferece (`claude agents --json`).
+///
+/// Nenhum token é gasto: é uma listagem local. A existência do subcomando é
+/// descoberta pelo próprio resultado — uma CLI que não o tem sai com erro. Isso
+/// evita decidir pelo `--help`, onde a palavra "agents" também aparece no texto
+/// de `--agents` e daria um falso positivo. Vazio quando não dá: o Enxame
+/// continua igual, só sem mostrar os embutidos ao lado do elenco.
+pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli> {
+    let Some(exe) = which_bin("claude") else { return Vec::new() };
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.args(["agents", "--json"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let Ok(out) = cmd.output() else { return Vec::new() };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    super::elenco::agentes_da_cli(&String::from_utf8_lossy(&out.stdout))
+}
+
 impl CliFlags {
     pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true, agents: true };
 

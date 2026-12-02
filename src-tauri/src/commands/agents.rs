@@ -4,7 +4,7 @@
 //! embutido. Nenhum token é lido ou guardado aqui.
 use super::{blocking, err};
 use crate::state::AppCtx;
-use argus_core::agents::orchestrator::{SubmitOptions, Task, TaskId, WorkMode};
+use argus_core::agents::orchestrator::{self as orquestra, SubmitOptions, Task, TaskId, WorkMode};
 use argus_core::agents::provider::{AgentEvent, CommandSpec, LoginStatus, ModelInfo, SubagentInfo};
 use argus_core::isolation::IsolationReport;
 use serde::Serialize;
@@ -446,6 +446,35 @@ pub async fn reminders_set(ctx: State<'_, AppCtx>, data: String) -> Result<(), S
     serde_json::from_str::<Vec<serde_json::Value>>(&data).map_err(|e| format!("lembretes inválidos: {e}"))?;
     let Some(db) = ctx.orch.db() else { return Err("Sem banco de dados.".into()) };
     db.set_setting("reminders", Some(&data)).map_err(err)
+}
+
+/// Subagentes que a CLI claude conhece, inclusive os embutidos dela. Serve para
+/// o elenco do Enxame mostrar o que já existe além do que o Argus define.
+#[tauri::command]
+pub async fn claude_agents_list(
+    project: Option<PathBuf>,
+) -> Result<Vec<argus_core::agents::elenco::AgenteDaCli>, String> {
+    blocking(move || Ok(argus_core::agents::claude::agentes_instalados(project.as_deref()))).await
+}
+
+/// Por quantos dias o trabalho em segundo plano já encerrado fica consultável.
+/// `0` = guardar tudo.
+#[tauri::command]
+pub async fn bg_history_days_get(ctx: State<'_, AppCtx>) -> Result<i64, String> {
+    let Some(db) = ctx.orch.db() else { return Ok(orquestra::HISTORICO_BG_DIAS) };
+    Ok(orquestra::historico_bg_dias(&db).unwrap_or(0))
+}
+
+/// Grava o prazo do histórico (em dias; `0` guarda tudo). Vale na próxima
+/// abertura do app, que é quando a limpeza roda.
+#[tauri::command]
+pub async fn bg_history_days_set(ctx: State<'_, AppCtx>, days: i64) -> Result<i64, String> {
+    if !(0..=orquestra::HISTORICO_BG_MAX).contains(&days) {
+        return Err(format!("Escolha de 0 a {} dias.", orquestra::HISTORICO_BG_MAX));
+    }
+    let Some(db) = ctx.orch.db() else { return Err("Sem banco de dados.".into()) };
+    db.set_setting(orquestra::HISTORICO_BG_KEY, Some(&days.to_string())).map_err(err)?;
+    Ok(days)
 }
 
 /// Ramifica a conversa (tarefa nova com o mesmo histórico; ver `Orchestrator::fork`).

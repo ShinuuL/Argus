@@ -499,8 +499,25 @@ async fn create_task(State(st): State<AppState>, Json(b): Json<NewTask>) -> Resp
     if !p.is_dir() {
         return err(StatusCode::BAD_REQUEST, "projeto inexistente");
     }
-    match st.orch.submit(p, &b.provider, &b.prompt) {
-        Ok(id) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+    match st.orch.submit(p.clone(), &b.provider, &b.prompt) {
+        Ok(id) => {
+            // Pedido que não nasceu no computador: fica marcado como remoto, e
+            // vive pela conversa que abriu.
+            let agora = crate::mural::agora();
+            st.orch.painel().registrar(
+                crate::agents::segundo_plano::BackgroundTask::nova(
+                    format!("remoto:{id}:{agora}"),
+                    None,
+                    crate::agents::segundo_plano::Tipo::Turno,
+                    crate::agents::segundo_plano::Origem::Remoto,
+                    agora,
+                )
+                .no_projeto(p.to_string_lossy())
+                .resumindo(b.prompt.lines().next().unwrap_or("").chars().take(80).collect::<String>())
+                .com_metadata(json!({ "conversa": id })),
+            );
+            (StatusCode::CREATED, Json(json!({ "id": id }))).into_response()
+        }
         Err(e) => orch_err(e),
     }
 }
