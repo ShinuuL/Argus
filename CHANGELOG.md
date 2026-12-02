@@ -27,6 +27,8 @@ chave nova para o updater. Nenhuma mudança no formato dos dados salvos.
   plano terminava depois da resposta, a CLI acordava, trabalhava e respondia,
   mas a conversa só mostrava isso no pedido seguinte, horas depois. Agora a
   conversa volta a "trabalhando", mostra o turno ao vivo e pode ser cancelada.
+- **Sai a página Auditoria das Configurações.** Ela dizia que o registro ainda
+  não existia; a auditoria de verdade fica na área própria, na barra lateral.
 - **Pasta de dados no lugar certo** (`argus_core::paths::data_dir()`):
   `%APPDATA%\argus` no Windows, `$XDG_CONFIG_HOME/argus` ou `~/.config/argus` no
   resto. O AppImage tentava gravar no diretório atual, que dentro da imagem é

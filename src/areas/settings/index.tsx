@@ -40,7 +40,6 @@ type Page =
   | "deps"
   | "auxiliares"
   | "remoto"
-  | "auditoria"
   | "pet"
   | "player"
   | "imagens"
@@ -100,7 +99,6 @@ const GROUPS: { label: string; items: Item[] }[] = [
       { id: "remoto", label: "Acesso remoto", keywords: "celular qr pareamento rede" },
     ],
   },
-  { label: "Registro", items: [{ id: "auditoria", label: "Auditoria", keywords: "audit log decisões" }] },
   {
     label: "Extras",
     items: [
@@ -641,9 +639,6 @@ export default function SettingsArea() {
             <PageBody title="Acesso remoto" lead="Use o Argus pelo celular na mesma rede.">
               <RemoteView onRunningChange={setRemote} />
             </PageBody>
-          )}
-          {page === "auditoria" && (
-            <SoonPage title="Auditoria" lead="Decisões de permissão tomadas pelos agentes." text="O registro de auditoria (audit.log) ainda não existe no backend." />
           )}
           {page === "pet" && (
             <PageBody title="Pet" lead="O mascote da barra de status: o humor dele vem do uso do Argus.">
