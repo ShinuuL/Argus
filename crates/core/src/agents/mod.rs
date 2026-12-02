@@ -10,5 +10,6 @@ pub mod opencode;
 pub mod opencode_session;
 pub mod orchestrator;
 pub mod provider;
+pub mod segundo_plano;
 pub mod titler;
 pub mod todos;

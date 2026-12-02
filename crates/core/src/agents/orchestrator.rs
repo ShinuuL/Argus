@@ -439,6 +439,22 @@ impl BackgroundWork {
     }
 }
 
+/// O fim do turno, no vocabulário da máquina de estados do turno.
+///
+/// `Applied` e `Discarded` são destino do worktree, não fim de turno: para o
+/// painel o turno tinha terminado antes, e eles não voltam a mexer nele.
+fn turno_de(st: &TaskState) -> super::segundo_plano::TurnState {
+    use super::segundo_plano::TurnState as T;
+    match st {
+        TaskState::Queued => T::Queued,
+        TaskState::Running => T::Running,
+        TaskState::Completed => T::Completed,
+        TaskState::Failed(_) => T::Failed,
+        TaskState::Cancelled => T::Cancelled,
+        TaskState::Applied | TaskState::Discarded => T::Completed,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum OrchestratorError {
     #[error("provedor desconhecido: {0}")]
@@ -489,6 +505,11 @@ struct Inner {
     /// que a lista não traz). Matar a CLI com isto acima de zero é jogar fora
     /// trabalho que o usuário não sabe que estava andando.
     bg_live: Mutex<HashMap<TaskId, BackgroundWork>>,
+    /// Os três ciclos de vida separados (turno, trabalho em segundo plano e
+    /// processo da conversa). O `state` da tarefa continua sendo o que a lista
+    /// de sessões mostra; o painel é quem sabe que o turno acabou **e** o
+    /// subagente continua vivo, coisa que um campo só nunca conseguiu dizer.
+    painel: super::segundo_plano::Painel,
     /// Chamadas de ferramenta do turno principal ainda sem resultado, por
     /// conversa. O `bg_live` não as enxerga: um `Bash` longo em primeiro plano
     /// nunca entra na lista de segundo plano nem é subagente solto, e mesmo
@@ -603,6 +624,9 @@ impl Orchestrator {
         let db = db.map(Arc::new);
         let mut tasks = HashMap::new();
         let mut next = 1u64;
+        // Conversas que o banco dizia ativas. O processo delas morreu com o app
+        // anterior: o painel não as herda como vivas (regra 10 da 4.7).
+        let mut interrompidas: Vec<TaskId> = Vec::new();
         if let Some(db) = &db {
             match db.list_tasks() {
                 Ok(recs) => {
@@ -612,6 +636,7 @@ impl Orchestrator {
                         if state.is_active() {
                             state = TaskState::Failed("interrompida (app fechado)".into());
                             let _ = db.update_task_state(r.id, &state.to_db());
+                            interrompidas.push(id);
                         }
                         next = next.max(id + 1);
                         tasks.insert(
@@ -654,7 +679,7 @@ impl Orchestrator {
                 next = next.max(m.max(0) as u64 + 1);
             }
         }
-        Self {
+        let o = Self {
             inner: Arc::new(Inner {
                 providers: providers.into_iter().map(|p| (p.id().to_string(), p)).collect(),
                 tasks: Mutex::new(tasks),
@@ -666,12 +691,22 @@ impl Orchestrator {
                 acp_asks: Mutex::new(HashMap::new()),
                 acp_keep: Mutex::new(std::collections::HashSet::new()),
                 bg_live: Mutex::new(HashMap::new()),
+                painel: super::segundo_plano::Painel::new(),
                 tool_voo: Mutex::new(HashMap::new()),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
             }),
+        };
+        // Reconciliação do reinício: nenhum processo do app anterior sobreviveu,
+        // então o painel não tem nada vivo para herdar. Dizer isso é diferente
+        // de dizer que o trabalho deu certo — ele fica interrompido, com causa.
+        let agora = crate::mural::agora();
+        for id in interrompidas {
+            o.inner.painel.reconciliar(id, &[], agora);
+            o.inner.painel.host_caiu(id, "app fechado", agora);
         }
+        o
     }
 
     pub fn db(&self) -> Option<&Db> {
@@ -1402,6 +1437,10 @@ impl Orchestrator {
     /// Cancela (mata o processo, ou retira da fila).
     pub fn cancel(&self, id: TaskId) -> Result<(), OrchestratorError> {
         let n = self.inner.cancels.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::UnknownTask(id))?;
+        // Pedido, não feito: o cancelamento é cooperativo, e o turno só vira
+        // `Cancelled` quando o processo confirmar, no `finish`. Os subagentes
+        // não são cancelados junto — a cascata é decisão de quem chama.
+        self.inner.painel.cancelamento_pedido(id);
         n.notify_one();
         Ok(())
     }
@@ -1426,6 +1465,11 @@ impl Orchestrator {
         }
         // Agente parado não segura arquivo: o mural só fala do que roda agora.
         crate::mural::global().clear_task(id as i64);
+        // O turno fecha aqui, e só ele: o painel não toca nas tarefas em
+        // segundo plano, que podem seguir vivas depois deste ponto. Antes do
+        // descarte do host, porque é este estado — e não o "interrompido" que
+        // o descarte marca — o fim verdadeiro do turno.
+        self.inner.painel.turno_terminou(id, turno_de(&st));
         // Só uma conversa que terminou bem — ou cujo cancelamento a CLI confirmou
         // sem encerrar o processo — mantém a CLI viva para o próximo turno.
         if !matches!(st, TaskState::Completed) {
@@ -1599,6 +1643,7 @@ impl Orchestrator {
         }
         audit_agent_event(id, task, &ev);
         self.enxame_brief(id, task, &ev);
+        self.inner.painel.aplicar(id, &ev, crate::mural::agora());
         // Chamada em voo do turno principal: `ToolUse` abre, `ToolResult`
         // fecha, `Result` zera. Só o agente principal conta — subagente que
         // morre é o caso do `bg_live`, e um `Scoped` traz `subagent_id`.
@@ -1879,6 +1924,12 @@ impl Orchestrator {
         // Antes isso era silencioso: o usuário só descobria pelo silêncio, e o
         // turno seguinte ainda reabria a CLI como se nada tivesse acontecido.
         self.warn_background_killed(id);
+        // Encerramento por decisão do Argus — o único jeito, fora falha real do
+        // processo, de o host sair do ar (regra 3 da 4.7). Matar a árvore leva
+        // junto o que estava em segundo plano, e `host_caiu` registra isso como
+        // desconhecido: nenhum desses trabalhos devolveu resultado.
+        self.inner.painel.host_caiu(id, "host descartado pelo Argus", crate::mural::agora());
+        self.inner.painel.host_encerrado(id);
         self.inner.hosts.lock().unwrap().remove(&id);
         // Mata todo host já aberto nesta conversa, não só o que estava no mapa:
         // um pid que saiu do mapa por outro caminho ficava vivo até o Argus
@@ -3060,6 +3111,7 @@ impl Orchestrator {
         }
         self.inner.tasks.lock().unwrap().remove(&id);
         self.inner.cancels.lock().unwrap().remove(&id);
+        self.inner.painel.esquecer(id);
         let _ = self.inner.tx.send(OrchestratorEvent::Removed { task: id });
         Ok(())
     }
@@ -3097,8 +3149,22 @@ impl Orchestrator {
         if let Some(db) = &self.inner.db {
             let _ = db.update_task_state(id as i64, &st.to_db());
         }
+        // Começo do turno no painel. Os fins não passam por aqui: quem os marca
+        // é o `finish`, antes deste ponto, porque ele sabe distinguir
+        // cancelamento confirmado de interrupção.
+        match st {
+            TaskState::Queued => self.inner.painel.turno_pedido(id),
+            TaskState::Running => self.inner.painel.turno_comecou(id),
+            _ => {}
+        }
         self.audit_state(id, &st, ctx);
         self.emit_state(id, st);
+    }
+
+    /// Estado da conversa nos três ciclos de vida separados: o turno, o
+    /// trabalho em segundo plano e o processo que hospeda a sessão.
+    pub fn painel(&self, id: TaskId) -> Option<super::segundo_plano::Conversa> {
+        self.inner.painel.conversa(id)
     }
 
     /// Ciclo de vida da tarefa na trilha de auditoria (7.2, primeiro item).
@@ -4137,6 +4203,47 @@ mod tests {
         let hid = hosts[0].trim_start_matches("host ");
         assert!(turns.iter().all(|t| t.trim_start_matches("turno ") == hid), "{raw}");
         o.discard_host(id);
+    }
+
+    /// O turno acaba, o subagente solto continua. Era o caso que o `TaskState`
+    /// sozinho não sabia contar: `Completed` na conversa e trabalho vivo dentro
+    /// dela, com o processo ainda de pé para o próximo pedido.
+    #[tokio::test]
+    async fn painel_separa_o_fim_do_turno_do_fim_do_subagente() {
+        use super::super::segundo_plano::{BackgroundTaskState, SessionHostState, TurnState};
+        let dir = tempfile::tempdir().unwrap();
+        let o = Orchestrator::new(vec![Arc::new(HostFake::new(dir.path()))]);
+        let id = o.submit(dir.path(), "hostfake", "um").unwrap();
+        let t = o.task(id).unwrap();
+        o.record(
+            id,
+            &t,
+            1,
+            AgentEvent::SubagentStart {
+                id: "tA".into(),
+                parent: None,
+                description: "varrer".into(),
+                subagent_type: "general-purpose".into(),
+                prompt: "varra".into(),
+            },
+        );
+        o.record(id, &t, 1, AgentEvent::SubagentDetached { id: "tA".into() });
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+
+        let c = o.painel(id).expect("painel da conversa");
+        assert_eq!(c.turno, TurnState::Completed);
+        assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Running);
+        assert_eq!(c.ativas().len(), 1);
+        // Turno terminado bem mantém o host: o próximo pedido reaproveita.
+        assert_eq!(c.host, SessionHostState::Idle);
+
+        // Descartar o host é decisão do Argus, e aí o que estava vivo fica
+        // desconhecido — nunca concluído, porque não devolveu nada.
+        o.discard_host(id);
+        let c = o.painel(id).unwrap();
+        assert_eq!(c.host, SessionHostState::Stopped);
+        assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Unknown);
+        assert_eq!(c.turno, TurnState::Completed, "o turno já tinha terminado bem");
     }
 
     /// A contagem do trabalho em segundo plano soma a lista corrente da CLI e os
