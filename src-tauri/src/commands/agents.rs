@@ -448,6 +448,25 @@ pub async fn reminders_set(ctx: State<'_, AppCtx>, data: String) -> Result<(), S
     db.set_setting("reminders", Some(&data)).map_err(err)
 }
 
+/// Os três ciclos de vida da conversa: o turno, o processo que a hospeda e o
+/// trabalho em segundo plano que nasceu dentro dela.
+#[tauri::command]
+pub async fn task_panel(
+    ctx: State<'_, AppCtx>,
+    id: TaskId,
+) -> Result<Option<argus_core::agents::segundo_plano::Conversa>, String> {
+    Ok(ctx.orch.painel_da(id))
+}
+
+/// Trabalho em segundo plano que não nasceu de conversa nenhuma: servidor,
+/// rotina, build e sincronização. Quem agrupa é o projeto.
+#[tauri::command]
+pub async fn background_tasks(
+    ctx: State<'_, AppCtx>,
+) -> Result<Vec<argus_core::agents::segundo_plano::BackgroundTask>, String> {
+    Ok(ctx.orch.painel().avulsas())
+}
+
 /// Subagentes que a CLI claude conhece, inclusive os embutidos dela. Serve para
 /// o elenco do Enxame mostrar o que já existe além do que o Argus define.
 #[tauri::command]

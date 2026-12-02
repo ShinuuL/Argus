@@ -1139,6 +1139,105 @@ export interface AuditRecording {
   ativa: boolean;
 }
 
+// ------------------------------------------------------- trabalho em segundo plano
+
+/**
+ * Estado de um trabalho em segundo plano, nos nomes da especificação.
+ *
+ * `unknown` não é falha: é o Argus dizendo que perdeu de vista. Ele aparece
+ * quando o processo some sem código de saída, quando o app foi fechado com o
+ * trabalho andando ou quando o host foi descartado. Mostrar isso como "falhou"
+ * apagaria a diferença que o resto do sistema toma o cuidado de guardar.
+ */
+export type BackgroundTaskState =
+  | "created"
+  | "starting"
+  | "running"
+  | "waiting_permission"
+  | "waiting_child_process"
+  | "completion_notified"
+  | "succeeded"
+  | "failed"
+  | "cancel_requested"
+  | "cancelled"
+  | "interrupted"
+  | "unknown";
+
+export type TurnState =
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting_permission"
+  | "completed"
+  | "failed"
+  | "cancel_requested"
+  | "cancelled"
+  | "interrupted"
+  | "unknown";
+
+export type SessionHostState =
+  | "starting"
+  | "ready"
+  | "busy"
+  | "idle"
+  | "stopping"
+  | "stopped"
+  | "crashed"
+  | "unknown";
+
+/** Quem começou o trabalho. `external` = só detectado, não iniciado pelo Argus. */
+export type BackgroundOrigin = "argus" | "agent" | "autowork" | "schedule" | "remote" | "mobile" | "external";
+
+export type BackgroundKind = "agent_turn" | "subagent" | "shell" | "server" | "schedule" | "sync" | "other";
+
+export interface BackgroundTask {
+  id: string;
+  parent_task_id: string | null;
+  /** Raiz da árvore: é por ela que a tela agrupa. */
+  root_task_id: string;
+  origin: BackgroundOrigin;
+  /** Conversa a que pertence; null no trabalho do próprio Argus. */
+  conversa: number | null;
+  project: string | null;
+  session_id: string | null;
+  process_id: number | null;
+  kind: BackgroundKind;
+  status: BackgroundTaskState;
+  /** Segundos desde 1970. */
+  created_at: number;
+  started_at: number | null;
+  updated_at: number;
+  finished_at: number | null;
+  summary: string;
+  /** Por que parou, quando não foi um fim limpo. */
+  motivo: string;
+  /** Solto em segundo plano: o fim pode cair num turno seguinte. */
+  solto: boolean;
+  metadata: unknown;
+}
+
+/** Os três ciclos de vida de uma conversa. */
+export interface TaskPanel {
+  host: SessionHostState;
+  turno: TurnState;
+  tarefas: BackgroundTask[];
+  turno_id: string | null;
+  listadas: number;
+}
+
+/**
+ * Um subagente que a CLI oferece por conta própria.
+ *
+ * `de_arquivo` separa o que veio de `.claude/agents` (e que o Argus também
+ * sabe ler) do que é embutido da CLI — este último não está em arquivo nenhum,
+ * e é por isso que vale perguntar a ela.
+ */
+export interface CliAgent {
+  nome: string;
+  descricao: string;
+  de_arquivo: boolean;
+}
+
 // -------------------------------------------------------------------- enxame
 
 /**

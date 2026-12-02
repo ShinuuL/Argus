@@ -43,3 +43,62 @@ button.ag-row:hover { background: color-mix(in srgb, var(--selection) 50%, trans
 .ag-send { padding: 10px; border-top: 1px solid var(--border); display: flex; gap: 6px; align-items: center; }
 .ag-input { flex: 1; min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); padding: 5px 8px; background: none; color: var(--text); font: inherit; }
 .ag-input:disabled { color: var(--text-2); cursor: not-allowed; }
+
+/* ------------------------------------------- trabalho em segundo plano (painel) */
+
+.sp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-block: var(--sp-2);
+  min-height: 0;
+  overflow: auto;
+}
+/* Título do cartão com a legenda na mesma linha: o estado do turno e do
+   processo é contexto do grupo, não um item da lista. */
+.sp-ct {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.sp-sub {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--fg-dim);
+}
+.sp-linha {
+  display: grid;
+  /* ponto · tipo · resumo · selos · estado · motivo · duração */
+  grid-template-columns: auto 7rem minmax(6rem, 1fr) auto auto minmax(0, auto) 4.5rem;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-block: 3px;
+  font-size: var(--fs-sm);
+  border-top: 1px solid var(--border-subtle);
+}
+.sp-linha:first-of-type { border-top: 0; }
+.sp-tipo {
+  color: var(--fg-dim);
+  font-size: var(--fs-xs);
+}
+.sp-estado {
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.sp-motivo {
+  font-size: var(--fs-xs);
+  color: var(--fg-dim);
+}
+.sp-dur {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--fg-dim);
+}
+.sp-grupo + .sp-grupo { margin-top: var(--sp-3); }
+.sp-grupo-nome {
+  font-size: var(--fs-xs);
+  color: var(--fg-dim);
+  padding-block: 2px;
+}

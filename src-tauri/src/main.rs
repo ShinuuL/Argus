@@ -133,6 +133,8 @@ fn main() {
             agents::reminders_get,
             agents::reminders_set,
             agents::claude_agents_list,
+            agents::task_panel,
+            agents::background_tasks,
             agents::bg_history_days_get,
             agents::bg_history_days_set,
             agents::task_fork,

@@ -8,7 +8,9 @@ import { useEffect, useMemo, useState } from "react";
 import { api, formatTokensPt, isTaskActive, sameOwner, type AgentEvent, type OwnedProc, type Task, type TaskId } from "@/api";
 import { useActiveContext } from "@/shell/useActiveContext";
 import { useApp, useLayout, useWorkbench } from "@/store";
-import { AreaHeader, Btn, Card, Chip, StatusDot, AreaStatus } from "@/ui";
+import { AreaHeader, Btn, Card, Chip, Seg, StatusDot, AreaStatus } from "@/ui";
+import SegundoPlano from "./SegundoPlano";
+import Disponiveis from "./Disponiveis";
 import { mapNodes, prettyCmd, shortDuration, subagentNumbers, type MapNode } from "@/views/agentmap/graph";
 import { taskTitle, subagentStatusLabel, subagentTree, unwrap, type SubagentStatus } from "@/views/session/events";
 import { useTaskEvents } from "@/views/session/useTaskEvents";
@@ -29,6 +31,21 @@ export default function AgentsArea() {
   }
   return <AgentsFor key={taskId} taskId={taskId} />;
 }
+
+/**
+ * As três vistas da área.
+ *
+ * "Linha do tempo" é a de sempre, montada dos eventos da conversa. "Segundo
+ * plano" é o painel do núcleo, que sabe do que sobreviveu ao turno e do que o
+ * próprio Argus disparou. "Disponíveis" é o que a CLI oferece de subagente.
+ */
+type Vista = "tempo" | "fundo" | "disponiveis";
+
+const VISTAS: { value: Vista; label: string }[] = [
+  { value: "tempo", label: "Linha do tempo" },
+  { value: "fundo", label: "Segundo plano" },
+  { value: "disponiveis", label: "Disponíveis" },
+];
 
 function BackBtn() {
   return (
@@ -122,6 +139,7 @@ function AgentsFor({ taskId }: { taskId: TaskId }) {
   const usage = useOwnersUsage().find((u) => sameOwner(u.owner, { kind: "Session", id: taskId }));
   const now = useNow(busy, 1000);
   const nodes = useMemo(() => mapNodes(tree, numbers, busy, now), [tree, numbers, busy, now]);
+  const [vista, setVista] = useState<Vista>("tempo");
   const [sel, setSel] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
 
@@ -215,10 +233,14 @@ function AgentsFor({ taskId }: { taskId: TaskId }) {
             </>
           }
         >
+          <Seg<Vista> label="Ver" value={vista} onChange={setVista} options={VISTAS} />
           {running > 0 && <Chip tone="ok">{running} rodando</Chip>}
           {denied.length > 0 && <Chip tone="warn">{denied.length} aguardando você</Chip>}
         </AreaHeader>
 
+        {vista === "fundo" ? <SegundoPlano taskId={taskId} /> : null}
+        {vista === "disponiveis" ? <Disponiveis project={task?.project} /> : null}
+        {vista !== "tempo" ? null : <>
         <div className="ag-row ag-hd">
           <span>Agente</span>
           <span className="ag-ticks">
@@ -257,6 +279,7 @@ function AgentsFor({ taskId }: { taskId: TaskId }) {
             );
           })}
         {loaded && rows.length === 1 && <p className="ui-empty ag-hint">Esta sessão ainda não criou subagentes.</p>}
+        </>}
 
         <div className="ag-foot">
           <Card>

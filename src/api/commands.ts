@@ -22,6 +22,9 @@ import type {
   AuditIntegrity,
   AuditPage,
   AuditRecording,
+  BackgroundTask,
+  CliAgent,
+  TaskPanel,
   RateLimitInfo,
   MuralClaim,
   AccessMode,
@@ -782,6 +785,24 @@ export const auditRecordTick = (): Promise<AuditRecording | null> => invoke("aud
 
 /** Abre a pasta dos registros e devolve o caminho dela. */
 export const auditRecordReveal = (): Promise<string> => invoke("audit_record_reveal");
+
+/** Por quantos dias o trabalho em segundo plano encerrado fica guardado (0 = tudo). */
+export const bgHistoryDaysGet = (): Promise<number> => invoke("bg_history_days_get");
+
+/** Grava o prazo; vale na próxima abertura, que é quando a limpeza roda. */
+export const bgHistoryDaysSet = (days: number): Promise<number> => invoke("bg_history_days_set", { days });
+
+// ------------------------------------------------------- trabalho em segundo plano
+
+/** Os três ciclos de vida da conversa (null = nunca houve evento dela). */
+export const taskPanel = (id: TaskId): Promise<TaskPanel | null> => invoke("task_panel", { id });
+
+/** Trabalho que não nasceu de conversa: servidor, rotina, build, sincronização. */
+export const backgroundTasks = (): Promise<BackgroundTask[]> => invoke("background_tasks");
+
+/** Subagentes que a CLI claude conhece, inclusive os embutidos dela. */
+export const claudeAgentsList = (project?: string): Promise<CliAgent[]> =>
+  invoke("claude_agents_list", { project: project ?? null });
 
 // -------------------------------------------------------------------- enxame
 

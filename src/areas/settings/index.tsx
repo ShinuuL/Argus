@@ -32,6 +32,7 @@ type Page =
   | "provedores"
   | "subagentes"
   | "contexto"
+  | "segundoplano"
   | "pedido"
   | "memoria"
   | "permissoes"
@@ -69,6 +70,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
       { id: "provedores", label: "Provedores", keywords: "claude codex gemini opencode login modelo" },
       { id: "subagentes", label: "Subagentes", keywords: "agentes skills frontmatter AGENTS.md claude agents arquivo" },
       { id: "contexto", label: "Contexto", keywords: "compactar compact tokens janela resumo economia" },
+      { id: "segundoplano", label: "Segundo plano", keywords: "tarefas historico retencao servidor rotina build sincronizacao subagente limpeza" },
       {
         id: "pedido",
         label: "Melhorar pedido",
@@ -294,6 +296,48 @@ function ContextPage() {
             </label>
           ))}
           {limit != null && !COMPACT_OPTIONS.some((o) => o.value === limit) && <span className="small">Atual: {limit} tokens</span>}
+        </div>
+      </div>
+    </PageBody>
+  );
+}
+
+const BG_HISTORY_OPTIONS: { value: number; label: string; hint: string }[] = [
+  { value: 1, label: "1 dia", hint: "Só o de ontem para cá." },
+  { value: 7, label: "7 dias (padrão)", hint: "Uma semana: dá para voltar a um build da semana passada." },
+  { value: 30, label: "30 dias", hint: "Um mês de servidores, rotinas e builds." },
+  { value: 0, label: "Guardar tudo", hint: "Nada é apagado. O arquivo cresce sem teto." },
+];
+
+function BackgroundPage() {
+  const [dias, setDias] = useState<number | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    api.bgHistoryDaysGet().then(setDias, (e) => setErr(errorMessage(e)));
+  }, []);
+  const choose = (v: number) => {
+    setDias(v);
+    api.bgHistoryDaysSet(v).catch((e) => setErr(errorMessage(e)));
+  };
+  return (
+    <PageBody
+      title="Segundo plano"
+      lead="Subagente, servidor, rotina, build e sincronização ficam consultáveis por um tempo depois de terminarem. O que ainda está rodando nunca é apagado, por mais velho que seja — só o que já acabou sai. A limpeza roda ao abrir o Argus."
+    >
+      {err && <div className="err" role="alert">{err}</div>}
+      <div className="ui-card sa-card sa-group">
+        <p className="sa-group-h">Guardar o que já terminou por</p>
+        <div className="set-radio wide" role="radiogroup" aria-label="Guardar o que já terminou por">
+          {BG_HISTORY_OPTIONS.map((o) => (
+            <label key={o.value} className="set-radio-it">
+              <input type="radio" name="bghistory" checked={dias === o.value} disabled={dias == null} onChange={() => choose(o.value)} />
+              <span>
+                {o.label}
+                <span className="small"> — {o.hint}</span>
+              </span>
+            </label>
+          ))}
+          {dias != null && !BG_HISTORY_OPTIONS.some((o) => o.value === dias) && <span className="small">Atual: {dias} dia(s)</span>}
         </div>
       </div>
     </PageBody>
@@ -576,6 +620,7 @@ export default function SettingsArea() {
           )}
           {page === "subagentes" && <AgentDefsPage />}
           {page === "contexto" && <ContextPage />}
+          {page === "segundoplano" && <BackgroundPage />}
           {page === "pedido" && <PolishPage />}
           {page === "memoria" && <MemoryPage />}
           {page === "mcp" && <McpPage />}
