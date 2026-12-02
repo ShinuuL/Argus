@@ -53,27 +53,111 @@ fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
     git_raw(dir, args, index).map(|b| String::from_utf8_lossy(&b).trim().to_string())
 }
 
+/// Arquivo novo (fora do git e do `.gitignore`) maior que isto fica fora do
+/// retrato: ler e calcular o hash dele a cada turno é o que fazia a conversa
+/// esperar segundos (minutos, no Windows) antes de mandar o pedido.
+const MAX_NOVO_BYTES: u64 = 20 * 1024 * 1024;
+/// Teto dos arquivos novos que entram num retrato, em tamanho somado...
+const MAX_NOVOS_BYTES: u64 = 200 * 1024 * 1024;
+/// ...e em quantidade. Uma pasta de build fora do `.gitignore` estoura os dois.
+const MAX_NOVOS: usize = 5000;
+/// Marca, na mensagem do commit do retrato, de cada caminho que ficou de fora.
+const PULADO: &str = "pulado: ";
+
+/// O que ficou de fora de um retrato parcial.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Pulados {
+    pub arquivos: usize,
+    pub bytes: u64,
+    /// Caminhos protegidos no `restore`: o arquivo, até dois níveis de pasta,
+    /// ou a pasta de dois níveis que o contém (`src-tauri/target/`).
+    pub prefixos: std::collections::BTreeSet<String>,
+}
+
+/// Resultado de um retrato: o commit e o que ficou de fora dele.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Retrato {
+    pub commit: String,
+    pub pulados: Pulados,
+}
+
+/// Prefixo que protege um caminho pulado: o próprio caminho quando tem até
+/// dois níveis, senão a pasta dos dois primeiros níveis. Agrupar mantém a
+/// mensagem do commit pequena mesmo com milhares de arquivos de build.
+fn prefixo_protegido(path: &str) -> String {
+    let partes: Vec<&str> = path.split('/').collect();
+    if partes.len() <= 2 {
+        path.to_string()
+    } else {
+        format!("{}/{}/", partes[0], partes[1])
+    }
+}
+
+/// Separa os arquivos novos entre os que entram no retrato e os que ficam de
+/// fora: grandes demais, ou além do teto de quantidade e tamanho. A ordem é a
+/// do `BTreeSet` (alfabética), então o mesmo estado da pasta dá o mesmo corte.
+fn filtrar_novos(dir: &Path, novos: std::collections::BTreeSet<String>) -> (std::collections::BTreeSet<String>, Pulados) {
+    let mut entram = std::collections::BTreeSet::new();
+    let mut pulados = Pulados::default();
+    let mut total = 0u64;
+    for p in novos {
+        // Sem metadados (link quebrado, arquivo que sumiu): o git decide.
+        let tam = std::fs::symlink_metadata(dir.join(&p)).map(|m| m.len()).unwrap_or(0);
+        // Nome com quebra de linha não cabe na lista da mensagem do commit:
+        // sem proteção no `restore`, ele entra no retrato de qualquer jeito.
+        let cabe = p.contains('\n')
+            || (tam <= MAX_NOVO_BYTES && entram.len() < MAX_NOVOS && total + tam <= MAX_NOVOS_BYTES);
+        if cabe {
+            total += tam;
+            entram.insert(p);
+        } else {
+            pulados.arquivos += 1;
+            pulados.bytes += tam;
+            pulados.prefixos.insert(prefixo_protegido(&p));
+        }
+    }
+    (entram, pulados)
+}
+
 /// Caminhos que diferem do HEAD, incluindo os não versionados. `diff-index`
 /// compara o HEAD com a pasta de trabalho; `ls-files --others` completa com o
 /// que ainda não entrou no git. `-z` preserva nomes com espaços e acentos.
 /// Qualquer falha do git aborta o retrato: uma lista parcial geraria um ponto
-/// de retorno que não contém as mudanças do usuário.
-fn changed_paths(dir: &Path, has_head: bool) -> Option<std::collections::BTreeSet<String>> {
-    let mut out = std::collections::BTreeSet::new();
-    let mut commands: Vec<&[&str]> = Vec::new();
+/// de retorno que não contém as mudanças do usuário. Os arquivos novos passam
+/// pelo limite de [`filtrar_novos`]; os versionados alterados entram sempre.
+fn changed_paths(dir: &Path, has_head: bool) -> Option<(std::collections::BTreeSet<String>, Pulados)> {
+    let lista = |args: &[&str]| -> Option<std::collections::BTreeSet<String>> {
+        let bytes = git_raw(dir, args, None)?;
+        Some(
+            bytes
+                .split(|b| *b == 0)
+                .filter(|p| !p.is_empty())
+                .map(|p| String::from_utf8_lossy(p).into_owned())
+                .collect(),
+        )
+    };
     // Repositório sem commit não tem HEAD para comparar: o `ls-files` abaixo
     // já devolve todos os arquivos fora do .gitignore.
-    if has_head {
-        commands.push(&["diff-index", "--no-renames", "--name-only", "-z", "HEAD", "--"]);
-    }
-    commands.push(&["ls-files", "--others", "--exclude-standard", "-z"]);
-    for args in commands {
-        let bytes = git_raw(dir, args, None)?;
-        for p in bytes.split(|b| *b == 0).filter(|p| !p.is_empty()) {
-            out.insert(String::from_utf8_lossy(p).into_owned());
-        }
-    }
-    Some(out)
+    let mut out = if has_head {
+        lista(&["diff-index", "--no-renames", "--name-only", "-z", "HEAD", "--"])?
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let novos = lista(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let (entram, pulados) = filtrar_novos(dir, novos);
+    out.extend(entram);
+    Some((out, pulados))
+}
+
+/// Caminhos protegidos que o retrato guardou na mensagem do commit.
+fn prefixos_pulados(dir: &Path, commit: &str) -> Vec<String> {
+    git(dir, &["log", "-1", "--format=%B", commit], None)
+        .map(|m| m.lines().filter_map(|l| l.strip_prefix(PULADO)).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+fn protegido(path: &str, prefixos: &[String]) -> bool {
+    prefixos.iter().any(|p| path == p || (p.ends_with('/') && path.starts_with(p.as_str())))
 }
 
 /// Reescreve no índice temporário só os caminhos que mudaram. O índice já veio
@@ -106,7 +190,9 @@ impl Drop for Cleanup {
 }
 
 /// Tira o retrato de `dir` antes do pedido `n` da tarefa. None se não for git.
-pub fn snapshot(dir: &Path, task: u64, n: u32) -> Option<String> {
+/// Arquivos novos grandes ou além do teto ficam de fora ([`Retrato::pulados`])
+/// e são listados na mensagem do commit, para o `restore` não apagá-los.
+pub fn snapshot(dir: &Path, task: u64, n: u32) -> Option<Retrato> {
     if !crate::isolation::is_git_repo(dir) {
         return None;
     }
@@ -119,15 +205,25 @@ pub fn snapshot(dir: &Path, task: u64, n: u32) -> Option<String> {
     if head.is_some() {
         git(dir, &["read-tree", "HEAD"], Some(index))?;
     }
-    apply_changes(dir, index, &changed_paths(dir, head.is_some())?)?;
+    let (paths, pulados) = changed_paths(dir, head.is_some())?;
+    apply_changes(dir, index, &paths)?;
     let tree = git(dir, &["write-tree"], Some(index))?;
-    let mut args = vec!["-c", "user.name=Argus", "-c", "user.email=argus@localhost", "commit-tree", tree.as_str(), "-m", "argus: ponto de retorno"];
+    let mut msg = String::from("argus: ponto de retorno");
+    if pulados.arquivos > 0 {
+        msg.push_str(&format!("\n\nparcial: {} arquivos novos fora do retrato ({} bytes)\n", pulados.arquivos, pulados.bytes));
+        for p in &pulados.prefixos {
+            msg.push_str(PULADO);
+            msg.push_str(p);
+            msg.push('\n');
+        }
+    }
+    let mut args = vec!["-c", "user.name=Argus", "-c", "user.email=argus@localhost", "commit-tree", tree.as_str(), "-m", msg.as_str()];
     if let Some(h) = head.as_deref() {
         args.extend(["-p", h]);
     }
     let commit = git(dir, &args, None)?;
     git(dir, &["update-ref", &ref_name(task, n), &commit], None)?;
-    Some(commit)
+    Some(Retrato { commit, pulados })
 }
 
 /// Pedidos da tarefa que têm ponto de retorno, em ordem.
@@ -153,9 +249,12 @@ pub fn restore(dir: &Path, task: u64, n: u32) -> Result<usize, String> {
     let in_snap: std::collections::HashSet<String> = git(dir, &["ls-tree", "-r", "--name-only", "-z", &commit], None)
         .map(|s| s.split('\0').filter(|f| !f.is_empty()).map(String::from).collect())
         .unwrap_or_default();
+    // O que o retrato pulou já existia antes do pedido: não é "arquivo que
+    // surgiu depois" e não pode ser apagado.
+    let pulados = prefixos_pulados(dir, &commit);
     let mut removed = 0;
     for f in files_now(dir) {
-        if !in_snap.contains(&f) && std::fs::remove_file(dir.join(&f)).is_ok() {
+        if !in_snap.contains(&f) && !protegido(&f, &pulados) && std::fs::remove_file(dir.join(&f)).is_ok() {
             removed += 1;
         }
     }
@@ -234,7 +333,7 @@ mod tests {
         std::fs::create_dir(p.join("ign")).unwrap();
         std::fs::write(p.join("ign/x.txt"), "x").unwrap();
 
-        let commit = snapshot(p, 9, 1).unwrap();
+        let commit = snapshot(p, 9, 1).unwrap().commit;
         let tree = git(p, &["rev-parse", &format!("{commit}^{{tree}}")], None).unwrap();
 
         let index = std::env::temp_dir().join(format!("argus-ponto-teste-{}-9-1.idx", std::process::id()));
@@ -253,8 +352,53 @@ mod tests {
         let p = d.path();
         sh(p, &["init", "-q"]);
         std::fs::write(p.join("a.txt"), "1").unwrap();
-        let commit = snapshot(p, 10, 1).unwrap();
+        let commit = snapshot(p, 10, 1).unwrap().commit;
         let tree = git(p, &["rev-parse", &format!("{commit}^{{tree}}")], None).unwrap();
         assert_eq!(git(p, &["ls-tree", "--name-only", &tree], None).unwrap(), "a.txt");
+    }
+
+    /// Pasta de build fora do `.gitignore`: o arquivo grande fica fora do
+    /// retrato (era ele que fazia cada turno esperar), a pasta vai para a
+    /// mensagem do commit e desfazer o pedido não o apaga.
+    #[test]
+    fn arquivo_novo_grande_fica_fora_e_sobrevive_ao_restore() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        sh(p, &["init", "-q"]);
+        std::fs::write(p.join("a.txt"), "1").unwrap();
+        sh(p, &["add", "-A"]);
+        sh(p, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+        std::fs::create_dir_all(p.join("build/out")).unwrap();
+        // Esparso: 21 MB de tamanho sem escrever os dados.
+        let grande = std::fs::File::create(p.join("build/out/app.bin")).unwrap();
+        grande.set_len(MAX_NOVO_BYTES + 1024 * 1024).unwrap();
+        drop(grande);
+        std::fs::write(p.join("pequeno.txt"), "p").unwrap();
+
+        let r = snapshot(p, 11, 1).unwrap();
+        assert_eq!(r.pulados.arquivos, 1);
+        assert_eq!(r.pulados.prefixos.iter().cloned().collect::<Vec<_>>(), vec!["build/out/".to_string()]);
+        let tree = git(p, &["ls-tree", "-r", "--name-only", &r.commit], None).unwrap();
+        assert!(tree.contains("pequeno.txt") && !tree.contains("app.bin"), "{tree}");
+        assert_eq!(prefixos_pulados(p, &r.commit), vec!["build/out/".to_string()]);
+
+        // O agente cria um arquivo; desfazer apaga esse e preserva o grande.
+        std::fs::write(p.join("do-agente.txt"), "x").unwrap();
+        restore(p, 11, 1).unwrap();
+        assert!(!p.join("do-agente.txt").exists());
+        assert!(p.join("build/out/app.bin").exists());
+        assert!(p.join("pequeno.txt").exists());
+    }
+
+    #[test]
+    fn prefixo_agrupa_em_dois_niveis() {
+        assert_eq!(prefixo_protegido("x.iso"), "x.iso");
+        assert_eq!(prefixo_protegido("dados/x.iso"), "dados/x.iso");
+        assert_eq!(prefixo_protegido("src-tauri/target/debug/a.o"), "src-tauri/target/");
+        let pre = vec!["src-tauri/target/".to_string(), "x.iso".to_string()];
+        assert!(protegido("src-tauri/target/debug/a.o", &pre));
+        assert!(protegido("x.iso", &pre));
+        assert!(!protegido("x.iso.bak", &pre));
+        assert!(!protegido("src-tauri/src/main.rs", &pre));
     }
 }

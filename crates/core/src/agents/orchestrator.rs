@@ -560,6 +560,34 @@ struct HostKey {
     perms: Vec<String>,
 }
 
+/// Aviso do chat quando o ponto de retorno ficou sem parte dos arquivos novos.
+/// Diz onde eles estão: quase sempre é uma pasta de build fora do `.gitignore`,
+/// e pô-la lá resolve a demora e o aviso de uma vez.
+fn aviso_retrato_parcial(p: &crate::checkpoints::Pulados) -> String {
+    let mb = format!("{:.1}", p.bytes as f64 / (1024.0 * 1024.0)).replace('.', ",");
+    let onde: Vec<&str> = p.prefixos.iter().take(3).map(String::as_str).collect();
+    let mais = if p.prefixos.len() > 3 { format!(" e mais {}", p.prefixos.len() - 3) } else { String::new() };
+    let plural = if p.arquivos == 1 { "arquivo novo ficou" } else { "arquivos novos ficaram" };
+    format!(
+        "Ponto de retorno parcial: {} {plural} de fora ({mb} MB), em {}{mais}. Desfazer este pedido não mexe neles. Se for build ou cache, ponha no .gitignore.",
+        int_pt(p.arquivos as u64),
+        onde.join(", "),
+    )
+}
+
+/// Inteiro com ponto de milhar, como o `formatIntPt` da interface.
+fn int_pt(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Argumentos de permissão de uma linha de comando: `--allowedTools`,
 /// `--disallowedTools` e `--permission-mode`, cada um com os valores que o
 /// seguem até a próxima opção. O resto (`--resume`, `--add-dir`) fica de fora:
@@ -3123,8 +3151,16 @@ impl Orchestrator {
         let t_snapshot = std::time::Instant::now();
         let n = self.user_count(id);
         let wd = workdir.to_path_buf();
-        let _ = tokio::task::spawn_blocking(move || crate::checkpoints::snapshot(&wd, id, n)).await;
+        let retrato = tokio::task::spawn_blocking(move || crate::checkpoints::snapshot(&wd, id, n)).await.ok().flatten();
         log.latency("snapshot", t_snapshot.elapsed().as_millis());
+        if let Some(r) = retrato.filter(|r| r.pulados.arquivos > 0) {
+            let p = &r.pulados;
+            log.line(
+                "meta",
+                &format!("retrato parcial: {} arquivos novos fora ({} bytes) em {}", p.arquivos, p.bytes, p.prefixos.iter().cloned().collect::<Vec<_>>().join(", ")),
+            );
+            self.record(id, task, turn, AgentEvent::Notice { level: "warn".into(), text: aviso_retrato_parcial(p) });
+        }
         prov.begin_turn(session);
         // Recado do mural antes do pedido: é por aqui que um agente fica sabendo
         // que outro está no mesmo arquivo. Fora de turno de comando (`/compact`),
@@ -5013,6 +5049,19 @@ mod tests {
         o.cancel(id).unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Cancelled);
         assert_eq!(wait_final(&o, id2).await, TaskState::Cancelled);
+    }
+
+    #[test]
+    fn aviso_de_retrato_parcial_em_pt_br() {
+        let mut p = crate::checkpoints::Pulados { arquivos: 12345, bytes: 2_254_857_830, ..Default::default() };
+        for d in ["a/b/", "c/d/", "e/f/", "g/h/"] {
+            p.prefixos.insert(d.to_string());
+        }
+        let t = aviso_retrato_parcial(&p);
+        assert!(t.contains("12.345 arquivos novos ficaram de fora (2150,4 MB)"), "{t}");
+        assert!(t.contains("em a/b/, c/d/, e/f/ e mais 1"), "{t}");
+        assert_eq!(int_pt(999), "999");
+        assert_eq!(int_pt(1000), "1.000");
     }
 
     /// Conversa 64: um comando liberado com a conversa aberta nunca chegava à
