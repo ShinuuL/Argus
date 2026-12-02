@@ -7,6 +7,34 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
+## 0.1.9 — 2026-12-02
+
+Correções para o Argus rodar no Linux, conferidas num CachyOS com NVIDIA, e uma
+chave nova para o updater. Nenhuma mudança no formato dos dados salvos.
+
+- **Chave nova do updater.** A chave privada anterior se perdeu, e a `pubkey` do
+  `tauri.conf.json` foi trocada. **Quem tem a 0.1.8 ou anterior instalada no
+  Windows não recebe esta versão pela atualização automática:** o app confere a
+  assinatura contra a chave antiga. É preciso instalar a 0.1.9 uma vez pelo
+  instalador da release; daí em diante a atualização volta a funcionar.
+- **A conversa não congela mais no Linux com NVIDIA.** O renderizador DMA-BUF do
+  WebKitGTK só apresentava um quadro novo depois de um evento de entrada, e o
+  texto da resposta parava até o usuário mexer na janela. Com o driver da NVIDIA
+  presente, o Argus liga `WEBKIT_DISABLE_DMABUF_RENDERER=1`, a menos que a
+  variável já tenha sido definida. Conferido com uma resposta de cerca de 6.000
+  palavras e a janela parada.
+- **Pasta de dados no lugar certo** (`argus_core::paths::data_dir()`):
+  `%APPDATA%\argus` no Windows, `$XDG_CONFIG_HOME/argus` ou `~/.config/argus` no
+  resto. O AppImage tentava gravar no diretório atual, que dentro da imagem é
+  somente leitura.
+- **Os agentes acham `cargo` e `python3`** quando o Argus é aberto pelo menu
+  (`argus_core::login_path::apply()`): o PATH vem do shell de login, depois o
+  herdado, e as pastas do AppImage por último. `PYTHONHOME`, `PYTHONPATH` e
+  `PERLLIB` que apontam para dentro da imagem são removidos.
+- **Pacote para Arch** (`scripts/empacotar-arch.sh`, pacote `argus-bin`), e
+  `.gitattributes` com `text=auto` para a cópia vinda do Windows não aparecer
+  inteira como alterada por fim de linha.
+
 ## 0.1.8 — 2026-12-01
 
 Um campo `status` respondia por três coisas diferentes, e por isso a primeira a
