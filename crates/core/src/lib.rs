@@ -16,6 +16,7 @@ pub mod imagem;
 pub mod deps;
 pub mod devices;
 pub mod isolation;
+pub mod login_path;
 pub mod mcp;
 pub mod mcp_server;
 pub mod memory;

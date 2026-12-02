@@ -1,7 +1,7 @@
 //! Pasta de anexos do chat e a liberação de leitura dela para o agente.
 //!
 //! Os anexos (imagens e arquivos soltos, colados ou escolhidos no clipe) ficam em
-//! `%APPDATA%/argus/anexos/<tarefa>/` (ou `novo/<rascunho>/`, antes de a tarefa
+//! `<pasta de dados>/anexos/<tarefa>/` (ou `novo/<rascunho>/`, antes de a tarefa
 //! existir: cada aba de conversa nova tem o seu id de rascunho), fora
 //! da pasta de trabalho do agente. O `claude -p` só lê fora da pasta de trabalho o
 //! que vier em `--add-dir`; sem isso, a leitura do anexo é negada.
@@ -9,12 +9,10 @@
 use crate::agents::provider::CommandSpec;
 use std::path::{Path, PathBuf};
 
-/// `%APPDATA%/argus/anexos` (ou a pasta temporária, se não houver APPDATA).
+/// `<pasta de dados>/anexos` (ou a pasta temporária, se não houver pasta pessoal).
 pub fn root() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join(crate::paths::dir_name())
+    crate::paths::data_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join(crate::paths::dir_name()))
         .join("anexos")
 }
 

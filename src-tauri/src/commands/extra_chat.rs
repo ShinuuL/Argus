@@ -249,7 +249,7 @@ pub struct AttachmentData {
     pub data: String,
 }
 
-/// `%APPDATA%/argus/anexos` (ou a pasta temporária, se não houver APPDATA).
+/// `<pasta de dados>/anexos` (ou a pasta temporária, se não houver pasta pessoal).
 /// A mesma pasta que o core libera ao agente com `--add-dir`.
 pub fn attachments_root() -> PathBuf {
     argus_core::attachments::root()

@@ -75,12 +75,10 @@ pub struct ImagemDados {
     pub data: String,
 }
 
-/// `%APPDATA%/<perfil>/imagens` (ou a pasta temporária, se não houver APPDATA).
+/// `<pasta de dados>/imagens` (ou a pasta temporária, se não houver pasta pessoal).
 pub fn root() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join(crate::paths::dir_name())
+    crate::paths::data_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join(crate::paths::dir_name()))
         .join("imagens")
 }
 
@@ -251,7 +249,7 @@ fn stamp() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
 }
 
-/// Gera uma imagem e salva em `%APPDATA%/<perfil>/imagens`.
+/// Gera uma imagem e salva em `<pasta de dados>/imagens`.
 pub fn generate(prompt: &str) -> Result<ImagemGerada, String> {
     let prompt = prompt.trim();
     if prompt.is_empty() {

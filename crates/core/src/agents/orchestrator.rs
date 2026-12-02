@@ -3871,7 +3871,7 @@ mod tests {
                 )
             } else {
                 format!(
-                    "hid=$(wc -l < '{}'); echo SESSION:host-$hid; echo host $hid >> '{}'; while read l; do echo turno $hid >> '{}'; echo '{{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"$l\"]}}'; done\n",
+                    "hid=$(wc -l < '{}'); echo SESSION:host-$hid; echo host $hid >> '{}'; while read l; do echo turno $hid >> '{}'; printf '{{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"%s\"]}}\\n' \"$l\"; done\n",
                     c, c, c
                 )
             };
@@ -4499,7 +4499,7 @@ mod tests {
             )
         } else {
             format!(
-                "hid=$(wc -l < '{}'); echo SESSION:host-$hid; echo host $hid >> '{}'; while read l; do echo turno $hid >> '{}'; echo '{{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"alheio\"]}}'; echo '{{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"$l\"]}}'; done\n",
+                "hid=$(wc -l < '{}'); echo SESSION:host-$hid; echo host $hid >> '{}'; while read l; do echo turno $hid >> '{}'; echo '{{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"alheio\"]}}'; printf '{{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"%s\"]}}\\n' \"$l\"; done\n",
                 c, c, c
             )
         };
@@ -5282,7 +5282,11 @@ mod tests {
         o.reply(id, "mais uma").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let turn = seen.lock().unwrap().last().unwrap().clone();
-        assert_eq!((turn.session.as_deref(), turn.prompt.as_str()), (Some("ses-dois"), "mais uma"));
+        assert_eq!(turn.session.as_deref(), Some("ses-dois"));
+        // O mural pode colar um aviso na frente do pedido; o que este turno não
+        // pode receber é o resumo de troca de provedor.
+        assert!(turn.prompt.ends_with("mais uma"), "{}", turn.prompt);
+        assert!(!turn.prompt.contains("[Fim do contexto. Pedido atual do usuário:]"), "{}", turn.prompt);
 
         // Uso somado na mesma tarefa, separado por provedor e modelo.
         let rows = o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap();

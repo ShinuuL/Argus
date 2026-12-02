@@ -1,0 +1,6 @@
+# O repositório guarda texto em LF. Cada checkout converte para o fim de linha
+# do sistema; uma cópia vinda do Windows (CRLF) não aparece como alterada no Linux.
+* text=auto
+
+# Scripts de shell precisam de LF em qualquer sistema.
+*.sh text eol=lf

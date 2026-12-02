@@ -1,7 +1,7 @@
 //! Métricas: tokens e custo equivalente em API (USD) por projeto, dia, provedor e modelo.
 //!
 //! Fonte: tabela `usage` do banco do orquestrador; preços de `Pricing`
-//! (padrões + `%APPDATA%/argus/pricing.json`).
+//! (padrões + `<pasta de dados>/pricing.json`).
 use super::{blocking, err};
 use crate::state::AppCtx;
 use argus_core::db::{now, ProjectUsage, TimeRange, UsageRow};

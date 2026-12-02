@@ -13,6 +13,24 @@ pub fn dir_name() -> &'static str {
     dir_name_for(std::env::var(PROFILE_VAR).ok().as_deref())
 }
 
+/// Pasta base de configuração: `%APPDATA%` no Windows; `$XDG_CONFIG_HOME` ou
+/// `~/.config` no restante. `None` quando não há pasta pessoal.
+pub fn base_dir() -> Option<std::path::PathBuf> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    };
+    var("APPDATA")
+        .or_else(|| var("XDG_CONFIG_HOME"))
+        .or_else(|| var("HOME").map(|h| h.join(".config")))
+}
+
+/// Pasta de dados do Argus (`<base>/argus` ou `<base>/argus-dev`).
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    base_dir().map(|b| b.join(dir_name()))
+}
+
 fn dir_name_for(profile: Option<&str>) -> &'static str {
     match profile.map(str::trim) {
         Some(p) if p.eq_ignore_ascii_case("dev") => "argus-dev",

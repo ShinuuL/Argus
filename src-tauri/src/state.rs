@@ -41,19 +41,17 @@ pub struct AppCtx {
     pub mirror: ScreenMirror,
 }
 
-/// Caminho do banco: `ARGUS_DB` (testes) ou `%APPDATA%/argus/argus.db`.
+/// Caminho do banco: `ARGUS_DB` (testes) ou `<pasta de dados>/argus.db`.
 pub fn db_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ARGUS_DB").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()) {
         return Some(p);
     }
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| std::env::current_dir().ok())?;
-    Some(base.join(argus_core::paths::dir_name()).join("argus.db"))
+    Some(argus_core::paths::data_dir()?.join("argus.db"))
 }
 
-/// Arquivo na pasta de dados do Argus (`%APPDATA%/argus/`).
+/// Arquivo na pasta de dados do Argus.
 fn data_file(name: &str) -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from)?;
-    Some(base.join(argus_core::paths::dir_name()).join(name))
+    Some(argus_core::paths::data_dir()?.join(name))
 }
 
 /// Abre o banco; None (com aviso no stderr) se não for possível.

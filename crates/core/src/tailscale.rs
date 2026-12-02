@@ -174,10 +174,7 @@ pub fn expose(mode: Exposure, port: u16) -> anyhow::Result<String> {
 
 /// Arquivo que diz que o Argus deixou uma publicação ligada (contém o verbo).
 fn marker() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("APPDATA")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
-    Some(base.join(crate::paths::dir_name()).join("tailscale-publicado"))
+    Some(crate::paths::data_dir()?.join("tailscale-publicado"))
 }
 
 fn mark(mode: Option<Exposure>) {

@@ -4,7 +4,7 @@
 //! `--print-logs`, os logs da CLI no stderr. Parte dos defeitos em aberto do
 //! provedor depende de ver essas linhas cruas (o `step_finish` que falta no
 //! último passo, o uso que não entra, o daemon que prende o worktree). O Argus
-//! grava as duas saídas em `%APPDATA%/argus/logs/<provedor>-<tarefa>-<turno>.log`,
+//! grava as duas saídas em `<pasta de dados>/logs/<provedor>-<tarefa>-<turno>.log`,
 //! sempre, sem ligar nada na interface.
 //!
 //! As linhas de log da CLI (`timestamp=... level=... message=...`) não viram
@@ -20,13 +20,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// `%APPDATA%/argus/logs` (ou a pasta temporária, se não houver APPDATA).
+/// `<pasta de dados>/logs` (ou a pasta temporária, se não houver pasta pessoal).
 /// O nome da pasta de dados respeita `ARGUS_PROFILE`, como os anexos.
 pub fn root() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join(crate::paths::dir_name())
+    crate::paths::data_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join(crate::paths::dir_name()))
         .join("logs")
 }
 

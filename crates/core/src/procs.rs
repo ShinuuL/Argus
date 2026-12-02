@@ -808,10 +808,7 @@ fn allowed_file() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("ARGUS_ALLOWED_TOOLS") {
         return Some(PathBuf::from(p));
     }
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join(crate::paths::dir_name()).join("allowed_tools.json"))
+    Some(crate::paths::data_dir()?.join("allowed_tools.json"))
 }
 
 fn load_allowed() -> Option<HashMap<String, Vec<String>>> {

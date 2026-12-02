@@ -96,14 +96,12 @@ pub async fn audit_export(app: AppHandle, filter: Filter, format: String) -> Res
 
 // ------------------------------------------------------------- registro em txt
 
-/// Pasta onde os registros ficam: `%APPDATA%/argus/auditoria`. Fica ao lado do
+/// Pasta onde os registros ficam: `<pasta de dados>/auditoria`. Fica ao lado do
 /// banco de propósito — o perfil `argus-dev` não escreve no do app instalado.
 fn pasta_registros() -> Result<std::path::PathBuf, String> {
-    let base = std::env::var_os("APPDATA")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .ok_or("não foi possível achar a pasta de dados")?;
-    Ok(base.join(argus_core::paths::dir_name()).join("auditoria"))
+    Ok(argus_core::paths::data_dir()
+        .ok_or("não foi possível achar a pasta de dados")?
+        .join("auditoria"))
 }
 
 /// Estado da gravação (None = nunca houve uma nesta sessão do app).

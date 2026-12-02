@@ -209,14 +209,15 @@ mod tests {
 
     #[test]
     fn only_opencode_uses_the_service() {
-        let mut s = CommandSpec::new("opencode");
+        let s = CommandSpec::new("opencode");
         assert!(applies(&s));
-        s = CommandSpec::new("C:\\bin\\opencode.EXE");
-        assert!(applies(&s));
+        #[cfg(windows)]
+        assert!(applies(&CommandSpec::new("C:\\bin\\opencode.EXE")));
         assert!(!applies(&CommandSpec::new("claude")));
         assert!(!applies(&CommandSpec::new("opencode-run")));
     }
 
+    #[cfg(windows)]
     #[test]
     fn shim_points_to_the_real_exe() {
         let dir = std::env::temp_dir().join(format!("argus-shim-{}", std::process::id()));

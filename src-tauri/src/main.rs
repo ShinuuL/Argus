@@ -25,6 +25,9 @@ fn main() {
     }
     std::env::remove_var("PWD");
     std::env::remove_var("OLDPWD");
+    // No Linux, aberto pelo menu, o PATH é o da sessão gráfica: sem o que o
+    // shell de login acrescenta, os agentes não acham cargo, node etc.
+    argus_core::login_path::apply();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())

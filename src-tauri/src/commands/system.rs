@@ -20,7 +20,7 @@ pub struct AppInfo {
     /// Caminho do banco em uso (None = histórico desligado).
     pub db_path: Option<PathBuf>,
     pub has_db: bool,
-    /// Pasta de dados (`%APPDATA%/argus`), se existir.
+    /// Pasta de dados do Argus, se existir.
     pub data_dir: Option<PathBuf>,
 }
 
@@ -108,7 +108,7 @@ pub async fn app_info(app: AppHandle, ctx: State<'_, AppCtx>) -> Result<AppInfo,
         version: app.package_info().version.to_string(),
         db_path: ctx.db_path.clone(),
         has_db: ctx.orch.db().is_some(),
-        data_dir: std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(argus_core::paths::dir_name())),
+        data_dir: argus_core::paths::data_dir(),
     })
 }
 
