@@ -492,6 +492,13 @@ pub trait AgentProvider: Send + Sync {
     fn host_turn_ended(&self, _line: &str) -> bool {
         false
     }
+    /// Verdadeiro quando uma linha, chegando com a conversa parada, mostra que
+    /// a CLI começou um turno sozinha (claude: acordou com o fim de um comando
+    /// em segundo plano). Linhas de estado soltas (`task_notification`,
+    /// `command_lifecycle`) não contam: elas não terminam com um `result`.
+    fn host_turn_started(&self, _line: &str) -> bool {
+        false
+    }
     /// Ids respondidos pelo `result`. `None` = a CLI não correlaciona por aqui;
     /// nesse caso vale [`Self::host_ack_id`] para decidir se o host continua.
     fn host_result_message_ids(&self, line: &str) -> Option<Vec<String>> {

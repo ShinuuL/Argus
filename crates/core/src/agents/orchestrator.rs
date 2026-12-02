@@ -601,6 +601,34 @@ struct AgentHost {
     /// turnos, mas as linhas pertencem ao turno que as lê: este ponteiro é trocado
     /// no começo de cada turno, senão tudo caía no log do primeiro.
     log: Arc<Mutex<crate::agentlog::TurnLog>>,
+    /// Vigia da conversa parada: entre um turno e outro é ele que segura o
+    /// leitor de stdout. Sem isso, o que a CLI faz sozinha (acordar com o fim
+    /// de um comando em segundo plano, trabalhar e responder) ficava no canal
+    /// até o próximo pedido do usuário, e a tela não mostrava nada.
+    idle: Option<IdleWatch>,
+}
+
+/// Leitor que o vigia ocioso devolve ao turno seguinte, com as linhas que
+/// chegaram enquanto o turno do usuário ainda se preparava.
+type HostReader = (mpsc::UnboundedReceiver<HostLine>, Vec<HostLine>);
+
+/// Como pedir o leitor de volta ao vigia: `stop` avisa, `back` traz o leitor.
+struct IdleWatch {
+    stop: tokio::sync::oneshot::Sender<()>,
+    back: tokio::sync::oneshot::Receiver<HostReader>,
+}
+
+/// Turno que a CLI abriu sozinha, com a conversa parada.
+struct BgTurn {
+    turn: i64,
+    log: crate::agentlog::TurnLog,
+    tracker: Box<dyn super::provider::TurnTracker>,
+    guard: super::loop_guard::RepeatGuard,
+    used: std::sync::atomic::AtomicBool,
+    model: Option<String>,
+    cancel: Arc<Notify>,
+    /// Prazo depois do interrupt: sem `result` até lá, o host é descartado.
+    cancel_deadline: Option<tokio::time::Instant>,
 }
 
 impl AgentHost {
@@ -2492,7 +2520,223 @@ impl Orchestrator {
             ack_capable: false,
             keep_on_cancel: false,
             log: log_ref,
+            idle: None,
         })
+    }
+
+    /// Entrega o leitor do host a um vigia enquanto a conversa está parada.
+    /// O turno seguinte pede o leitor de volta por [`IdleWatch`].
+    fn watch_idle(
+        &self,
+        id: TaskId,
+        host: &Arc<Mutex<AgentHost>>,
+        rx: mpsc::UnboundedReceiver<HostLine>,
+        leftover: Vec<HostLine>,
+        prov: Arc<dyn AgentProvider>,
+    ) {
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        let (back_tx, back_rx) = tokio::sync::oneshot::channel();
+        host.lock().unwrap_or_else(|e| e.into_inner()).idle = Some(IdleWatch { stop: stop_tx, back: back_rx });
+        let this = self.clone();
+        let host = host.clone();
+        tokio::spawn(async move {
+            this.idle_loop(id, host, rx, leftover, prov, stop_rx, back_tx).await;
+        });
+    }
+
+    /// Lê o host com a conversa parada. Linha de estado solta (fim de comando
+    /// em segundo plano, limite de uso) vai ao histórico na hora. Quando a CLI
+    /// começa um turno sozinha, ele vira um turno de segundo plano: a conversa
+    /// fica "trabalhando", os eventos aparecem ao vivo e o `result` fecha.
+    #[allow(clippy::too_many_arguments)]
+    async fn idle_loop(
+        &self,
+        id: TaskId,
+        host: Arc<Mutex<AgentHost>>,
+        mut rx: mpsc::UnboundedReceiver<HostLine>,
+        leftover: Vec<HostLine>,
+        prov: Arc<dyn AgentProvider>,
+        mut stop: tokio::sync::oneshot::Receiver<()>,
+        back: tokio::sync::oneshot::Sender<HostReader>,
+    ) {
+        let mut queue: std::collections::VecDeque<HostLine> = leftover.into();
+        let mut bg: Option<BgTurn> = None;
+        let mut closed = false;
+        loop {
+            // Conversa ativa sem turno de segundo plano: é o turno do usuário
+            // terminando ou começando. As linhas esperam — se ele pedir o
+            // leitor, elas vão junto; se a conversa parar, são processadas aqui.
+            let busy = bg.is_none() && self.task(id).is_some_and(|t| t.state.is_active());
+            let msg = if !busy && !queue.is_empty() {
+                queue.pop_front()
+            } else {
+                None
+            };
+            let Some(msg) = msg else {
+                let cancel = bg.as_ref().map(|b| b.cancel.clone());
+                let deadline = bg.as_ref().and_then(|b| b.cancel_deadline);
+                tokio::select! {
+                    biased;
+                    _ = &mut stop => {
+                        if let Some(b) = bg.take() {
+                            b.log.line("meta", "turno de segundo plano entregue ao turno do usuario");
+                        }
+                        let _ = back.send((rx, queue.into()));
+                        return;
+                    }
+                    _ = async {
+                        match &cancel {
+                            Some(c) => c.notified().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let pid = host.lock().unwrap_or_else(|e| e.into_inner()).child.id();
+                        if let Some(b) = bg.as_mut() {
+                            if b.cancel_deadline.is_none() {
+                                b.log.line("meta", "cancel: interrompendo o turno de segundo plano");
+                                if let Some(pid) = pid {
+                                    if !interrupt_host(pid).await {
+                                        b.log.line("meta", "cancel: sinal de interrupt nao entregue ao host");
+                                    }
+                                }
+                                b.cancel_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
+                            }
+                        }
+                    }
+                    _ = async {
+                        match deadline {
+                            Some(d) => tokio::time::sleep_until(d).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        // Sem `result` depois do interrupt: o host não é
+                        // confiável, e o `finish` cancelado o descarta.
+                        if let Some(b) = bg.take() {
+                            b.log.line("meta", "cancel sem ack da CLI (timeout): host sera descartado");
+                            self.end_bg_turn(id, b, TurnEnd::Cancelled, TaskState::Cancelled);
+                        }
+                        return;
+                    }
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(100)), if busy => {}
+                    m = rx.recv(), if !closed => {
+                        let m = m.unwrap_or(HostLine::Eof);
+                        if matches!(m, HostLine::Eof) {
+                            closed = true;
+                        }
+                        queue.push_back(m);
+                    }
+                }
+                continue;
+            };
+            let raw = match msg {
+                HostLine::Line(l) => l,
+                HostLine::Eof => {
+                    match bg.take() {
+                        Some(b) => {
+                            let st = TaskState::Failed("host da CLI encerrou antes do resultado".into());
+                            self.end_bg_turn(id, b, TurnEnd::Exited { ok: false }, st);
+                        }
+                        // A CLI saiu com a conversa parada. Se foi o Argus que
+                        // descartou, o host já saiu do mapa e não há o que fazer.
+                        None => {
+                            let ainda = self.inner.hosts.lock().unwrap().get(&id).is_some_and(|h| Arc::ptr_eq(h, &host));
+                            if ainda {
+                                self.discard_host(id);
+                            }
+                        }
+                    }
+                    return;
+                }
+            };
+            if prov.host_ack_id(&raw).is_some() {
+                host.lock().unwrap_or_else(|e| e.into_inner()).ack_capable = true;
+            }
+            let ends = prov.host_turn_ended(&raw);
+            let Some(task) = self.task(id) else { return };
+            if bg.is_none() {
+                if ends {
+                    // `result` sem turno aberto aqui: o uso já foi contado (ou é
+                    // de um turno que não vimos começar). Não vira evento.
+                    host.lock().unwrap_or_else(|e| e.into_inner()).log.lock().unwrap_or_else(|e| e.into_inner()).line("out_stale_idle", &raw);
+                    continue;
+                }
+                if !prov.host_turn_started(&raw) {
+                    for ev in prov.parse_line(&raw) {
+                        self.record(id, &task, task.turns as i64, ev);
+                    }
+                    continue;
+                }
+                bg = Some(self.begin_bg_turn(id, &task, &host, &prov));
+            }
+            let Some(b) = bg.as_mut() else { continue };
+            let evs = prov.parse_line(&raw);
+            b.tracker.observe(&raw, &evs);
+            for ev in b.tracker.transform(evs) {
+                let repeating = b.guard.observe(&ev);
+                self.record_turn_event(id, &task, b.turn, ev, b.model.as_deref(), &b.used);
+                if let Some(msg) = repeating {
+                    let aviso = AgentEvent::Notice { level: "warn".into(), text: msg };
+                    self.record_turn_event(id, &task, b.turn, aviso, b.model.as_deref(), &b.used);
+                }
+            }
+            if ends {
+                let Some(b) = bg.take() else { continue };
+                let st = if b.cancel_deadline.is_some() {
+                    // A CLI fechou o turno depois do interrupt: o processo
+                    // continua bom para a conversa, como no turno comum.
+                    host.lock().unwrap_or_else(|e| e.into_inner()).keep_on_cancel = true;
+                    TaskState::Cancelled
+                } else {
+                    TaskState::Completed
+                };
+                self.end_bg_turn(id, b, TurnEnd::Exited { ok: true }, st);
+            }
+        }
+    }
+
+    /// Abre o turno que a CLI começou sozinha: log próprio, cancelamento e o
+    /// estado "trabalhando" na tela, como num turno pedido pelo usuário.
+    fn begin_bg_turn(&self, id: TaskId, task: &Task, host: &Arc<Mutex<AgentHost>>, prov: &Arc<dyn AgentProvider>) -> BgTurn {
+        let turn = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let log = crate::agentlog::TurnLog::new(&task.provider, id, turn);
+        log.line(
+            "meta",
+            &format!("provider={} task={} turn={} turno de segundo plano: a CLI comecou um turno sozinha", task.provider, id, turn),
+        );
+        host.lock().unwrap_or_else(|e| e.into_inner()).set_log(log.clone());
+        let opts = self.turn_options(task);
+        let model = self.turn_model(task, prov, &opts, task.session_id.as_deref());
+        let cancel = self.new_cancel(id);
+        self.set_state(id, TaskState::Running);
+        BgTurn {
+            turn,
+            log,
+            tracker: prov.turn_tracker(),
+            guard: super::loop_guard::RepeatGuard::new(),
+            used: std::sync::atomic::AtomicBool::new(false),
+            model,
+            cancel,
+            cancel_deadline: None,
+        }
+    }
+
+    /// Fecha o turno de segundo plano pelo mesmo `finish` do turno comum.
+    fn end_bg_turn(&self, id: TaskId, mut b: BgTurn, end: TurnEnd, st: TaskState) {
+        if let Some(task) = self.task(id) {
+            for ev in b.tracker.finish(end) {
+                self.record_turn_event(id, &task, b.turn, ev, b.model.as_deref(), &b.used);
+            }
+        }
+        if b.used.load(Ordering::SeqCst) || st == TaskState::Cancelled {
+            if let Some(x) = self.inner.tasks.lock().unwrap().get_mut(&id) {
+                x.turns += 1;
+            }
+        }
+        b.log.line("meta", &format!("turno de segundo plano terminou: {}", st.to_db()));
+        self.finish(id, &b.cancel, st);
     }
 
     /// Turno num host persistente (abre um se ainda não houver). Mantém o mesmo
@@ -2549,10 +2793,27 @@ impl Orchestrator {
                 h
             }
         };
-        let rx = {
-            let h = host.lock().unwrap_or_else(|e| e.into_inner());
+        let (rx, idle) = {
+            let mut h = host.lock().unwrap_or_else(|e| e.into_inner());
             let taken = h.lines.lock().unwrap_or_else(|e| e.into_inner()).take();
-            taken
+            (taken, h.idle.take())
+        };
+        // Entre turnos o leitor fica com o vigia ocioso: pede de volta, junto
+        // com o que ele guardou enquanto este turno se preparava.
+        let mut pending: std::collections::VecDeque<HostLine> = std::collections::VecDeque::new();
+        let rx = match (rx, idle) {
+            (Some(rx), _) => Some(rx),
+            (None, Some(w)) => {
+                let _ = w.stop.send(());
+                match w.back.await {
+                    Ok((rx, held)) => {
+                        pending.extend(held);
+                        Some(rx)
+                    }
+                    Err(_) => None,
+                }
+            }
+            (None, None) => None,
         };
         let Some(mut rx) = rx else {
             // Turno anterior abortou sem devolver o leitor: o host não é confiável.
@@ -2620,7 +2881,9 @@ impl Orchestrator {
         let mut saw_lifecycle = ack_capable;
 
         loop {
-            let msg = if cancelled {
+            let msg = if let Some(m) = pending.pop_front() {
+                Some(m)
+            } else if cancelled {
                 // Depois do interrupt, continua lendo só até a CLI confirmar que
                 // parou o comando (ou dar timeout). O host continua vivo se houver
                 // confirmação: encerrar o processo aqui mataria os subagentes.
@@ -2734,11 +2997,16 @@ impl Orchestrator {
             }
         }
         // A CLI pode acordar sozinha depois do result (trabalho em segundo plano)
-        // e imprimir outro. Drena o que já chegou: se o host ficar vivo, o
-        // próximo turno não pode ler esse result como se fosse dele.
+        // e imprimir outro. O que já chegou vai para o vigia ocioso, que mostra
+        // esse turno como turno de segundo plano; o próximo turno do usuário
+        // não lê mais esse result como se fosse dele.
+        let mut leftover = Vec::new();
         while let Ok(extra) = rx.try_recv() {
             match extra {
-                HostLine::Line(l) => log_out.line("out_extra", &l),
+                HostLine::Line(l) => {
+                    log_out.line("out_extra", &l);
+                    leftover.push(HostLine::Line(l));
+                }
                 HostLine::Eof => { eof = true; break; }
             }
         }
@@ -2751,13 +3019,7 @@ impl Orchestrator {
             log.line("meta", "result sem correlacao: host descartado");
         }
         if keep {
-            {
-                let h = host.lock().unwrap_or_else(|e| e.into_inner());
-                let mut lines = h.lines.lock().unwrap_or_else(|e| e.into_inner());
-                if lines.is_none() {
-                    *lines = Some(rx);
-                }
-            }
+            self.watch_idle(id, &host, rx, leftover, prov.clone());
             if cancel_confirmed {
                 let mut h = host.lock().unwrap_or_else(|e| e.into_inner());
                 h.keep_on_cancel = true;
@@ -4268,6 +4530,117 @@ mod tests {
         assert_eq!(turns.len(), 2, "dois turnos no mesmo host: {raw}");
         let hid = hosts[0].trim_start_matches("host ");
         assert!(turns.iter().all(|t| t.trim_start_matches("turno ") == hid), "{raw}");
+        o.discard_host(id);
+    }
+
+    /// Host que, depois do primeiro turno, acorda sozinho (como o claude com o
+    /// fim de um comando em segundo plano): `init`, um texto e um `result` sem
+    /// correlação com nenhum pedido. Só `sh`: o caso é o mesmo em qualquer
+    /// sistema, e o laço do vigia não depende de plataforma.
+    #[cfg(unix)]
+    struct HostWake(PathBuf);
+    #[cfg(unix)]
+    impl HostWake {
+        fn new(dir: &Path) -> Self {
+            let script = dir.join("wake.sh");
+            let body = "echo SESSION:host-1; n=0; while read l; do n=$((n+1)); \
+                printf '{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"%s\"]}\\n' \"$l\"; \
+                if [ $n -eq 1 ]; then sleep 0.5; echo '{\"type\":\"system\",\"subtype\":\"init\"}'; \
+                echo 'TEXT:acordei sozinho'; echo '{\"type\":\"result\",\"subtype\":\"success\"}'; fi; done\n";
+            std::fs::write(&script, body).unwrap();
+            Self(script)
+        }
+    }
+    #[cfg(unix)]
+    impl AgentProvider for HostWake {
+        fn id(&self) -> &str {
+            "hostwake"
+        }
+        fn display_name(&self) -> &str {
+            "Host Wake"
+        }
+        fn detect(&self) -> Option<PathBuf> {
+            None
+        }
+        fn login_status(&self) -> LoginStatus {
+            LoginStatus::Unknown
+        }
+        fn login_command(&self) -> CommandSpec {
+            CommandSpec::new("sh")
+        }
+        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+            CommandSpec::new("sh").stdin(prompt).cwd(cwd)
+        }
+        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+            Some(CommandSpec::new("sh").arg(self.0.to_string_lossy().into_owned()).cwd(cwd))
+        }
+        fn host_message(&self, _prompt: &str, id: &str) -> String {
+            id.to_string()
+        }
+        fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
+            if let Some(s) = l.trim().strip_prefix("SESSION:") {
+                return vec![AgentEvent::Session(s.to_string())];
+            }
+            if let Some(t) = l.trim().strip_prefix("TEXT:") {
+                return vec![AgentEvent::Text(t.to_string())];
+            }
+            if l.contains("\"result\"") {
+                vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+            } else {
+                vec![]
+            }
+        }
+        fn host_turn_ended(&self, l: &str) -> bool {
+            l.contains("\"result\"")
+        }
+        fn host_turn_started(&self, l: &str) -> bool {
+            l.contains("\"init\"") || l.starts_with("TEXT:")
+        }
+    }
+
+    /// O bug da conversa 64: a CLI acordou sozinha com a conversa parada, fez o
+    /// trabalho e respondeu, e nada apareceu até o usuário mandar outra
+    /// mensagem. Agora o turno de segundo plano aparece na hora — estado
+    /// "trabalhando", o texto e o fim — e o pedido seguinte ainda usa o host.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn turno_que_a_cli_abre_sozinha_aparece_sem_novo_pedido() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = Orchestrator::new(vec![Arc::new(HostWake::new(dir.path()))]);
+        let mut rx = o.subscribe();
+        let id = o.submit(dir.path(), "hostwake", "um").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+
+        // Sem `reply`: só o que a CLI faz sozinha.
+        let mut viu_running = false;
+        let mut viu_texto = false;
+        let mut fechou = false;
+        let limite = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !fechou {
+            let ev = tokio::time::timeout_at(limite, rx.recv())
+                .await
+                .expect("o turno de segundo plano não apareceu sem um novo pedido")
+                .unwrap();
+            match ev {
+                OrchestratorEvent::Agent { task, event: AgentEvent::Text(t) } if task == id && t == "acordei sozinho" => {
+                    assert!(viu_running, "o texto chegou sem a conversa estar trabalhando");
+                    viu_texto = true;
+                }
+                OrchestratorEvent::StateChanged { task, state: TaskState::Running } if task == id && !viu_texto => {
+                    viu_running = true;
+                }
+                OrchestratorEvent::StateChanged { task, state: TaskState::Completed } if task == id && viu_texto => {
+                    fechou = true;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(o.task(id).unwrap().state, TaskState::Completed);
+
+        // O vigia devolve o leitor: o pedido seguinte roda no mesmo host e
+        // termina com o result dele, não com um resto do turno sozinho.
+        o.reply(id, "dois").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.discard_host(id);
     }
 

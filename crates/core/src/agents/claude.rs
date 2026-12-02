@@ -233,6 +233,15 @@ impl AgentProvider for ClaudeProvider {
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return false };
         v.get("type").and_then(Value::as_str) == Some("result")
     }
+
+    fn host_turn_started(&self, line: &str) -> bool {
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return false };
+        match v.get("type").and_then(Value::as_str) {
+            Some("assistant") | Some("stream_event") => true,
+            Some("system") => v.get("subtype").and_then(Value::as_str) == Some("init"),
+            _ => false,
+        }
+    }
     fn parse_line(&self, line: &str) -> Vec<AgentEvent> {
         self.parser.lock().unwrap_or_else(|e| e.into_inner()).parse(line)
     }
@@ -1267,6 +1276,16 @@ mod tests {
         assert!(p.host_turn_ended(r#"{"type":"result","subtype":"success"}"#));
         assert!(!p.host_turn_ended(r#"{"type":"system","subtype":"init"}"#));
         assert!(!p.host_turn_ended("texto que não é json"));
+        // Linhas reais da conversa 64: a CLI acordou com o fim de um comando
+        // em segundo plano. Só o `init` (e o que vem do modelo) abre turno.
+        assert!(p.host_turn_started(r#"{"type":"system","subtype":"init","cwd":"/x"}"#));
+        assert!(p.host_turn_started(r#"{"type":"assistant","message":{"content":[]}}"#));
+        assert!(p.host_turn_started(r#"{"type":"stream_event","event":{"type":"message_start"}}"#));
+        assert!(!p.host_turn_started(r#"{"type":"system","subtype":"task_notification","task_id":"b1"}"#));
+        assert!(!p.host_turn_started(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#));
+        assert!(!p.host_turn_started(r#"{"type":"command_lifecycle","command_uuid":"c","state":"completed"}"#));
+        assert!(!p.host_turn_started(r#"{"type":"rate_limit_event"}"#));
+        assert!(!p.host_turn_started(r#"{"type":"result","subtype":"success"}"#));
         // CLI 2.1.220: sem `user_message_uuids`, mas o lifecycle devolve o uuid
         // enviado. É o que permite manter o host vivo depois do `result`.
         assert_eq!(p.host_result_message_ids(r#"{"type":"result","uuid":"x","num_turns":1}"#), None);

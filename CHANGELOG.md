@@ -23,6 +23,10 @@ chave nova para o updater. Nenhuma mudança no formato dos dados salvos.
   presente, o Argus liga `WEBKIT_DISABLE_DMABUF_RENDERER=1`, a menos que a
   variável já tenha sido definida. Conferido com uma resposta de cerca de 6.000
   palavras e a janela parada.
+- **O que o agente faz sozinho aparece na hora.** Quando um comando em segundo
+  plano terminava depois da resposta, a CLI acordava, trabalhava e respondia,
+  mas a conversa só mostrava isso no pedido seguinte, horas depois. Agora a
+  conversa volta a "trabalhando", mostra o turno ao vivo e pode ser cancelada.
 - **Pasta de dados no lugar certo** (`argus_core::paths::data_dir()`):
   `%APPDATA%\argus` no Windows, `$XDG_CONFIG_HOME/argus` ou `~/.config/argus` no
   resto. O AppImage tentava gravar no diretório atual, que dentro da imagem é
