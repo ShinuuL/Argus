@@ -554,6 +554,29 @@ struct HostKey {
     workdir: PathBuf,
     session: Option<String>,
     opts: TurnOptions,
+    /// Listas de comandos liberados e negados e o modo de permissão, como
+    /// saíram na linha de comando. A CLI só as lê ao abrir: sem isto, um
+    /// comando liberado com a conversa aberta nunca chegava a ela.
+    perms: Vec<String>,
+}
+
+/// Argumentos de permissão de uma linha de comando: `--allowedTools`,
+/// `--disallowedTools` e `--permission-mode`, cada um com os valores que o
+/// seguem até a próxima opção. O resto (`--resume`, `--add-dir`) fica de fora:
+/// muda entre turnos sem que o processo precise ser trocado.
+fn permission_args(args: &[String]) -> Vec<String> {
+    const FLAGS: [&str; 3] = ["--allowedTools", "--disallowedTools", "--permission-mode"];
+    let mut out = Vec::new();
+    let mut inside = false;
+    for a in args {
+        if a.starts_with("--") {
+            inside = FLAGS.contains(&a.as_str());
+        }
+        if inside {
+            out.push(a.clone());
+        }
+    }
+    out
 }
 
 impl HostKey {
@@ -564,6 +587,7 @@ impl HostKey {
         self.provider == pedido.provider
             && self.workdir == pedido.workdir
             && self.opts == pedido.opts
+            && self.perms == pedido.perms
             && match (&self.session, &pedido.session) {
                 (None, _) => true,
                 (Some(actual), Some(wanted)) => actual == wanted,
@@ -2761,9 +2785,11 @@ impl Orchestrator {
             workdir: workdir.to_path_buf(),
             session: session.map(str::to_string),
             opts: opts.clone(),
+            perms: permission_args(&spec.args),
         };
-        // Modelo, esforço, limites, acesso, cwd ou sessão diferentes: a CLI não
-        // muda isso em um processo vivo. Descarta e abre outro com as novas opções.
+        // Modelo, esforço, limites, acesso, cwd, sessão ou comandos liberados
+        // diferentes: a CLI não muda isso em um processo vivo. Descarta e abre
+        // outro com as novas opções.
         let stale_pid = {
             let hosts = self.inner.hosts.lock().unwrap();
             hosts.get(&id).and_then(|h| {
@@ -4987,6 +5013,39 @@ mod tests {
         o.cancel(id).unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Cancelled);
         assert_eq!(wait_final(&o, id2).await, TaskState::Cancelled);
+    }
+
+    /// Conversa 64: um comando liberado com a conversa aberta nunca chegava à
+    /// CLI, porque o host reaproveitado tinha nascido com a lista antiga.
+    #[test]
+    fn comando_liberado_troca_o_host_mas_resume_e_add_dir_nao() {
+        let linha = |extra: &[&str]| -> Vec<String> {
+            let mut v: Vec<String> = ["-p", "--input-format", "stream-json", "--allowedTools", "Bash(git status:*)", "Edit"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            v.extend(extra.iter().map(|s| s.to_string()));
+            v.extend(["--disallowedTools", "Bash(git push --force:*)", "--permission-mode", "auto"].iter().map(|s| s.to_string()));
+            v
+        };
+        let chave = |args: Vec<String>, session: Option<&str>| HostKey {
+            provider: "claude".into(),
+            workdir: PathBuf::from("/p"),
+            session: session.map(str::to_string),
+            opts: TurnOptions::default(),
+            perms: permission_args(&args),
+        };
+        assert_eq!(
+            permission_args(&linha(&[])),
+            ["--allowedTools", "Bash(git status:*)", "Edit", "--disallowedTools", "Bash(git push --force:*)", "--permission-mode", "auto"]
+        );
+        let aberto = chave(linha(&[]), None);
+        // Turno seguinte: `--resume` e um anexo novo não trocam o processo.
+        let mut seguinte = linha(&[]);
+        seguinte.extend(["--resume", "s1", "--add-dir", "/anexos/64"].iter().map(|s| s.to_string()));
+        assert!(aberto.matches(&chave(seguinte, Some("s1"))));
+        // Um comando liberado entra no meio da lista: o processo é trocado.
+        assert!(!aberto.matches(&chave(linha(&["Bash(pacman -Q:*)"]), Some("s1"))));
     }
 
     #[test]
