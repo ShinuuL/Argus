@@ -27,6 +27,8 @@ export interface Apontado {
   altura: number;
   /** "propriedade → --token", só do que bateu com um token do tema. */
   tokens: string[];
+  /** Caixa do elemento na janela, em px CSS: é o recorte da foto. */
+  caixa: { x: number; y: number; w: number; h: number };
 }
 
 const Z = "2147483646";
@@ -146,6 +148,7 @@ function descrever(el: Element, mapa: Map<string, string[]>): Apontado {
     largura: Math.round(r.width),
     altura: Math.round(r.height),
     tokens: tokensDe(alvo, mapa),
+    caixa: { x: r.left, y: r.top, w: r.width, h: r.height },
   };
 }
 
@@ -165,7 +168,7 @@ export function textoDoApontado(a: Apontado): string {
  * Liga o modo apontar. `onPick` recebe cada elemento clicado; `onEnd`, o fim
  * (Enter, Esc ou o botão da faixa). Devolve a função que desliga na hora.
  */
-export function apontar(opts: { onPick(a: Apontado): void; onEnd(): void }): () => void {
+export function apontar(opts: { onPick(a: Apontado): void | Promise<void>; onEnd(): void }): () => void {
   const mapa = mapaDeTokens();
   let escolhidos = 0;
 
@@ -261,11 +264,24 @@ export function apontar(opts: { onPick(a: Apontado): void; onEnd(): void }): () 
     e.preventDefault();
     e.stopPropagation();
     const sob = document.elementFromPoint(e.clientX, e.clientY);
-    if (!sob || nosso(sob)) return;
-    opts.onPick(descrever(sob, mapa));
+    if (!sob || nosso(sob) || ocupado) return;
+    const a = descrever(sob, mapa);
     escolhidos += 1;
-    atualizarAviso();
+    // O realce e a faixa saem da frente enquanto `onPick` fotografa a janela:
+    // senão o recorte do elemento sairia com a moldura do próprio apontar.
+    ocupado = true;
+    const vis = [caixa, rotulo, faixa].map((n) => [n, n.style.visibility] as const);
+    for (const [n] of vis) n.style.visibility = "hidden";
+    const quadro = () => new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok())));
+    void quadro()
+      .then(() => opts.onPick(a))
+      .finally(() => {
+        ocupado = false;
+        for (const [n, v] of vis) n.style.visibility = v;
+        atualizarAviso();
+      });
   };
+  let ocupado = false;
   const tecla = (e: KeyboardEvent) => {
     if (e.key !== "Escape" && e.key !== "Enter") return;
     e.preventDefault();
@@ -301,4 +317,27 @@ export function apontar(opts: { onPick(a: Apontado): void; onEnd(): void }): () 
   addEventListener("click", clicar, true);
   addEventListener("keydown", tecla, true);
   return desligar;
+}
+
+/**
+ * Recorta da foto da janela (PNG em base64, `window_snapshot`) a caixa do
+ * elemento. A escala sai da própria foto: largura da imagem ÷ largura da
+ * janela em px CSS cobre o zoom do sistema sem perguntar a ninguém.
+ */
+export async function recortar(pngBase64: string, caixa: Apontado["caixa"]): Promise<Blob> {
+  const img = new Image();
+  img.src = `data:image/png;base64,${pngBase64}`;
+  await img.decode();
+  const k = img.naturalWidth / window.innerWidth;
+  const margem = 6;
+  const x = Math.max(0, Math.floor((caixa.x - margem) * k));
+  const y = Math.max(0, Math.floor((caixa.y - margem) * k));
+  const w = Math.min(img.naturalWidth - x, Math.ceil((caixa.w + margem * 2) * k));
+  const h = Math.min(img.naturalHeight - y, Math.ceil((caixa.h + margem * 2) * k));
+  if (w <= 0 || h <= 0) throw new Error("o elemento está fora da janela");
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  c.getContext("2d")!.drawImage(img, x, y, w, h, 0, 0, w, h);
+  return new Promise((ok, falha) => c.toBlob((b) => (b ? ok(b) : falha(new Error("recorte vazio"))), "image/png"));
 }

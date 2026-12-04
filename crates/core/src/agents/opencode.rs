@@ -316,6 +316,9 @@ pub fn parse_json_event(line: &str, model: Option<&str>) -> Vec<AgentEvent> {
         }
         Some("error") => {
             let e = v.get("error");
+            if let Some(msg) = free_limit_message(&v) {
+                return vec![AgentEvent::Result { ok: false, summary: msg, cost: None }];
+            }
             let msg = e
                 .and_then(|e| e.get("message"))
                 .and_then(Value::as_str)
@@ -329,9 +332,52 @@ pub fn parse_json_event(line: &str, model: Option<&str>) -> Vec<AgentEvent> {
     }
 }
 
+/// Limite gratuito do servidor do OpenCode (`provider.free-limit`, 429), em
+/// pt-BR e com o horário que o servidor sugere para tentar de novo.
+///
+/// O `retryAfterMs` não é uma janela de 5 horas: nos logs de 03 e 04/12/2026
+/// ele variou de 6 a 12 horas e sempre apontava para ~00:42 UTC. E não é
+/// promessa: um bloqueio às 09:08 com retorno sugerido para 21:43 já tinha
+/// liberado às 10:00. Por isso a mensagem diz "sugere", não "libera".
+fn free_limit_message(v: &Value) -> Option<String> {
+    let e = v.get("error")?;
+    let tipo = e.get("type").and_then(Value::as_str).unwrap_or("");
+    let corpo = e.pointer("/response/body").and_then(Value::as_str).unwrap_or("");
+    if tipo != "provider.free-limit" && !corpo.contains("FreeUsageLimitError") {
+        return None;
+    }
+    let mut msg = String::from("Limite gratuito do OpenCode atingido (429): o servidor recusou o modelo gratuito.");
+    if let Some(espera) = e.get("retryAfterMs").and_then(Value::as_u64) {
+        let agora_ms = v.get("timestamp").and_then(Value::as_i64).filter(|t| *t > 0).unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+        let quando = chrono::DateTime::from_timestamp_millis(agora_ms + espera as i64).map(|d| d.with_timezone(&chrono::Local));
+        let horas = espera as f64 / 3_600_000.0;
+        if let Some(q) = quando {
+            // Uma casa decimal com vírgula, como o resto da interface.
+            let horas = format!("{horas:.1}").replace('.', ",");
+            msg.push_str(&format!(
+                " O servidor sugere tentar de novo por volta de {} (em {horas} h), mas costuma liberar antes.",
+                q.format("%d/%m às %H:%M")
+            ));
+        }
+    }
+    msg.push_str(" Dá para tentar mais tarde ou trocar de modelo na conversa.");
+    Some(msg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O 429 do limite gratuito vira aviso em pt-BR com o horário sugerido.
+    #[test]
+    fn limite_gratuito_em_portugues_com_horario() {
+        let linha = r#"{"type":"error","timestamp":1796385907729,"sessionID":"ses_x","error":{"type":"provider.free-limit","message":"Free usage limit reached.","status":429,"response":{"body":"{\"type\":\"error\",\"error\":{\"type\":\"FreeUsageLimitError\"}}"},"retryAfterMs":45325000}}"#;
+        let evs = parse_json_event(linha, None);
+        let [AgentEvent::Result { ok: false, summary, .. }] = evs.as_slice() else { panic!("{evs:?}") };
+        assert!(summary.starts_with("Limite gratuito do OpenCode atingido"), "{summary}");
+        assert!(summary.contains("em 12,6 h"), "{summary}");
+        assert!(summary.contains("por volta de"), "{summary}");
+    }
 
     #[test]
     fn task_command_prints_logs_to_the_turn_file() {
@@ -369,7 +415,7 @@ mod tests {
         assert!(matches!(&e[2], AgentEvent::Result { ok: true, summary, .. } if summary == "stop"));
         assert!(matches!(
             parse_json_event(ERR, None).as_slice(),
-            [AgentEvent::Result { ok: false, summary, .. }] if summary == "Free usage limit reached."
+            [AgentEvent::Result { ok: false, summary, .. }] if summary.starts_with("Limite gratuito do OpenCode atingido")
         ));
         assert_eq!(parse_json_event("log solto", None), vec![AgentEvent::Raw("log solto".into())]);
     }

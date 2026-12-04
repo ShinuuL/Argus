@@ -3746,8 +3746,76 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
             }
             crate::audit::log(e);
         }
+        AgentEvent::ToolUse { name, input } => {
+            // Leitura só quando importa (decidido em 04/12/2026): as milhares
+            // de leituras dentro do projeto afogariam a trilha, e edição fica
+            // com a transcrição e o diff. Entra a leitura de arquivo com cara
+            // de credencial ou fora da pasta da conversa.
+            if let Some((caminho, motivo)) = leitura_que_importa(name, input, &task.project, task.workdir.as_deref()) {
+                crate::audit::log(
+                    base("arquivo.lido")
+                        .resource("arquivo", caminho)
+                        .decision(Decision::Allowed)
+                        .result(Outcome::Success)
+                        .detail("ferramenta", name.clone())
+                        .detail("motivo", motivo),
+                );
+            }
+        }
         _ => {}
     }
+}
+
+/// Leitura de arquivo que vale registro: `Some((caminho, motivo))`.
+///
+/// Só a ferramenta de ler (`Read` do claude, `read` do opencode, `read_file`
+/// do gemini). O motivo é "credencial" para nome que costuma guardar segredo
+/// (`.env`, chave, `credentials`, `.ssh`…) e "fora do projeto" para caminho
+/// absoluto fora da pasta da conversa e do worktree. O conteúdo nunca vai.
+fn leitura_que_importa(name: &str, input: &serde_json::Value, project: &Path, workdir: Option<&Path>) -> Option<(String, &'static str)> {
+    if !matches!(name.to_ascii_lowercase().as_str(), "read" | "read_file" | "readfile" | "view") {
+        return None;
+    }
+    let caminho = ["file_path", "filePath", "path", "absolute_path"]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(serde_json::Value::as_str))?
+        .to_string();
+    let baixo = caminho.replace('\\', "/").to_ascii_lowercase();
+    let nome = baixo.rsplit('/').next().unwrap_or(&baixo);
+    let credencial = nome == ".env"
+        || nome.starts_with(".env.")
+        || nome.ends_with(".pem")
+        || nome.ends_with(".key")
+        || nome.ends_with(".p12")
+        || nome.ends_with(".pfx")
+        || nome.ends_with(".keystore")
+        || nome.ends_with(".jks")
+        || nome.starts_with("id_rsa")
+        || nome.starts_with("id_ed25519")
+        || nome.contains("credential")
+        || nome.contains("secret")
+        || nome == "key.properties"
+        || baixo.contains("/.ssh/")
+        || baixo.contains("/.aws/")
+        || baixo.contains("/.gnupg/");
+    if credencial {
+        return Some((caminho, "credencial"));
+    }
+    let p = Path::new(&caminho);
+    if !p.is_absolute() {
+        return None;
+    }
+    let dentro = |raiz: &Path| p.starts_with(raiz);
+    // A pasta raiz (a que contém o projeto) também é casa: o vault de
+    // preferências e os projetos vizinhos são lidos em toda conversa.
+    if dentro(project) || workdir.is_some_and(dentro) || project.parent().is_some_and(dentro) {
+        return None;
+    }
+    // O chat geral lê o disco todo por natureza: lá só a credencial conta.
+    if crate::chat_geral::is(project) {
+        return None;
+    }
+    Some((caminho, "fora do projeto"))
 }
 
 pub fn branch_name(id: TaskId) -> String {
@@ -4095,6 +4163,20 @@ pub fn resolve_program(program: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leitura entra na trilha só quando importa: credencial ou fora da raiz.
+    #[test]
+    fn leitura_que_importa_so_credencial_ou_fora_da_raiz() {
+        let proj = PathBuf::from("/raiz/proj");
+        let r = |p: &str| leitura_que_importa("Read", &serde_json::json!({ "file_path": p }), &proj, None).map(|x| x.1);
+        assert_eq!(r("/raiz/proj/src/main.rs"), None);
+        assert_eq!(r("/raiz/_Argus/Memoria.md"), None);
+        assert_eq!(r("/raiz/proj/.env"), Some("credencial"));
+        assert_eq!(r("/home/u/.ssh/config"), Some("credencial"));
+        assert_eq!(r("/etc/fstab"), Some("fora do projeto"));
+        assert_eq!(r("src/lib.rs"), None);
+        assert!(leitura_que_importa("Edit", &serde_json::json!({ "file_path": "/etc/fstab" }), &proj, None).is_none());
+    }
     use crate::agents::provider::LoginStatus;
     use std::time::Duration;
 

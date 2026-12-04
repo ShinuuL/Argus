@@ -36,7 +36,7 @@ import {
   type ChatAgent,
   type PolishMode,
 } from "./backend";
-import { apontar, textoDoApontado } from "./apontar";
+import { apontar, recortar, textoDoApontado } from "./apontar";
 import { DropZone } from "./DropZone";
 import { atCursor, isSafeRelative, replaceAt, score, type AtToken } from "./mentions";
 import { QueueStrip } from "./QueueStrip";
@@ -324,14 +324,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
    * vai no texto do pedido, com arquivo, linha, componente e tokens do tema.
    */
   const pararApontar = useRef<(() => void) | null>(null);
+  const semFoto = useRef(false);
   useEffect(() => () => pararApontar.current?.(), []);
   const startPointing = () => {
     if (disabled || pararApontar.current) return;
     pararApontar.current = apontar({
-      onPick: (a) => {
+      onPick: async (a) => {
         const store = useChat.getState();
         const n = (store.attachments[key] ?? []).filter((x) => x.pointed).length + 1;
         const text = textoDoApontado(a);
+        // A imagem do elemento vai junto, como anexo comum. Sem ferramenta de
+        // captura no sistema o texto basta: avisa uma vez e segue sem foto.
+        if (!semFoto.current) {
+          try {
+            const png = await api.windowSnapshot();
+            const blob = await recortar(png, a.caixa);
+            addFiles([new File([blob], `tela-${n}.png`, { type: "image/png" })]);
+          } catch (e) {
+            semFoto.current = true;
+            setNotice({ tone: "info", text: `Sem a imagem do elemento: ${errorMessage(e)}. O texto com arquivo e linha vai igual.` });
+          }
+        }
         store.addAttachment(key, {
           id: newId(),
           kind: "text",

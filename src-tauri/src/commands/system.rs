@@ -130,3 +130,75 @@ mod tests {
         assert!(!is_web_url("https://a\nb"));
     }
 }
+
+/// Foto da janela do Argus, em PNG (base64), para o "Apontar na tela" mandar o
+/// recorte do elemento junto do pedido. O recorte é feito na interface, que
+/// sabe onde o elemento está; aqui só sai a janela inteira.
+///
+/// Sem dependência nova: cada sistema usa a ferramenta que já tem.
+/// - Linux/KDE: `spectacle -b -n -a -e` (janela ativa, sem moldura). No
+///   Wayland é o único jeito de uma janela se fotografar sem portal: a posição
+///   global não é conhecida pelo app.
+/// - Linux/X11 sem spectacle: `import` do ImageMagick, pela posição da janela.
+/// - Windows: `CopyFromScreen` do .NET pelo PowerShell, na posição da janela.
+///
+/// A janela é a ativa na hora (o usuário acabou de clicar nela) e não tem
+/// moldura do sistema (`decorations: false`), então a foto é só o WebView.
+#[tauri::command]
+pub async fn window_snapshot(window: tauri::WebviewWindow) -> Result<String, String> {
+    use base64::Engine;
+    let pos = window.outer_position().map_err(err)?;
+    let size = window.outer_size().map_err(err)?;
+    blocking(move || {
+        let dir = std::env::temp_dir().join("argus-snapshot");
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let file = dir.join(format!("janela-{}.png", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let (x, y, w, h) = (pos.x, pos.y, size.width, size.height);
+        let ok = capturar(&file, x, y, w, h)?;
+        if !ok || !file.exists() {
+            return Err("não consegui fotografar a janela".into());
+        }
+        let bytes = std::fs::read(&file).map_err(err)?;
+        let _ = std::fs::remove_file(&file);
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+    })
+    .await
+}
+
+#[cfg(windows)]
+fn capturar(file: &std::path::Path, x: i32, y: i32, w: u32, h: u32) -> Result<bool, String> {
+    use std::os::windows::process::CommandExt;
+    let alvo = file.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap {w}, {h}; \
+         $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen({x}, {y}, 0, 0, $b.Size); \
+         $b.Save('{alvo}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()"
+    );
+    let st = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .status()
+        .map_err(|e| format!("PowerShell não abriu: {e}"))?;
+    Ok(st.success())
+}
+
+#[cfg(not(windows))]
+fn capturar(file: &std::path::Path, x: i32, y: i32, w: u32, h: u32) -> Result<bool, String> {
+    let alvo = file.to_string_lossy().to_string();
+    if argus_core::agents::provider::which_bin("spectacle").is_some() {
+        let st = std::process::Command::new("spectacle")
+            .args(["-b", "-n", "-a", "-e", "-o", &alvo])
+            .status()
+            .map_err(|e| format!("spectacle não abriu: {e}"))?;
+        return Ok(st.success());
+    }
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && argus_core::agents::provider::which_bin("import").is_some() {
+        let st = std::process::Command::new("import")
+            .args(["-window", "root", "-crop", &format!("{w}x{h}+{x}+{y}"), "+repage", &alvo])
+            .status()
+            .map_err(|e| format!("import não abriu: {e}"))?;
+        return Ok(st.success());
+    }
+    Err("para fotografar a janela, instale o spectacle (KDE) ou, no X11, o ImageMagick".into())
+}

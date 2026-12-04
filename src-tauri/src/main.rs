@@ -324,6 +324,7 @@ fn main() {
             memory::memory_set_prefs,
             memory::memory_open_obsidian,
             system::system_confirm,
+            system::window_snapshot,
             system::app_info,
             // ponte de validação
             ponte::ponte_ligada,

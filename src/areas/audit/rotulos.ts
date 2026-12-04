@@ -17,6 +17,8 @@ export const ACTION_LABELS: Record<string, string> = {
   "worktree.descartou": "Alterações descartadas",
   "ferramenta.negada": "Ferramenta negada",
   "comando.executou": "Comando executado",
+  "arquivo.lido": "Arquivo lido (credencial ou fora do projeto)",
+  "auditoria.retencao": "Retenção da trilha",
   "processo.encerrou": "Processo encerrado",
   "servidor.reiniciou": "Servidor reiniciado",
   "permissao.comandos_alterou": "Comandos liberados alterados",

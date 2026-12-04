@@ -611,8 +611,15 @@ usuário clica e o script conta o que foi clicado.
   seletor `aside.pj.side > div.pj-search > button.pj-ibtn`, 20×20 px e
   `--text-2`, `--fs-3`, `--radius`.
 
-- [ ] Recorte da região (imagem do elemento) junto do pedido. Ficou de fora:
-      o WebView não fotografa a própria página sem um comando novo no Rust.
+- [ ] Recorte da região (imagem do elemento) junto do pedido. **2026-12-04:**
+      comando `window_snapshot` (`system.rs`, sem dependência nova): `spectacle
+      -b -n -a -e` no KDE, `import` do ImageMagick no X11, `CopyFromScreen` pelo
+      PowerShell no Windows. O apontar esconde o próprio realce, a interface
+      recorta a caixa do elemento (escala = largura da foto ÷ largura da janela)
+      e o recorte entra como anexo de imagem `tela-N.png`. Sem ferramenta de
+      captura, avisa uma vez e segue só com o texto. Typecheck e `cargo check`
+      passaram; **não foi fotografado na janela** (o spectacle pega a janela
+      ativa, e no teste pela ponte ela seria a conversa real do usuário).
 - [ ] Apontar dentro da aba Prévia (projeto do usuário): o plugin do Vite
       distribuível descrito na seção seguinte; `apontar.ts` e o formato da
       menção são reaproveitados.

@@ -638,6 +638,9 @@ export const systemOpenUrl = (url: string): Promise<void> => invoke("system_open
 
 /** Caixa nativa de confirmação Sim/Não; true = Sim. */
 /** `warn` = ícone de aviso (ações perigosas). */
+/** Foto da janela do Argus em PNG (base64), para o recorte do "Apontar na tela". */
+export const windowSnapshot = (): Promise<string> => invoke("window_snapshot");
+
 export const systemConfirm = (title: string, message: string, warn = false): Promise<boolean> =>
   invoke("system_confirm", { title, message, warn });
 

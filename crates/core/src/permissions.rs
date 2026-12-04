@@ -642,6 +642,32 @@ fn auto_read_tools_for(windows: bool) -> Vec<String> {
     v
 }
 
+/// Consultas do sistema que só leem, para o Planejar: [`AUTO_READ`] (sem o
+/// `find`, cujas formas que apagam e executam só são negadas no Auto) e, fora
+/// do Windows, [`AUTO_READ_LINUX`]. Nada que instale nem que vá à web.
+///
+/// O chat geral roda sempre em Planejar (`chat_geral::effective_access`) e é
+/// justamente para perguntas sobre a máquina: sem isto `lsblk`, `flatpak list`
+/// e `grep /proc/mounts` foram negados em sequência numa conversa real
+/// (04/12/2026).
+pub fn system_read_tools() -> Vec<String> {
+    system_read_tools_for(cfg!(windows))
+}
+
+fn system_read_tools_for(windows: bool) -> Vec<String> {
+    let leitura = || AUTO_READ.iter().filter(|p| !p.starts_with("find:"));
+    let mut v: Vec<String> = Vec::new();
+    if windows {
+        for tool in ["Bash", "PowerShell"] {
+            v.extend(leitura().map(|p| format!("{tool}({p})")));
+        }
+        v.extend(AUTO_READ_POWERSHELL.iter().map(|p| format!("PowerShell({p})")));
+    } else {
+        v.extend(leitura().chain(AUTO_READ_LINUX).map(|p| format!("Bash({p})")));
+    }
+    v
+}
+
 /// Argumentos do claude em Planejar: shell só de leitura (git de leitura e
 /// inspeção) e as ferramentas de escrita negadas.
 pub fn plan_args() -> Vec<String> {
@@ -650,6 +676,7 @@ pub fn plan_args() -> Vec<String> {
         v.extend(GIT_READ.iter().chain(INSPECT).map(|p| format!("{tool}({p})")));
     }
     v.extend(INSPECT_POWERSHELL.iter().map(|p| format!("PowerShell({p})")));
+    v.extend(system_read_tools());
     v.push("--disallowedTools".into());
     v.extend(["Write", "Edit", "MultiEdit", "NotebookEdit"].map(String::from));
     v
@@ -706,6 +733,25 @@ mod tests {
     fn defaults_by_mode() {
         assert_eq!(GitLevels::defaults(WorkMode::Isolated), GitLevels { local: true, remote: false, build: true });
         assert_eq!(GitLevels::defaults(WorkMode::Direct), GitLevels { local: false, remote: false, build: true });
+    }
+
+    /// Consultas do sistema entram no Planejar (chat geral), sem `find`,
+    /// instalação nem web.
+    #[test]
+    fn consultas_do_sistema_em_qualquer_modo() {
+        let linux = system_read_tools_for(false);
+        for ok in ["Bash(lsblk:*)", "Bash(flatpak list:*)", "Bash(findmnt:*)", "Bash(pacman -Q:*)", "Bash(systemctl status:*)"] {
+            assert!(linux.iter().any(|x| x == ok), "{ok}");
+        }
+        for no in ["find:", "install", "WebFetch", "WebSearch", "Bash(*)"] {
+            assert!(!linux.iter().any(|x| x.contains(no)), "{no} não devia estar: {linux:?}");
+        }
+        let win = system_read_tools_for(true);
+        assert!(win.iter().any(|x| x == "PowerShell(Get-Process:*)"));
+        assert!(!win.iter().any(|x| x.contains("systemctl")));
+        let plan = plan_args();
+        let fim = plan.iter().position(|a| a == "--disallowedTools").unwrap();
+        assert!(plan[..fim].iter().any(|a| a == "Bash(lsblk:*)" || a == "PowerShell(Get-Process:*)"));
     }
 
     /// Sem nível nenhum (o padrão de "Direto na pasta"): leitura e inspeção, nada que altere.
