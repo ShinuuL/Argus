@@ -460,6 +460,28 @@ pub fn init_reply(v: &Value) -> Option<InitReply> {
 /// três hooks), por isso a folga é grande.
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// Explica por que `which_bin` não achou a CLI. O instalador nativo deixa um
+/// link em `~/.local/bin/claude`; se a pasta de versões for apagada, o link fica
+/// pendurado e `which_bin` não distingue isso de "CLI nunca instalada".
+fn claude_indisponivel(path: Option<&std::ffi::OsStr>) -> String {
+    let generica = "A CLI claude não está instalada (não foi achada no PATH).".to_string();
+    let Some(path) = path else { return generica };
+    for dir in std::env::split_paths(path) {
+        let link = dir.join("claude");
+        let Ok(meta) = std::fs::symlink_metadata(&link) else { continue };
+        if !meta.file_type().is_symlink() || link.exists() {
+            continue;
+        }
+        let destino = std::fs::read_link(&link).map(|p| p.display().to_string()).unwrap_or_default();
+        return if destino.is_empty() {
+            format!("O link da CLI claude em {} está quebrado. Reinstale a CLI para continuar.", link.display())
+        } else {
+            format!("O link da CLI claude em {} está quebrado: {} não existe. Reinstale a CLI para continuar.", link.display(), destino)
+        };
+    }
+    generica
+}
+
 /// Sobe um `claude -p` que não grava sessão, manda só o pedido de controle
 /// `initialize` (nenhuma mensagem: nenhum modelo é chamado), lê a resposta e
 /// mata o processo. Falhas (CLI que encerra antes, resposta de erro, tempo
@@ -469,8 +491,10 @@ fn probe_models() -> Result<Vec<ModelInfo>, String> {
     use std::process::{Command, Stdio};
     use std::sync::mpsc::RecvTimeoutError;
 
-    let exe = which_bin("claude").ok_or_else(|| "A CLI claude não está instalada (não foi achada no PATH).".to_string())?;
+    let exe = which_bin("claude")
+        .ok_or_else(|| claude_indisponivel(std::env::var_os("PATH").as_deref()))?;
     let mut cmd = Command::new(&exe);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"])
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
@@ -1418,6 +1442,30 @@ mod tests {
         assert_eq!((m[1].value.as_str(), m[1].label.as_str(), m[1].hint.as_str(), m[1].badge.as_str()), ("opus[1m]", "Opus 5", "Best for everyday, complex tasks", "1M"));
         assert_eq!((m[2].value.as_str(), m[2].label.as_str(), m[2].hint.as_str(), m[2].badge.as_str()), ("haiku", "Haiku", "", ""));
         assert_eq!(models_from_initialize(&serde_json::json!({"type":"system","subtype":"init"})), None);
+    }
+
+    /// Link do instalador nativo sem a versão que ele aponta: a mensagem tem
+    /// que dizer que o binário sumiu, não que o PATH está errado.
+    #[cfg(unix)]
+    #[test]
+    fn link_quebrado_tem_mensagem_propria() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("claude");
+        let alvo = dir.path().join("versoes").join("2.1.334");
+        std::os::unix::fs::symlink(&alvo, &link).unwrap();
+        let path = std::ffi::OsString::from(dir.path());
+
+        let msg = claude_indisponivel(Some(&path));
+        assert!(msg.contains("quebrado"), "{msg}");
+        assert!(msg.contains("2.1.334"), "{msg}");
+        assert!(msg.contains("Reinstale"), "{msg}");
+
+        // Com o destino no lugar, não é mais link quebrado: cai na mensagem
+        // de CLI ausente (que é o que `which_bin` diria).
+        std::fs::create_dir_all(dir.path().join("versoes")).unwrap();
+        std::fs::write(&alvo, b"ok").unwrap();
+        assert_eq!(claude_indisponivel(Some(&path)), "A CLI claude não está instalada (não foi achada no PATH).");
+        assert_eq!(claude_indisponivel(None), "A CLI claude não está instalada (não foi achada no PATH).");
     }
 
     /// Consulta real à CLI instalada (só o pedido `initialize`: nenhum modelo é
