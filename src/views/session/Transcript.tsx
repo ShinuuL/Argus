@@ -310,6 +310,12 @@ export function Transcript(props: TranscriptProps) {
   const ref = useRef<HTMLDivElement>(null);
   /** Só acompanha o fim se o usuário não rolou para cima para ler. */
   const stick = useRef(true);
+  /** Última posição vista; só uma subida real desliga o `stick` (ver `onScroll`). */
+  const lastTop = useRef(0);
+  const toBottom = (el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  };
 
   useEffect(() => {
     stick.current = true;
@@ -325,7 +331,7 @@ export function Transcript(props: TranscriptProps) {
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (el && stick.current) toBottom(el);
   }, [entries.length, resetKey, after != null, props.follow]);
 
   /**
@@ -340,7 +346,7 @@ export function Transcript(props: TranscriptProps) {
     const conteudo = el?.firstElementChild;
     if (!el || !conteudo || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      if (stick.current) toBottom(el);
     });
     ro.observe(conteudo);
     return () => ro.disconnect();
@@ -393,7 +399,15 @@ export function Transcript(props: TranscriptProps) {
 
   const onScroll = () => {
     const el = ref.current;
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (el) {
+      // O evento da rolagem automática chega um quadro depois, quando a saída
+      // nova já aumentou a altura: medir só a distância até o fim dava "rolou
+      // para cima" e a tela parava. Desliga só quando a posição subiu de fato.
+      const top = el.scrollTop;
+      if (el.scrollHeight - top - el.clientHeight < 40) stick.current = true;
+      else if (top < lastTop.current - 2) stick.current = false;
+      lastTop.current = top;
+    }
     // O botão é posicionado em coordenadas de viewport: rolou, saiu do lugar.
     if (spot) limparSpot();
   };

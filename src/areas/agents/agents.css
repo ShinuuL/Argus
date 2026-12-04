@@ -49,8 +49,8 @@ button.ag-row:hover { background: color-mix(in srgb, var(--selection) 50%, trans
 .sp {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
-  padding-block: var(--sp-2);
+  gap: var(--space-3);
+  padding-block: var(--space-2);
   min-height: 0;
   overflow: auto;
 }
@@ -59,46 +59,46 @@ button.ag-row:hover { background: color-mix(in srgb, var(--selection) 50%, trans
 .sp-ct {
   display: inline-flex;
   align-items: baseline;
-  gap: var(--sp-2);
+  gap: var(--space-2);
 }
 .sp-sub {
   font-style: normal;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
   font-weight: 400;
-  color: var(--fg-dim);
+  color: var(--text-2);
 }
 .sp-linha {
   display: grid;
   /* ponto · tipo · resumo · selos · estado · motivo · duração */
   grid-template-columns: auto 7rem minmax(6rem, 1fr) auto auto minmax(0, auto) 4.5rem;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--space-2);
   padding-block: 3px;
-  font-size: var(--fs-sm);
-  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-2);
+  border-top: 1px solid var(--border);
 }
 .sp-linha:first-of-type { border-top: 0; }
 .sp-tipo {
-  color: var(--fg-dim);
-  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-size: var(--fs-1);
 }
 .sp-estado {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-1);
   white-space: nowrap;
 }
 .sp-motivo {
-  font-size: var(--fs-xs);
-  color: var(--fg-dim);
+  font-size: var(--fs-1);
+  color: var(--text-2);
 }
 .sp-dur {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-xs);
-  color: var(--fg-dim);
+  font-size: var(--fs-1);
+  color: var(--text-2);
 }
-.sp-grupo + .sp-grupo { margin-top: var(--sp-3); }
+.sp-grupo + .sp-grupo { margin-top: var(--space-3); }
 .sp-grupo-nome {
-  font-size: var(--fs-xs);
-  color: var(--fg-dim);
+  font-size: var(--fs-1);
+  color: var(--text-2);
   padding-block: 2px;
 }

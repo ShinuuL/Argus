@@ -155,6 +155,7 @@ fn main() {
             agents::claude_agents_list,
             agents::task_panel,
             agents::background_tasks,
+            agents::background_all,
             agents::bg_history_days_get,
             agents::bg_history_days_set,
             agents::task_fork,

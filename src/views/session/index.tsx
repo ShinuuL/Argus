@@ -71,6 +71,7 @@ import { UsageRing } from "@/views/chat/UsageRing";
 import { ContextAdvice } from "@/views/chat/ContextAdvice";
 import { chatBriefingMissing, chatBriefingPrompt } from "@/views/chat/backend";
 import { DraftText, liveActivity, Transcript, WorkingLine } from "./Transcript";
+import { StepsBlock } from "./Steps";
 import { LiveThinking } from "./ToolRow";
 import { useTaskEvents } from "./useTaskEvents";
 import { EditorChips } from "./EditorChips";
@@ -1179,6 +1180,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         {!current && !missing && (
           <div className="cv-foot">
             <div className="cv-col">
+              {taskId != null && <StepsBlock taskId={taskId} events={events} busy={busy} />}
               {!closed && <ServerStoppedNotice events={events} project={project} busy={busy} />}
               {notice && !error && (
                 <div className="chat-notice" role="status">

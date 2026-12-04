@@ -534,6 +534,12 @@ impl Painel {
             .unwrap_or_default()
     }
 
+    /// Tudo o que o painel conhece, de todas as conversas e do próprio Argus.
+    /// É o que a área "Segundo plano" lista, sem depender de conversa em foco.
+    pub fn todas(&self) -> Vec<BackgroundTask> {
+        self.conversas.lock().unwrap().values().flat_map(|c| c.tarefas.iter().cloned()).collect()
+    }
+
     /// Uma tarefa qualquer, esteja ela numa conversa ou solta no Argus.
     pub fn tarefa(&self, conversa: Option<u64>, id: &str) -> Option<BackgroundTask> {
         self.conversas.lock().unwrap().get(&Escopo::de(conversa)).and_then(|c| c.tarefa(id).cloned())
@@ -948,6 +954,22 @@ mod tests {
     }
     fn fim(id: &str, ok: bool) -> AgentEvent {
         AgentEvent::SubagentEnd { id: id.into(), ok, result: "pronto".into() }
+    }
+
+    /// A área "Segundo plano" lista tudo sem conversa em foco: as tarefas de
+    /// cada conversa e as do próprio Argus saem juntas.
+    #[test]
+    fn todas_junta_conversas_e_avulsas() {
+        let p = Painel::new();
+        p.turno_comecou(1, T);
+        p.aplicar(1, &start("tA", None), T);
+        p.turno_comecou(2, T);
+        p.aplicar(2, &start("tB", None), T);
+        assert!(p.registrar(BackgroundTask::nova("srv", None, Tipo::Servidor, Origem::Argus, T)));
+
+        let ids: std::collections::HashSet<String> = p.todas().into_iter().map(|t| t.id).collect();
+        assert!(ids.contains("tA") && ids.contains("tB") && ids.contains("srv"));
+        assert_eq!(p.avulsas().len(), 1);
     }
 
     /// O caso que motivou a separação: o turno acaba e o subagente continua.

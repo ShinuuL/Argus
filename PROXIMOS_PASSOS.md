@@ -947,6 +947,8 @@ O limite que sobra é outro, e é honesto: a ponte opera a interface, não o mun
 
 ## Defeitos conhecidos
 
+- [x] (2026-12-04) Variáveis de CSS inexistentes (`--sp-N`, `--fg-dim`, `--fs-xs`, `--fs-sm`, `--border-subtle`, `--danger`, `--mono`) em `agents.css` e `audit.css`: a vista Segundo plano da área Agentes e a Auditoria perdiam recuo, espaçamento e cores. Trocadas pelos tokens de `tokens.css`.
+
 Corrigidos (`[x]` = visto funcionando; `[ ]` = corrigido no código, falta ver):
 
 - [x] As dez áreas abrem e o console fica limpo ao passar por todas (`npm run teste:telas`, pela ponte de validação — foi a primeira vez que isso pôde ser conferido sem alguém clicando).

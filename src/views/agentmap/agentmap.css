@@ -148,3 +148,18 @@
 /* Duas sessões no mesmo arquivo: é o caso que o painel existe para mostrar. */
 .ap-mural-item.conflito { background: var(--warn-bg); color: var(--warn); }
 .ap-mural-item.conflito .ap-mural-nome { color: var(--warn); }
+
+/* Ramos (fork): origens → esta sessão → ramos que nasceram dela. */
+.am-ramos { padding: 8px 16px 4px; border-bottom: 1px solid var(--border); }
+.am-ramos-fila { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding-block: 6px; }
+.am-ramos-passo { display: contents; }
+.am-ramos-seta { color: var(--text-2); flex: none; }
+.am-ramos-filhos { display: flex; flex-direction: column; gap: 6px; }
+.am-ramo {
+  display: flex; flex-direction: column; gap: 3px; flex: none;
+  width: 200px; padding: 6px 10px; text-align: left;
+  background: var(--bg-raised); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-lg); cursor: pointer;
+}
+.am-ramo:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
+.am-ramo.atual { border-color: var(--accent); cursor: default; }

@@ -11,6 +11,7 @@ import {
   isTaskActive,
   totalTokens,
   type OwnedProc,
+  type Task,
   type TaskId,
 } from "@/api";
 import { Icon } from "@/shell/icons";
@@ -123,6 +124,8 @@ export default function AgentMap({ taskId, active }: AgentMapProps) {
         </div>
       )}
 
+      <Ramos task={task} />
+
       <section className="am-canvas" aria-label="Agentes da sessão">
         <div className="am-graph" style={{ width: layout.width, height: layout.height }}>
           <svg className="am-lines" width={layout.width} height={layout.height} aria-hidden="true">
@@ -202,6 +205,69 @@ export default function AgentMap({ taskId, active }: AgentMapProps) {
         <Detail selected={selected} procs={procs ?? []} commands={commands} nameOf={nameOf} />
       </section>
     </div>
+  );
+}
+
+/**
+ * Linhagem de ramos (fork) da sessão: as origens à esquerda, esta no meio e
+ * os ramos que nasceram dela à direita. Some quando a sessão não tem nenhum.
+ *
+ * O vínculo vem de `tasks.fork_of`, gravado por `Orchestrator::fork`; a barra
+ * esquerda já aninhava por ele, mas o mapa mostrava a sessão nova solta, sem
+ * dizer de onde ela saiu (print-5).
+ */
+function Ramos({ task }: { task: Task }) {
+  const tasks = useApp((s) => s.tasks);
+  const openAgentMap = useWorkbench((s) => s.openAgentMap);
+  const { origens, ramos } = useMemo(() => {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const origens: Task[] = [];
+    const vistos = new Set<TaskId>([task.id]);
+    let cur = task.fork_of != null ? byId.get(task.fork_of) : undefined;
+    // Limite e conjunto de vistos: um ciclo no banco não pode travar a tela.
+    while (cur && !vistos.has(cur.id) && origens.length < 4) {
+      origens.unshift(cur);
+      vistos.add(cur.id);
+      cur = cur.fork_of != null ? byId.get(cur.fork_of) : undefined;
+    }
+    const ramos = tasks.filter((t) => t.fork_of === task.id).sort((a, b) => a.id - b.id);
+    return { origens, ramos };
+  }, [tasks, task]);
+
+  if (!origens.length && !ramos.length) return null;
+
+  const no = (t: Task, atual = false) => (
+    <button
+      key={t.id}
+      type="button"
+      className={atual ? "am-ramo atual" : "am-ramo"}
+      title={atual ? "Esta sessão" : `Abrir o mapa de agentes de #${t.id}`}
+      disabled={atual}
+      onClick={() => openAgentMap(t.id)}
+    >
+      <span className="am-node-l1">
+        <span className={`ses-dot ${isTaskActive(t.state) ? "running" : "ok"}`} aria-hidden="true" />
+        <span className="ellipsis am-node-name">{taskTitle(t, 40)}</span>
+      </span>
+      <span className="am-node-l2 ellipsis">#{t.id}{atual ? " · esta sessão" : ""}</span>
+    </button>
+  );
+
+  return (
+    <section className="am-ramos" aria-label="Ramos da sessão">
+      <div className="am-list-h">Ramos (fork)</div>
+      <div className="am-ramos-fila">
+        {origens.map((t) => (
+          <span key={t.id} className="am-ramos-passo">
+            {no(t)}
+            <span className="am-ramos-seta" aria-hidden="true">→</span>
+          </span>
+        ))}
+        {no(task, true)}
+        {ramos.length > 0 && <span className="am-ramos-seta" aria-hidden="true">→</span>}
+        {ramos.length > 0 && <div className="am-ramos-filhos">{ramos.map((t) => no(t))}</div>}
+      </div>
+    </section>
   );
 }
 

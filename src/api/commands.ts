@@ -806,6 +806,8 @@ export const taskPanel = (id: TaskId): Promise<TaskPanel | null> => invoke("task
 
 /** Trabalho que não nasceu de conversa: servidor, rotina, build, sincronização. */
 export const backgroundTasks = (): Promise<BackgroundTask[]> => invoke("background_tasks");
+/** Todo o trabalho em segundo plano: de todas as conversas e do próprio Argus. */
+export const backgroundAll = (): Promise<BackgroundTask[]> => invoke("background_all");
 
 /** Subagentes que a CLI claude conhece, inclusive os embutidos dela. */
 export const claudeAgentsList = (project?: string): Promise<CliAgent[]> =>

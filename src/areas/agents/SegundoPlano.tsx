@@ -22,7 +22,7 @@ import { Card, Chip, StatusDot, type Tone } from "@/ui";
 
 const RECARGA_MS = 2000;
 
-const ESTADO: Record<BackgroundTaskState, { txt: string; tone: Tone }> = {
+export const ESTADO: Record<BackgroundTaskState, { txt: string; tone: Tone }> = {
   created: { txt: "Criado", tone: "info" },
   starting: { txt: "Começando", tone: "info" },
   running: { txt: "Rodando", tone: "info" },
@@ -39,7 +39,7 @@ const ESTADO: Record<BackgroundTaskState, { txt: string; tone: Tone }> = {
   unknown: { txt: "Sem resposta", tone: "warn" },
 };
 
-const TIPO: Record<BackgroundKind, string> = {
+export const TIPO: Record<BackgroundKind, string> = {
   agent_turn: "Turno",
   subagent: "Subagente",
   shell: "Comando",
@@ -49,7 +49,7 @@ const TIPO: Record<BackgroundKind, string> = {
   other: "Outro",
 };
 
-const ORIGEM: Record<BackgroundOrigin, string> = {
+export const ORIGEM: Record<BackgroundOrigin, string> = {
   argus: "Argus",
   agent: "Agente",
   autowork: "Auto-work",
@@ -59,7 +59,7 @@ const ORIGEM: Record<BackgroundOrigin, string> = {
   external: "Externo",
 };
 
-function duracao(t: BackgroundTask, agora: number): string {
+export function duracao(t: BackgroundTask, agora: number): string {
   const ini = t.started_at ?? t.created_at;
   const fim = t.finished_at ?? agora;
   const s = Math.max(0, fim - ini);
@@ -68,14 +68,14 @@ function duracao(t: BackgroundTask, agora: number): string {
   return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
-function nomeProjeto(p: string | null): string {
+export function nomeProjeto(p: string | null): string {
   if (!p) return "Sem projeto";
   const partes = p.replace(/[\\/]+$/, "").split(/[\\/]/);
   return partes[partes.length - 1] || p;
 }
 
 /** Ordena a árvore: raiz primeiro, filhos logo abaixo, cada nível por hora. */
-function emArvore(tarefas: BackgroundTask[]): { t: BackgroundTask; nivel: number }[] {
+export function emArvore(tarefas: BackgroundTask[]): { t: BackgroundTask; nivel: number }[] {
   const porPai = new Map<string | null, BackgroundTask[]>();
   const ids = new Set(tarefas.map((t) => t.id));
   for (const t of tarefas) {
@@ -99,7 +99,7 @@ function emArvore(tarefas: BackgroundTask[]): { t: BackgroundTask; nivel: number
 }
 
 /** Os estados que ainda contam como trabalho em andamento. */
-const ATIVOS = new Set<BackgroundTaskState>([
+export const ATIVOS = new Set<BackgroundTaskState>([
   "created",
   "starting",
   "running",
@@ -112,7 +112,7 @@ function Linha({ t, nivel, agora }: { t: BackgroundTask; nivel: number; agora: n
   const e = ESTADO[t.status];
   const ativo = ATIVOS.has(t.status);
   return (
-    <div className="sp-linha" style={{ paddingLeft: `calc(${nivel} * var(--sp-3))` }}>
+    <div className="sp-linha" style={{ paddingLeft: `calc(${nivel} * var(--space-3))` }}>
       <StatusDot tone={e.tone} title={ativo ? "em andamento" : e.txt} />
       <span className="sp-tipo">{TIPO[t.kind]}</span>
       <span className="sp-resumo ellipsis" title={t.summary || t.id}>

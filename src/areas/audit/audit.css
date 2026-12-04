@@ -124,7 +124,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
-  font-family: var(--mono, ui-monospace, "Cascadia Code", Consolas, monospace);
+  font-family: var(--font-mono);
   font-size: var(--fs-1);
 }
 
@@ -185,7 +185,7 @@
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
-  font-family: var(--mono, ui-monospace, "Cascadia Code", Consolas, monospace);
+  font-family: var(--font-mono);
   font-size: var(--fs-1);
   line-height: 1.5;
   white-space: pre-wrap;
@@ -193,7 +193,7 @@
 }
 
 .ad-hash {
-  font-family: var(--mono, ui-monospace, "Cascadia Code", Consolas, monospace);
+  font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-2);
   overflow-wrap: anywhere;
@@ -211,7 +211,7 @@
 .ad-reg {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
+  gap: var(--space-1);
 }
 .ad-reg-prazos {
   display: inline-flex;
@@ -221,16 +221,16 @@
 .ad-reg-info {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
-  font-size: var(--fs-xs);
-  color: var(--fg-dim);
+  gap: var(--space-1);
+  font-size: var(--fs-1);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 /* O ponto pulsa só enquanto grava: é o único jeito de a faixa dizer "agora"
    sem ocupar mais espaço. Com movimento reduzido ele fica aceso e parado. */
 .ad-reg-dot {
-  fill: var(--danger);
-  color: var(--danger);
+  fill: var(--err);
+  color: var(--err);
   animation: ad-reg-pulso 1.6s ease-in-out infinite;
 }
 @keyframes ad-reg-pulso {
@@ -241,6 +241,6 @@
   .ad-reg-dot { animation: none; }
 }
 .ad-reg-erro {
-  font-size: var(--fs-xs);
-  color: var(--danger);
+  font-size: var(--fs-1);
+  color: var(--err);
 }

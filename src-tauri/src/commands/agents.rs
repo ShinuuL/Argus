@@ -473,6 +473,15 @@ pub async fn background_tasks(
     Ok(ctx.orch.painel().avulsas())
 }
 
+/// Todo o trabalho em segundo plano, de todas as conversas e do Argus: é a
+/// lista da área "Segundo plano", que não depende de conversa em foco.
+#[tauri::command]
+pub async fn background_all(
+    ctx: State<'_, AppCtx>,
+) -> Result<Vec<argus_core::agents::segundo_plano::BackgroundTask>, String> {
+    Ok(ctx.orch.painel().todas())
+}
+
 /// Subagentes que a CLI claude conhece, inclusive os embutidos dela. Serve para
 /// o elenco do Enxame mostrar o que já existe além do que o Argus define.
 #[tauri::command]

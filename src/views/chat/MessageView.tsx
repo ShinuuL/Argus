@@ -332,11 +332,17 @@ export function MessageList({
 }: MessageListProps) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  /** Última posição vista; só uma subida real desliga o `stick` (ver `onScroll`). */
+  const lastTop = useRef(0);
+  const toBottom = (el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  };
   const [dismissedAt, setDismissedAt] = useState(-1);
 
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (el && stick.current) toBottom(el);
   }, [events.length, busy]);
 
   // Texto que cresce no mesmo item e markdown que termina de desenhar depois do
@@ -347,7 +353,7 @@ export function MessageList({
     const el = box.current;
     if (!el || typeof MutationObserver === "undefined") return;
     const mo = new MutationObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      if (stick.current) toBottom(el);
     });
     mo.observe(el, { childList: true, subtree: true, characterData: true });
     return () => mo.disconnect();
@@ -380,7 +386,12 @@ export function MessageList({
       ref={box}
       onScroll={(e) => {
         const el = e.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        // Mesma regra da conversa (`Transcript`): a distância sozinha confunde
+        // a saída nova com uma rolagem para cima.
+        const top = el.scrollTop;
+        if (el.scrollHeight - top - el.clientHeight < 60) stick.current = true;
+        else if (top < lastTop.current - 2) stick.current = false;
+        lastTop.current = top;
       }}
     >
       {!events.length && !needsPrompt && !busy && <div className="chat-empty">{emptyHint ?? "Nenhuma mensagem ainda."}</div>}

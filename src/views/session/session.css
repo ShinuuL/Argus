@@ -554,3 +554,22 @@ button.tl-diff-no:hover, button.tl-diff-no:focus-visible { opacity: 1; color: va
 .ses-bgstrip-label { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .ses-bgstrip-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; min-width: 0; padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); color: var(--text-1); font-size: var(--fs-2); cursor: pointer; }
 .ses-bgstrip-chip:hover { border-color: var(--accent); }
+
+/* Passos do agente (TodoWrite) fixos acima da caixa de composição. */
+.cv-steps { margin-bottom: 6px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised); font-size: var(--fs-2); }
+.cv-steps-h { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; background: transparent; border: 0; color: var(--text); text-align: left; cursor: pointer; }
+.cv-steps-chev { flex: none; color: var(--text-2); transform: rotate(90deg); transition: transform var(--dur-fast) var(--ease-out); }
+.cv-steps.fechado .cv-steps-chev { transform: none; }
+.cv-steps-n { color: var(--text-2); font-variant-numeric: tabular-nums; flex: none; }
+.cv-steps-atual { color: var(--text-2); min-width: 0; flex: 1; }
+.cv-steps-barra { margin-left: auto; flex: none; width: 80px; height: 4px; border-radius: var(--radius-pill); background: var(--bg-control); overflow: hidden; }
+.cv-steps-barra > span { display: block; height: 100%; background: var(--ok); transition: width var(--dur-base) var(--ease-out); }
+.cv-steps-lista { list-style: none; margin: 0; padding: 0 10px 8px 30px; display: flex; flex-direction: column; gap: 3px; max-height: 180px; overflow-y: auto; }
+.cv-step { display: flex; align-items: flex-start; gap: 7px; }
+.cv-step .ic { flex: none; margin-top: 1px; color: var(--text-2); }
+.cv-step > span { flex: 1; min-width: 0; }
+.cv-step > em { flex: none; font-style: normal; font-size: var(--fs-1); color: var(--text-2); }
+.cv-step.completed > span { color: var(--text-2); text-decoration: line-through; }
+.cv-step.completed .ic { color: var(--ok); }
+.cv-step.in_progress > span { font-weight: 600; }
+.cv-step.in_progress .ic, .cv-step.in_progress > em { color: var(--run); }
