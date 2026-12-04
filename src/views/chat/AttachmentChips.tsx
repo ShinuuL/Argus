@@ -17,11 +17,11 @@ export function AttachmentChips({ attachments, onRemove, onRestoreText }: Attach
   return (
     <div className="chat-atts">
       {attachments.map((a) => (
-        <div key={a.id} className={`chat-att ${a.kind}${a.status === "error" ? " err" : ""}`} title={a.error ?? a.path ?? a.name}>
+        <div key={a.id} className={`chat-att ${a.kind}${a.status === "error" ? " err" : ""}`} title={a.error ?? a.path ?? (a.pointed ? a.text : a.name)}>
           {a.previewUrl ? (
             <img src={a.previewUrl} alt="" onClick={() => setZoom(a)} />
           ) : (
-            <span className="chat-att-icon">{a.kind === "pdf" ? "PDF" : a.kind === "text" ? "TXT" : "ARQ"}</span>
+            <span className="chat-att-icon">{a.pointed ? "UI" : a.kind === "pdf" ? "PDF" : a.kind === "text" ? "TXT" : "ARQ"}</span>
           )}
           <span className="chat-att-info">
             <b>{a.name}</b>
@@ -30,7 +30,9 @@ export function AttachmentChips({ attachments, onRemove, onRestoreText }: Attach
                 ? "gravando…"
                 : a.status === "error"
                   ? (a.error ?? "não foi possível anexar")
-                  : `${kindLabel(a.kind)} · ${sizeText(a.size)}${a.path ? "" : " · vai no texto"}`}
+                  : a.pointed
+                    ? "elemento da tela · vai no texto"
+                    : `${kindLabel(a.kind)} · ${sizeText(a.size)}${a.path ? "" : " · vai no texto"}`}
             </small>
           </span>
           {a.pasted && onRestoreText && (

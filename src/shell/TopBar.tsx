@@ -74,6 +74,7 @@ export function TopBar() {
   const area = useLayout((s) => s.area);
   const inspectorOpen = useLayout((s) => s.inspectorOpen);
   const bottomOpen = useLayout((s) => s.bottomOpen);
+  const leftOpen = useLayout((s) => s.leftOpen);
   const root = useApp((s) => s.root);
   const max = useMaximized();
   const layout = useLayout.getState();
@@ -100,6 +101,16 @@ export function TopBar() {
       {/* Fora de Conversas os botões ficam reservados (invisíveis) para a busca não mudar de lugar. */}
       <span className="tb-chat-ctl" style={area === "chat" ? undefined : { visibility: "hidden" }} aria-hidden={area !== "chat"}>
         <>
+          <button
+            className="tb-btn"
+            tabIndex={area === "chat" ? undefined : -1}
+            aria-pressed={leftOpen}
+            title={leftOpen ? "Recolher a lateral de projetos e sessões (Ctrl+B)" : "Expandir a lateral de projetos e sessões (Ctrl+B)"}
+            aria-label="Alternar a lateral"
+            onClick={layout.toggleLeft}
+          >
+            <Icon name="sidebarLeft" size={15} />
+          </button>
           <button
             className="tb-btn"
             tabIndex={area === "chat" ? undefined : -1}

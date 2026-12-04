@@ -21,6 +21,7 @@ import {
   fromFile,
   fromPaste,
   isBigPaste,
+  newId,
   type ChatAttachment,
   type Prepared,
   type SentAttachment,
@@ -35,6 +36,7 @@ import {
   type ChatAgent,
   type PolishMode,
 } from "./backend";
+import { apontar, textoDoApontado } from "./apontar";
 import { DropZone } from "./DropZone";
 import { atCursor, isSafeRelative, replaceAt, score, type AtToken } from "./mentions";
 import { QueueStrip } from "./QueueStrip";
@@ -316,6 +318,37 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     },
     [addPrepared, disabled, taskId, draftId],
   );
+
+  /**
+   * Modo "Apontar na tela": cada elemento clicado vira um anexo "tela N" que
+   * vai no texto do pedido, com arquivo, linha, componente e tokens do tema.
+   */
+  const pararApontar = useRef<(() => void) | null>(null);
+  useEffect(() => () => pararApontar.current?.(), []);
+  const startPointing = () => {
+    if (disabled || pararApontar.current) return;
+    pararApontar.current = apontar({
+      onPick: (a) => {
+        const store = useChat.getState();
+        const n = (store.attachments[key] ?? []).filter((x) => x.pointed).length + 1;
+        const text = textoDoApontado(a);
+        store.addAttachment(key, {
+          id: newId(),
+          kind: "text",
+          name: `tela ${n}${a.comp ? ` · ${a.comp}` : ` · <${a.tag}>`}`,
+          size: text.length,
+          path: null,
+          status: "ready",
+          text,
+          pointed: true,
+        });
+      },
+      onEnd: () => {
+        pararApontar.current = null;
+        input.current?.focus();
+      },
+    });
+  };
 
   const removeAttachment = (att: ChatAttachment) => {
     discard(att);
@@ -810,6 +843,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 >
                   <Icon name="clip" size={15} />
                   <span className="sel-opt-label">Anexar arquivo ou imagem</span>
+                </button>
+                <button
+                  type="button"
+                  className="sel-opt pop-opt"
+                  disabled={disabled}
+                  title="Clique nos elementos da janela do Argus; cada um vai ao pedido com arquivo, linha e tokens do tema"
+                  onClick={() => {
+                    setPlusOpen(false);
+                    startPointing();
+                  }}
+                >
+                  <Icon name="crosshair" size={15} />
+                  <span className="sel-opt-label">Apontar na tela</span>
                 </button>
                 <button
                   type="button"

@@ -568,13 +568,13 @@ usuário clica e o script conta o que foi clicado.
 
 **Desenho:**
 
-- [ ] Modo "apontar" (um botão na caixa de composição, ao lado de anexar e de
+- [x] Modo "apontar" (um botão na caixa de composição, ao lado de anexar e de
       `@`): liga um overlay que realça o elemento sob o cursor e congela o
       clique.
-- [ ] O clique vira uma **menção tipada** no pedido, do mesmo jeito que `@`
+- [x] O clique vira uma **menção tipada** no pedido, do mesmo jeito que `@`
       vira menção de arquivo hoje — não um texto solto. Algo como
       `@tela:src/areas/git/index.tsx:idleCols`.
-- [ ] De elemento para código, em React 18, pelo fiber: `_debugSource` dá
+- [x] De elemento para código, em React 18, pelo fiber: `_debugSource` dá
       arquivo, linha e coluna, e o `_debugOwner` dá o componente que o criou.
       **Isto funciona porque estamos no React 18.3 com `@vitejs/plugin-react`**
       — o `_debugSource` foi removido no React 19, então ou isto fica preso à
@@ -584,8 +584,40 @@ usuário clica e o script conta o que foi clicado.
       os tokens de tema efetivos no elemento (que é o que o agente precisa para
       não inventar hex, já que `tokens.css` manda em tudo) e um recorte da
       região.
-- [ ] Selecionar **vários** antes de enviar, porque "mude estes três chips"
+- [x] Selecionar **vários** antes de enviar, porque "mude estes três chips"
       é um pedido só e hoje viram três.
+
+**Feito em 2026-12-04, alvo: a janela do Argus.**
+
+- Decisão sobre o fiber: **nem fiber, nem React preso à 18.** Um plugin de
+  Babel em `vite.config.ts` (`argusSrc`, sem dependência nova: o Babel já vem
+  com `@vitejs/plugin-react`) grava em cada elemento HTML de `src/` os
+  atributos `data-argus-src="arquivo:linha:coluna"` e `data-argus-comp`
+  (o componente que o escreveu). Vale em desenvolvimento e no app instalado,
+  e continua valendo no React 19.
+- `src/views/chat/apontar.ts`: realça o elemento sob o cursor com o rótulo
+  componente · arquivo, engole o clique na fase de captura e devolve a
+  descrição. Enter, Esc ou "Concluir" na faixa do topo terminam; cada clique
+  soma um elemento.
+- Menção: cada elemento vira um anexo "tela N · Componente" na caixa (chip
+  "UI", removível) e vai no texto do pedido como "Elemento apontado na janela
+  do Argus", com componente, arquivo e linha, tag e texto visível, seletor
+  curto, tamanho e os **tokens do tema** que batem com cor de texto, fundo,
+  borda, fonte e raio (lidos das regras `:root`/tema das folhas de estilo).
+  Entrada: menu "+" da caixa › "Apontar na tela".
+- Conferido na janela de desenvolvimento pela ponte (banco separado): 320
+  elementos com endereço; apontar o botão "Atualizar projetos" não o acionou
+  e gerou `tela 1 · ProjectsView` com `src/views/projects/index.tsx:461:13`,
+  seletor `aside.pj.side > div.pj-search > button.pj-ibtn`, 20×20 px e
+  `--text-2`, `--fs-3`, `--radius`.
+
+- [ ] Recorte da região (imagem do elemento) junto do pedido. Ficou de fora:
+      o WebView não fotografa a própria página sem um comando novo no Rust.
+- [ ] Apontar dentro da aba Prévia (projeto do usuário): o plugin do Vite
+      distribuível descrito na seção seguinte; `apontar.ts` e o formato da
+      menção são reaproveitados.
+- [ ] Conferir com o mouse de verdade no app instalado (a ponte disparou
+      eventos sintéticos).
 
 **Vale para dois alvos diferentes, e isso é o ponto:** a própria janela do
 Argus (que é React e tem a ponte) e o **projeto do usuário** rodando no

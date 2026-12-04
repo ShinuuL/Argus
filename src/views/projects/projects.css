@@ -100,3 +100,15 @@
 .pj-foot-btn.ghost { margin-left: auto; }
 .pj-foot-btn.ghost { border-color: transparent; }
 .pj-foot-btn.ghost:hover { border-color: var(--border-strong); }
+
+/* Sessão trabalhando: a esteira de `.cv-belt` (session.css) em miniatura no
+   lugar do ponto, e o título um tom acima. Movimento reduzido: traço parado
+   com a opacidade respirando, como na conversa. */
+.pj-session.working { color: var(--text); }
+.pj-belt { display: inline-flex; flex: none; width: 16px; justify-content: center; line-height: 0; }
+.pj-belt path { fill: none; stroke: var(--run); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 26; animation: cv-belt 2.4s ease-in-out infinite; }
+.pj-belt path:nth-child(2) { animation-delay: 1.2s; }
+@media (prefers-reduced-motion: reduce) {
+  .pj-belt path { animation: cv-belt-fade 2s ease-in-out infinite !important; stroke-dashoffset: 0 !important; transform: none !important; }
+  .pj-belt path:nth-child(2) { display: none; }
+}

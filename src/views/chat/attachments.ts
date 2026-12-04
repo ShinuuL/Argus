@@ -28,6 +28,8 @@ export interface ChatAttachment {
   pasted?: boolean;
   /** URL da miniatura (imagens). */
   previewUrl?: string;
+  /** Elemento apontado na janela do Argus (`apontar.ts`): o texto é a descrição dele. */
+  pointed?: boolean;
 }
 
 /** Anexo já enviado, como aparece na mensagem. */
@@ -103,7 +105,7 @@ async function toPng(file: File): Promise<Blob> {
 }
 
 let seq = 0;
-const newId = () => `a${Date.now().toString(36)}${(seq++).toString(36)}`;
+export const newId = () => `a${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 let prints = 0;
 let pastes = 0;
@@ -203,7 +205,11 @@ export function buildPrompt(text: string, attachments: ChatAttachment[]): string
   const inline = ready.filter((a) => !a.path && a.text !== undefined);
   const byPath = ready.filter((a) => a.path);
   let out = text.trim();
-  for (const a of inline) out += `\n\nConteúdo de ${a.name}:\n\`\`\`\n${a.text}\n\`\`\``;
+  for (const a of inline) {
+    out += a.pointed
+      ? `\n\nElemento apontado na janela do Argus (${a.name}):\n${a.text}`
+      : `\n\nConteúdo de ${a.name}:\n\`\`\`\n${a.text}\n\`\`\``;
+  }
   if (byPath.length) {
     out += `\n\n${PATHS_HEADER}\n` + byPath.map((a) => `- ${a.path} (${kindLabel(a.kind)})`).join("\n");
   }

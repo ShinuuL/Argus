@@ -38,6 +38,7 @@ const DOT_TONE: Record<AgentStateKind, "ok" | "warn" | "bad" | "info" | undefine
   idle: undefined,
 };
 import { devServerMenuItems, ProjectServerButton } from "@/views/servers/devservers";
+import "@/views/session/session.css";
 import "./projects.css";
 
 
@@ -139,6 +140,7 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, b
   const open = () => (picking ? onToggle(task.id) : useWorkbench.getState().openSession(task.id));
   const { kind } = variantOf(task.state);
   const closed = kind === "Applied" || kind === "Discarded";
+  const estado = agentStateOf(task.state, denied);
   const cls = [
     "pj-session",
     current && "sel",
@@ -148,6 +150,7 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, b
     picking && picked && "picked",
     task.archived && "archived",
     depth > 0 && "branch",
+    estado === "working" && "working",
   ]
     .filter(Boolean)
     .join(" ");
@@ -190,7 +193,18 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, b
            cada linha começa numa coluna diferente e a lista vira serrote. */
         <span className="pj-caret empty" aria-hidden="true" />
       )}
-      <StatusDot tone={DOT_TONE[agentStateOf(task.state, denied)]} title={agentStateLabel(agentStateOf(task.state, denied))} />
+      {estado === "working" ? (
+        /* A mesma esteira da conversa (`WorkingLine`), em miniatura: a sessão
+           que trabalha se mexe na lateral, as outras ficam no ponto parado. */
+        <span className="pj-belt" role="img" aria-label={agentStateLabel(estado)} title={agentStateLabel(estado)}>
+          <svg viewBox="0 0 26 18" width="16" height="11" fill="none" aria-hidden="true">
+            <path d="M2 13l4-6 4 4 4-7 4 5" />
+            <path d="M2 13l4-6 4 4 4-7 4 5" />
+          </svg>
+        </span>
+      ) : (
+        <StatusDot tone={DOT_TONE[estado]} title={agentStateLabel(estado)} />
+      )}
       <span className="pj-session-title ellipsis">{taskTitle(task)}</span>
       {/* A etiqueta "ramo" só aparece solta: aninhada, o recuo já diz isso. */}
       {task.fork_of != null && depth === 0 && (
