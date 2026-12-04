@@ -2333,7 +2333,8 @@ VIEWS.autowork = (_r, top, view) => {
       box.replaceChildren(errorBox(S.aw.error, loadAutowork));
       return;
     }
-    const projects = S.projects.map((p) => ({ name: p.name, path: p.path }));
+    // Chat geral é somente leitura: não tem auto-work.
+    const projects = S.projects.filter((p) => !p.chat_geral).map((p) => ({ name: p.name, path: p.path }));
     for (const run of Object.values(S.aw.runs)) {
       if (!projects.some((p) => pathKey(p.path) === pathKey(run.project))) projects.push({ name: baseName(run.project), path: run.project });
     }

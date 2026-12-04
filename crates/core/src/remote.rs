@@ -492,9 +492,19 @@ async fn create_task(State(st): State<AppState>, Json(b): Json<NewTask>) -> Resp
         return err(StatusCode::BAD_REQUEST, "pedido vazio");
     }
     // Só projetos que a IDE já conhece: o celular não escolhe pastas do computador.
+    // O chat geral é a exceção: a pasta é do próprio Argus, e o orquestrador força
+    // o acesso somente leitura nela (`chat_geral::effective_access`).
     let wanted = path_key(std::path::Path::new(&b.project));
-    let Some(p) = known_projects(&st).into_iter().find(|k| path_key(k) == wanted) else {
-        return err(StatusCode::BAD_REQUEST, "projeto desconhecido");
+    let p = if crate::chat_geral::is(std::path::Path::new(&b.project)) {
+        match crate::chat_geral::ensure() {
+            Ok(d) => d,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &format!("não foi possível criar a pasta do chat geral: {e}")),
+        }
+    } else {
+        let Some(p) = known_projects(&st).into_iter().find(|k| path_key(k) == wanted) else {
+            return err(StatusCode::BAD_REQUEST, "projeto desconhecido");
+        };
+        p
     };
     if !p.is_dir() {
         return err(StatusCode::BAD_REQUEST, "projeto inexistente");
@@ -728,16 +738,20 @@ async fn mcp(State(st): State<AppState>, body: String) -> Response {
     }
 }
 
-/// Projetos conhecidos: `[{ "name", "path" }]`, por nome.
+/// Projetos conhecidos: `[{ "name", "path" }]`, por nome, com o chat geral na
+/// frente (`"chat_geral": true`): conversa fora de projeto, somente leitura.
 async fn projects(State(st): State<AppState>) -> Response {
+    let chat = crate::chat_geral::dir();
     let mut v: Vec<Value> = known_projects(&st)
         .into_iter()
+        .filter(|p| !crate::chat_geral::is(p))
         .map(|p| {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
             json!({ "name": name, "path": p })
         })
         .collect();
     v.sort_by_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
+    v.insert(0, json!({ "name": "Chat geral", "path": chat, "chat_geral": true }));
     Json(v).into_response()
 }
 
@@ -1485,6 +1499,9 @@ mod tests {
 
         let r = http(port, get("/api/projects", &auth)).await;
         assert!(r.starts_with("HTTP/1.1 200") && r.contains(r#""name":"alfa""#), "{r}");
+        // O chat geral vem primeiro, marcado, para o celular abrir conversa fora de projeto.
+        let corpo = &r[r.find("\r\n\r\n").unwrap() + 4..];
+        assert!(corpo.starts_with(r#"[{"chat_geral":true,"name":"Chat geral""#), "{corpo}");
         let r = http(port, get("/api/providers", &auth)).await;
         assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("[]"), "{r}");
         let r = http(port, get("/api/pricing", &auth)).await;
