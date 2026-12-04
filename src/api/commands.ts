@@ -19,6 +19,7 @@ import type {
   AuditExportResult,
   AuditFacets,
   AuditFilter,
+  AuditAnchor,
   AuditIntegrity,
   AuditPage,
   AuditRecording,
@@ -767,6 +768,11 @@ export const auditFacets = (): Promise<AuditFacets> => invoke("audit_facets");
 
 /** Refaz a cadeia de hash do começo ao fim. */
 export const auditVerify = (): Promise<AuditIntegrity> => invoke("audit_verify");
+/** Prazo de retenção da trilha em dias; 0 guarda tudo. */
+export const auditRetentionGet = (): Promise<number> => invoke("audit_retention_get");
+export const auditRetentionSet = (days: number): Promise<number> => invoke("audit_retention_set", { days });
+/** Âncora da última retenção; null se nunca houve. */
+export const auditAnchor = (): Promise<AuditAnchor | null> => invoke("audit_anchor");
 
 /** Exporta o que casa com o filtro no arquivo que o usuário escolher. */
 export const auditExport = (filter: AuditFilter, format: "jsonl" | "csv"): Promise<AuditExportResult> =>

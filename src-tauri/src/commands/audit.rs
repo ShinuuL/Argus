@@ -1,8 +1,8 @@
 //! Auditoria: leitura, verificação de integridade e exportação da trilha.
 //!
-//! Só lê. Não existe comando de editar nem de apagar evento — a retenção do
-//! 7.5 é `Trail::prune`, que não está exposto aqui de propósito: a interface
-//! comum não oferece exclusão.
+//! Só lê. Não existe comando de editar nem de apagar evento. A retenção do 7.5
+//! (`Trail::retain`) roda sozinha na abertura do app, pelo prazo escolhido em
+//! Configurações, e sempre grava em arquivo antes de cortar.
 use super::{blocking, err};
 use argus_core::audit::{self, Facets, Filter, Integrity, Page};
 use serde::Serialize;
@@ -163,4 +163,28 @@ pub async fn audit_record_reveal() -> Result<std::path::PathBuf, String> {
     })
     .await?;
     Ok(pasta)
+}
+
+/// Prazo de retenção da trilha, em dias; `0` guarda tudo.
+#[tauri::command]
+pub async fn audit_retention_get(ctx: tauri::State<'_, crate::state::AppCtx>) -> Result<i64, String> {
+    Ok(ctx.orch.db().and_then(|db| audit::retencao_dias(&db)).unwrap_or(0))
+}
+
+/// Grava o prazo (dias; `0` guarda tudo). Vale na próxima abertura do app, que
+/// é quando a retenção roda.
+#[tauri::command]
+pub async fn audit_retention_set(ctx: tauri::State<'_, crate::state::AppCtx>, days: i64) -> Result<i64, String> {
+    if !(0..=audit::RETENCAO_MAX).contains(&days) {
+        return Err(format!("Escolha de 0 a {} dias.", audit::RETENCAO_MAX));
+    }
+    let Some(db) = ctx.orch.db() else { return Err("Sem banco de dados.".into()) };
+    db.set_setting(audit::RETENCAO_KEY, Some(&days.to_string())).map_err(err)?;
+    Ok(days)
+}
+
+/// Onde a cadeia recomeça depois da última retenção (`None` = nunca houve).
+#[tauri::command]
+pub async fn audit_anchor() -> Result<Option<audit::Anchor>, String> {
+    blocking(|| trilha()?.anchor().map_err(err)).await
 }

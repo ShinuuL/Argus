@@ -467,6 +467,19 @@ async fn reply(State(st): State<AppState>, Path(id): Path<TaskId>, Json(b): Json
     if b.message.trim().is_empty() {
         return err(StatusCode::BAD_REQUEST, "mensagem vazia");
     }
+    // Turno rodando: a mensagem entra no turno vivo, como o Enter do desktop
+    // (`Orchestrator::steer`). Provedor que não aceita responde 409, e o
+    // celular mostra o motivo em vez de enfileirar em silêncio.
+    if st.orch.task(id).is_some_and(|t| t.state.is_active()) {
+        return match st.orch.steer(id, &b.message).await {
+            Ok(true) => StatusCode::ACCEPTED.into_response(),
+            Ok(false) => err(
+                StatusCode::CONFLICT,
+                "o agente desta conversa não recebe mensagem no meio do turno: espere ele terminar ou pare o turno",
+            ),
+            Err(e) => orch_err(e),
+        };
+    }
     match st.orch.reply(id, &b.message) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(e) => orch_err(e),

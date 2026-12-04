@@ -36,8 +36,18 @@ interface Grupo {
   ativos: number;
 }
 
-function passa(t: BackgroundTask, filtro: Filtro, origem: BackgroundOrigin | "todas"): boolean {
+/** Janela por última atividade; `0` = sem limite. Em segundos. */
+const PERIODOS: { value: number; label: string }[] = [
+  { value: 0, label: "Qualquer período" },
+  { value: 3600, label: "Última hora" },
+  { value: 86_400, label: "Últimas 24 h" },
+  { value: 7 * 86_400, label: "Últimos 7 dias" },
+];
+
+function passa(t: BackgroundTask, filtro: Filtro, origem: BackgroundOrigin | "todas", desde: number): boolean {
   if (origem !== "todas" && t.origin !== origem) return false;
+  // O que ainda roda entra sempre: "começou há muito" não é motivo de sumir.
+  if (desde > 0 && !ATIVOS.has(t.status) && t.updated_at < desde) return false;
   if (filtro === "ativos") return ATIVOS.has(t.status);
   if (filtro === "encerrados") return !ATIVOS.has(t.status);
   return true;
@@ -49,6 +59,7 @@ export default function BackgroundArea() {
   const [agora, setAgora] = useState(() => Math.floor(Date.now() / 1000));
   const [filtro, setFiltro] = useState<Filtro>("ativos");
   const [origem, setOrigem] = useState<BackgroundOrigin | "todas">("todas");
+  const [periodo, setPeriodo] = useState(0);
   const conversas = useApp((s) => s.tasks);
   const openSession = useWorkbench((s) => s.openSession);
 
@@ -79,6 +90,7 @@ export default function BackgroundArea() {
   }, [tarefas]);
 
   const grupos = useMemo<Grupo[]>(() => {
+    const desde = periodo > 0 ? agora - periodo : 0;
     const porConversa = new Map<number, BackgroundTask[]>();
     const porProjeto = new Map<string, BackgroundTask[]>();
     for (const t of tarefas ?? []) {
@@ -97,7 +109,7 @@ export default function BackgroundArea() {
     for (const [conv, lista] of porConversa) {
       // A árvore é montada com a conversa inteira e só depois filtrada: um
       // subagente ativo sob um turno encerrado continua com o recuo certo.
-      const arvore = emArvore(lista).filter(({ t }) => passa(t, filtro, origem));
+      const arvore = emArvore(lista).filter(({ t }) => passa(t, filtro, origem, desde));
       if (!arvore.length) continue;
       const task = conversas.find((c) => c.id === conv);
       out.push({
@@ -110,7 +122,7 @@ export default function BackgroundArea() {
     }
     for (const [projeto, lista] of porProjeto) {
       const vis = lista
-        .filter((t) => passa(t, filtro, origem))
+        .filter((t) => passa(t, filtro, origem, desde))
         .sort((a, b) => b.updated_at - a.updated_at)
         .map((t) => ({ t, nivel: 0 }));
       if (!vis.length) continue;
@@ -125,7 +137,7 @@ export default function BackgroundArea() {
     // Quem tem trabalho andando vem primeiro; depois, o mais recente.
     const recente = (g: Grupo) => Math.max(...g.linhas.map((l) => l.t.updated_at));
     return out.sort((a, b) => b.ativos - a.ativos || recente(b) - recente(a));
-  }, [tarefas, conversas, filtro, origem]);
+  }, [tarefas, conversas, filtro, origem, periodo, agora]);
 
   const totalAtivos = (tarefas ?? []).filter((t) => ATIVOS.has(t.status)).length;
 
@@ -155,6 +167,13 @@ export default function BackgroundArea() {
                 {origens.map((o) => (
                   <option key={o} value={o}>
                     {ORIGEM[o]}
+                  </option>
+                ))}
+              </select>
+              <select className="bg-origem" value={periodo} onChange={(e) => setPeriodo(Number(e.target.value))} aria-label="Período">
+                {PERIODOS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
                   </option>
                 ))}
               </select>

@@ -1108,6 +1108,17 @@ export interface AuditFacets {
 }
 
 /** Resultado da verificação da cadeia de hash. */
+/** Onde a cadeia recomeça depois da última retenção. */
+export interface AuditAnchor {
+  seq: number;
+  prev_hash: string;
+  cut_at: number;
+  /** Total já removido por retenções. */
+  removed: number;
+  /** Arquivo JSONL da última retenção. */
+  archive: string;
+}
+
 export interface AuditIntegrity {
   checked: number;
   /** `seq` do primeiro evento que não bate; null = íntegra. */

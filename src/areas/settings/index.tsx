@@ -4,7 +4,7 @@
  * Permissões como tabela de ações. Reaproveita as views antigas e as APIs existentes.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, errorMessage, samePath, type AutostartInfo, type Path } from "@/api";
+import { api, errorMessage, formatIntPt, samePath, type AuditAnchor, type AutostartInfo, type Path } from "@/api";
 import { CODE_FONTS, THEMES, UI_SCALES, useApp, useTheme, useWorkbench } from "@/store";
 import { Seg } from "@/ui/components";
 import { Chip, SideHeading, SideItem, SideList, type Tone, AreaStatus } from "@/ui";
@@ -33,6 +33,7 @@ type Page =
   | "subagentes"
   | "contexto"
   | "segundoplano"
+  | "auditoria"
   | "pedido"
   | "memoria"
   | "permissoes"
@@ -70,6 +71,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
       { id: "subagentes", label: "Subagentes", keywords: "agentes skills frontmatter AGENTS.md claude agents arquivo" },
       { id: "contexto", label: "Contexto", keywords: "compactar compact tokens janela resumo economia" },
       { id: "segundoplano", label: "Segundo plano", keywords: "tarefas historico retencao servidor rotina build sincronizacao subagente limpeza" },
+      { id: "auditoria", label: "Auditoria", keywords: "trilha retencao prazo apagar exportar arquivo cadeia hash" },
       {
         id: "pedido",
         label: "Melhorar pedido",
@@ -337,6 +339,55 @@ function BackgroundPage() {
           ))}
           {dias != null && !BG_HISTORY_OPTIONS.some((o) => o.value === dias) && <span className="small">Atual: {dias} dia(s)</span>}
         </div>
+      </div>
+    </PageBody>
+  );
+}
+
+const AUDIT_RETENTION_OPTIONS: { value: number; label: string; hint: string }[] = [
+  { value: 0, label: "Guardar tudo (padrão)", hint: "Nada sai da trilha. O banco cresce sem teto." },
+  { value: 90, label: "90 dias", hint: "Três meses à mão; o resto vai para arquivo." },
+  { value: 180, label: "180 dias", hint: "Meio ano." },
+  { value: 365, label: "1 ano", hint: "Um ano inteiro de ações na tela de Auditoria." },
+];
+
+function AuditPage() {
+  const [dias, setDias] = useState<number | null>(null);
+  const [ancora, setAncora] = useState<AuditAnchor | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    api.auditRetentionGet().then(setDias, (e) => setErr(errorMessage(e)));
+    api.auditAnchor().then(setAncora, () => undefined);
+  }, []);
+  const choose = (v: number) => {
+    setDias(v);
+    api.auditRetentionSet(v).catch((e) => setErr(errorMessage(e)));
+  };
+  return (
+    <PageBody
+      title="Auditoria"
+      lead="A trilha guarda as ações do Argus, dos agentes e do celular. Com um prazo, o que passou dele sai da trilha ao abrir o Argus, mas antes é gravado num arquivo JSONL na pasta auditoria, ao lado do banco. A verificação da cadeia continua valendo: ela recomeça do primeiro evento que ficou, e o arquivo termina no hash por onde ela recomeça."
+    >
+      {err && <div className="err" role="alert">{err}</div>}
+      <div className="ui-card sa-card sa-group">
+        <p className="sa-group-h">Manter na trilha por</p>
+        <div className="set-radio wide" role="radiogroup" aria-label="Manter na trilha por">
+          {AUDIT_RETENTION_OPTIONS.map((o) => (
+            <label key={o.value} className="set-radio-it">
+              <input type="radio" name="auditretention" checked={dias === o.value} disabled={dias == null} onChange={() => choose(o.value)} />
+              <span>
+                {o.label}
+                <span className="small"> — {o.hint}</span>
+              </span>
+            </label>
+          ))}
+          {dias != null && !AUDIT_RETENTION_OPTIONS.some((o) => o.value === dias) && <span className="small">Atual: {dias} dia(s)</span>}
+        </div>
+        {ancora && (
+          <p className="small">
+            Já saíram {formatIntPt(ancora.removed)} eventos por retenção. A trilha recomeça no evento {formatIntPt(ancora.seq)}; o último arquivo é {ancora.archive}.
+          </p>
+        )}
       </div>
     </PageBody>
   );
@@ -619,6 +670,7 @@ export default function SettingsArea() {
           {page === "subagentes" && <AgentDefsPage />}
           {page === "contexto" && <ContextPage />}
           {page === "segundoplano" && <BackgroundPage />}
+          {page === "auditoria" && <AuditPage />}
           {page === "pedido" && <PolishPage />}
           {page === "memoria" && <MemoryPage />}
           {page === "mcp" && <McpPage />}

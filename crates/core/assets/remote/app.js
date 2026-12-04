@@ -1896,13 +1896,17 @@ VIEWS.chat = (r, top, view, foot) => {
     closedNote.hidden = !closed;
     form.hidden = !closed && (!t || failed);
     if (closed) closedNote.replaceChildren(icon("lock", 16), h("span", { text: "Sessão encerrada (" + stateInfo(t.state).label.toLowerCase() + "): não aceita novas mensagens." }));
-    input.disabled = active || sending;
-    input.placeholder = active ? "O agente está trabalhando…" : "Escreva para o agente…";
-    send.className = "send" + (active ? " stop" : "");
-    send.setAttribute("aria-label", active ? "Parar" : "Enviar");
-    send.title = active ? "Parar o turno" : "Enviar";
-    send.dataset.mode = active ? "stop" : "send";
-    send.replaceChildren(active ? icon("stop", 20, null, true) : icon("send", 22), h("span", { class: "send-label", text: active ? "Parar" : "Enviar" }));
+    // Com o turno rodando, texto na caixa entrega a mensagem ao turno (como o
+    // Enter do desktop); caixa vazia deixa o botão como Parar.
+    const steer = active && !!input.value.trim();
+    const stop = active && !steer;
+    input.disabled = sending;
+    input.placeholder = active ? "O agente está trabalhando: escreva para entregar no meio do turno" : "Escreva para o agente…";
+    send.className = "send" + (stop ? " stop" : "");
+    send.setAttribute("aria-label", stop ? "Parar" : "Enviar");
+    send.title = stop ? "Parar o turno" : steer ? "Entregar ao turno em andamento" : "Enviar";
+    send.dataset.mode = stop ? "stop" : "send";
+    send.replaceChildren(stop ? icon("stop", 20, null, true) : icon("send", 22), h("span", { class: "send-label", text: stop ? "Parar" : "Enviar" }));
     send.disabled = sending || (!active && (atts.busy || (!input.value.trim() && !atts.count)));
   }
 
@@ -1911,10 +1915,17 @@ VIEWS.chat = (r, top, view, foot) => {
     const t = taskById(id);
     if (!t || sending) return;
     const active = isActive(variant(t.state).kind);
+    const steer = active && !!input.value.trim();
     sending = true;
     paintComposer();
     try {
-      if (active) {
+      if (steer) {
+        await post("/api/tasks/" + id + "/reply", { message: input.value.trim() });
+        input.value = "";
+        saveKey("argus.rascunho." + id, "");
+        grow();
+        toast("Entregue ao turno em andamento.");
+      } else if (active) {
         await post("/api/tasks/" + id + "/cancel");
         toast("Parando o turno…");
       } else {
@@ -1930,7 +1941,7 @@ VIEWS.chat = (r, top, view, foot) => {
         if (S.conn !== "on") loadChat(id, true);
       }
     } catch (err) {
-      toast((active ? "Não foi possível parar: " : "Não foi possível enviar: ") + err.message, "err");
+      toast((active && !steer ? "Não foi possível parar: " : "Não foi possível enviar: ") + err.message, "err");
     } finally {
       sending = false;
       paintComposer();

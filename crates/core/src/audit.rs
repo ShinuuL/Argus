@@ -487,7 +487,14 @@ impl Trail {
              CREATE INDEX IF NOT EXISTS idx_audit_time ON audit(occurred_at);
              CREATE INDEX IF NOT EXISTS idx_audit_corr ON audit(correlation_id);
              CREATE INDEX IF NOT EXISTS idx_audit_task ON audit(task_id);
-             CREATE INDEX IF NOT EXISTS idx_audit_action ON audit(action);",
+             CREATE INDEX IF NOT EXISTS idx_audit_action ON audit(action);
+             CREATE TABLE IF NOT EXISTS audit_anchor(
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                seq INTEGER NOT NULL,
+                prev_hash TEXT NOT NULL,
+                cut_at INTEGER NOT NULL,
+                removed INTEGER NOT NULL,
+                archive TEXT NOT NULL);",
         )?;
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -507,6 +514,11 @@ impl Trail {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?
+            // Banco vazio depois de uma retenção: a numeração e a cadeia
+            // continuam de onde a âncora parou, não do zero.
+            .or(tx
+                .query_row("SELECT seq - 1, prev_hash FROM audit_anchor WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?)
             .unwrap_or((0, GENESIS.to_string()));
         let seq = last_seq + 1;
         let mut rec = Record {
@@ -620,6 +632,8 @@ impl Trail {
     /// três coisas: o `prev_hash` gravado é o `hash` do anterior, o `hash`
     /// gravado é o dos campos como estão agora, e não falta `seq` no meio.
     pub fn verify(&self) -> rusqlite::Result<Integrity> {
+        // Antes de pegar a conexão: `anchor` também a trava.
+        let ancora = self.anchor()?;
         let c = self.c();
         let mut st = c.prepare(
             "SELECT seq, event_id, occurred_at, actor_type, actor_id, action, resource_type,
@@ -627,8 +641,10 @@ impl Trail {
                     correlation_id, details, schema_version, prev_hash, hash
              FROM audit ORDER BY seq ASC",
         )?;
-        let mut prev = GENESIS.to_string();
-        let mut expected_seq = 1i64;
+        // Depois de uma retenção a cadeia recomeça na âncora: o primeiro evento
+        // que ficou aponta para o último que saiu (e foi para o arquivo).
+        let mut prev = ancora.as_ref().map_or_else(|| GENESIS.to_string(), |a| a.prev_hash.clone());
+        let mut expected_seq = ancora.as_ref().map_or(1, |a| a.seq);
         let mut checked = 0i64;
         for row in st.query_map([], read_row)? {
             let r = row?;
@@ -677,16 +693,98 @@ impl Trail {
         })
     }
 
-    /// Apaga os eventos anteriores a `before` e devolve quantos saíram.
-    ///
-    /// Não é edição pela interface: é a retenção do 7.5, chamada só pela
-    /// rotina de limpeza, e **quebra a cadeia de propósito** — por isso a
-    /// numeração restante continua a mesma e a verificação passa a acusar o
-    /// corte. Exporte antes de descartar.
-    pub fn prune(&self, before: i64) -> rusqlite::Result<usize> {
-        let c = self.c();
-        c.execute("DELETE FROM audit WHERE occurred_at < ?1", [before]).map(|n| n)
+    /// Âncora da última retenção, se houve alguma.
+    pub fn anchor(&self) -> rusqlite::Result<Option<Anchor>> {
+        self.c()
+            .query_row("SELECT seq, prev_hash, cut_at, removed, archive FROM audit_anchor WHERE id = 1", [], |r| {
+                Ok(Anchor { seq: r.get(0)?, prev_hash: r.get(1)?, cut_at: r.get(2)?, removed: r.get(3)?, archive: r.get(4)? })
+            })
+            .optional()
     }
+
+    /// Retenção do 7.5: o que é anterior a `before` sai do banco, **depois** de
+    /// gravado em `pasta` (JSONL, um evento por linha, com os hashes). Nada é
+    /// apagado se o arquivo não foi escrito por inteiro.
+    ///
+    /// O corte é por `seq`, não por data: sai o prefixo da cadeia até o último
+    /// evento anterior a `before`. Um relógio que andou para trás no meio não
+    /// abre buraco na numeração.
+    ///
+    /// A cadeia não quebra: a âncora guarda o `seq` do primeiro evento que
+    /// ficou e o hash do último que saiu, e `verify` recomeça dali. Quem quiser
+    /// conferir o trecho apagado tem o arquivo, que termina nesse mesmo hash.
+    pub fn retain(&self, before: i64, pasta: &Path) -> Result<Option<Retained>, String> {
+        let c = self.c();
+        let corte: Option<i64> = c
+            .query_row("SELECT MAX(seq) FROM audit WHERE occurred_at < ?1", [before], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let Some(corte) = corte else { return Ok(None) };
+        let linhas: Vec<Record> = {
+            let mut st = c
+                .prepare(
+                    "SELECT seq, event_id, occurred_at, actor_type, actor_id, action, resource_type,
+                            resource_id, project_id, session_id, task_id, origin, decision, result,
+                            correlation_id, details, schema_version, prev_hash, hash
+                     FROM audit WHERE seq <= ?1 ORDER BY seq ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let v = st.query_map([corte], read_row).map_err(|e| e.to_string())?.collect::<rusqlite::Result<Vec<_>>>();
+            v.map_err(|e| e.to_string())?
+        };
+        let Some(ultimo) = linhas.last() else { return Ok(None) };
+        let ultimo_hash = ultimo.hash.clone();
+
+        std::fs::create_dir_all(pasta).map_err(|e| format!("não criei {}: {e}", pasta.display()))?;
+        let arquivo = pasta.join(format!("auditoria-{:06}-{:06}-{}.jsonl", linhas[0].seq, corte, crate::db::now()));
+        {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&arquivo).map_err(|e| format!("não criei {}: {e}", arquivo.display()))?;
+            for r in &linhas {
+                let l = serde_json::to_string(r).map_err(|e| e.to_string())?;
+                writeln!(f, "{l}").map_err(|e| format!("não gravei {}: {e}", arquivo.display()))?;
+            }
+            f.sync_all().map_err(|e| format!("não gravei {}: {e}", arquivo.display()))?;
+        }
+
+        let removidos = linhas.len() as i64;
+        let acumulado = self_anchor_removed(&c).unwrap_or(0) + removidos;
+        let tx = c.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM audit WHERE seq <= ?1", [corte]).map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO audit_anchor(id, seq, prev_hash, cut_at, removed, archive) VALUES (1, ?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET seq=excluded.seq, prev_hash=excluded.prev_hash,
+               cut_at=excluded.cut_at, removed=excluded.removed, archive=excluded.archive",
+            rusqlite::params![corte + 1, ultimo_hash, crate::db::now(), acumulado, arquivo.to_string_lossy()],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Some(Retained { removed: removidos as usize, archive: arquivo }))
+    }
+}
+
+fn self_anchor_removed(c: &Connection) -> Option<i64> {
+    c.query_row("SELECT removed FROM audit_anchor WHERE id = 1", [], |r| r.get(0)).optional().ok().flatten()
+}
+
+/// Onde a cadeia recomeça depois de uma retenção.
+#[derive(Debug, Clone, Serialize)]
+pub struct Anchor {
+    /// Primeiro `seq` que ficou no banco.
+    pub seq: i64,
+    /// Hash do último evento que saiu: é o `prev_hash` esperado de `seq`.
+    pub prev_hash: String,
+    pub cut_at: i64,
+    /// Total já removido por retenções, somando todas.
+    pub removed: i64,
+    /// Arquivo da última retenção.
+    pub archive: String,
+}
+
+/// O que uma retenção tirou do banco e para onde foi.
+#[derive(Debug, Clone)]
+pub struct Retained {
+    pub removed: usize,
+    pub archive: std::path::PathBuf,
 }
 
 fn read_row(r: &Row<'_>) -> rusqlite::Result<Record> {
@@ -815,6 +913,40 @@ pub fn to_csv(rows: &[Record]) -> String {
     s
 }
 
+/// Configuração do prazo de retenção, em dias. `0` (o padrão) guarda tudo.
+pub const RETENCAO_KEY: &str = "audit.retencao_dias";
+/// Teto: dez anos. Acima disso, na prática, é guardar tudo.
+pub const RETENCAO_MAX: i64 = 3650;
+
+/// Prazo escolhido (dias), já validado. `None` = guardar tudo.
+pub fn retencao_dias(db: &crate::db::Db) -> Option<i64> {
+    let d = db.get_setting(RETENCAO_KEY).ok().flatten().and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
+    (d > 0).then(|| d.min(RETENCAO_MAX))
+}
+
+/// Rotina de retenção, rodada na abertura do app: corta o que passou do prazo,
+/// depois de gravar em `pasta`, e registra o corte na própria trilha.
+pub fn reter(db: &crate::db::Db, pasta: &Path) {
+    let (Some(dias), Some(t)) = (retencao_dias(db), global()) else { return };
+    match t.retain(crate::db::now() - dias * 86_400, pasta) {
+        Ok(Some(r)) => log(
+            Event::new(ActorType::System, Origin::Module, "auditoria.retencao")
+                .detail("removidos", r.removed as i64)
+                .detail("prazo_dias", dias)
+                .detail("arquivo", r.archive.to_string_lossy().to_string()),
+        ),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("retenção da auditoria falhou: {e}");
+            log(
+                Event::new(ActorType::System, Origin::Module, "auditoria.retencao")
+                    .result(Outcome::Failure)
+                    .detail("erro", e),
+            );
+        }
+    }
+}
+
 static TRILHA: OnceLock<Trail> = OnceLock::new();
 
 /// Abre a trilha global no mesmo arquivo do banco. Chamar uma vez, na subida
@@ -859,6 +991,56 @@ pub fn log(e: Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evento_em(t: &Trail, quando: i64, acao: &str) -> Record {
+        let mut e = Event::new(ActorType::System, Origin::Module, acao);
+        e.occurred_at = quando;
+        t.record(e).unwrap()
+    }
+
+    /// A retenção tira o prefixo antigo, grava antes em arquivo e a cadeia
+    /// continua verificável — inclusive com eventos novos depois do corte.
+    #[test]
+    fn retencao_exporta_apaga_e_mantem_a_cadeia() {
+        let t = Trail::open_in_memory().unwrap();
+        for i in 0..5 {
+            evento_em(&t, 1_000 + i, "velho");
+        }
+        for i in 0..3 {
+            evento_em(&t, 9_000 + i, "novo");
+        }
+        let pasta = std::env::temp_dir().join(format!("argus-retencao-{}", new_event_id()));
+        let r = t.retain(5_000, &pasta).unwrap().expect("havia o que cortar");
+        assert_eq!(r.removed, 5);
+        let texto = std::fs::read_to_string(&r.archive).unwrap();
+        assert_eq!(texto.lines().count(), 5);
+        assert!(texto.lines().all(|l| l.contains("\"velho\"")));
+
+        let v = t.verify().unwrap();
+        assert_eq!((v.checked, v.broken_at), (3, None), "{:?}", v.problem);
+        evento_em(&t, 9_100, "depois");
+        assert_eq!(t.verify().unwrap().broken_at, None);
+        // Nada mais antigo que o prazo: não corta nem cria arquivo.
+        assert!(t.retain(5_000, &pasta).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    /// Cortar tudo e voltar a gravar: a numeração segue da âncora.
+    #[test]
+    fn retencao_total_continua_a_numeracao() {
+        let t = Trail::open_in_memory().unwrap();
+        evento_em(&t, 1_000, "a");
+        evento_em(&t, 1_001, "b");
+        let pasta = std::env::temp_dir().join(format!("argus-retencao-{}", new_event_id()));
+        t.retain(2_000, &pasta).unwrap().unwrap();
+        let r = evento_em(&t, 3_000, "c");
+        assert_eq!(r.seq, 3);
+        let v = t.verify().unwrap();
+        assert_eq!((v.checked, v.broken_at), (1, None), "{:?}", v.problem);
+        assert_eq!(t.anchor().unwrap().unwrap().removed, 2);
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
 
     fn ev(action: &str) -> Event {
         Event::new(ActorType::User, Origin::Desktop, action)

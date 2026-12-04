@@ -96,6 +96,11 @@ impl AppCtx {
         // app sobe sem auditoria — `audit::log` vira no-op.
         if let Some(p) = &db_path {
             argus_core::audit::init_global(p);
+            // Retenção (7.5): o que passou do prazo vai para `auditoria/`, ao
+            // lado do banco, e só então sai da trilha. Prazo zero guarda tudo.
+            if let (Some(db), Some(dir)) = (db.as_ref(), p.parent()) {
+                argus_core::audit::reter(db, &dir.join("auditoria"));
+            }
         }
         let orch = Orchestrator::with_db(providers.clone(), db);
         let autowork = AutoWork::start(orch.clone());
