@@ -311,6 +311,24 @@ export function Transcript(props: TranscriptProps) {
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [entries.length, resetKey, after != null, props.follow]);
 
+  /**
+   * Acompanha o fim também quando a altura muda sem entrada nova: o texto que
+   * chega no mesmo item, o markdown e o código que terminam de desenhar depois
+   * do efeito acima, o turno que se recolhe ao terminar. Sem isto a resposta
+   * aparecia com a tela parada no começo dela, e era preciso rolar até o fim.
+   * Quem rolou para cima para ler (`stick` falso) continua onde está.
+   */
+  useEffect(() => {
+    const el = ref.current;
+    const conteudo = el?.firstElementChild;
+    if (!el || !conteudo || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(conteudo);
+    return () => ro.disconnect();
+  }, []);
+
   const [spot, limparSpot] = useQuoteSelection(ref, !!props.onQuote);
 
   // Perguntas ACP já respondidas vêm como evento `AcpAnswered` no histórico

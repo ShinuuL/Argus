@@ -339,6 +339,20 @@ export function MessageList({
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [events.length, busy]);
 
+  // Texto que cresce no mesmo item e markdown que termina de desenhar depois do
+  // efeito acima não mudam `events.length`: sem isto a tela ficava parada no
+  // começo da resposta. A lista não tem um filho único para medir, então a
+  // observação é das mudanças no DOM.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof MutationObserver === "undefined") return;
+    const mo = new MutationObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => mo.disconnect();
+  }, []);
+
   // conversa nova (lista esvaziou): volta a acompanhar o fim
   useEffect(() => {
     if (!events.length) stick.current = true;
