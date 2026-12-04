@@ -158,7 +158,7 @@ function AgentsPanelFor({ taskId }: { taskId: TaskId }) {
           <ul className="ap-tree" role="list">
             {nodes.map((n) => (
               <li key={n.id} className="ap-branch" style={{ marginLeft: (n.column - 1) * 16 }}>
-                <SubagentCard node={n} activity={n.status === "running" ? progress[n.id]?.activity : undefined} onOpen={() => openChat(taskId, n.id)} />
+                <SubagentCard node={n} activity={n.status === "running" || n.status === "background" ? progress[n.id]?.activity : undefined} onOpen={() => openChat(taskId, n.id)} />
               </li>
             ))}
           </ul>

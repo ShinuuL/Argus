@@ -11,7 +11,7 @@ export interface SubagentTreeProps {
 }
 
 export function SubagentTree({ nodes, selected, taskActive, now, onSelect }: SubagentTreeProps) {
-  const running = nodes.filter((n) => subagentStatus(n, taskActive) === "running").length;
+  const running = nodes.filter((n) => ["running", "background"].includes(subagentStatus(n, taskActive))).length;
   return (
     <nav className="ses-tree" aria-label="Subagentes da sessão">
       <div className="ses-tree-title">
@@ -46,5 +46,44 @@ export function SubagentTree({ nodes, selected, taskActive, now, onSelect }: Sub
         );
       })}
     </nav>
+  );
+}
+
+/**
+ * Faixa na conversa principal com os subagentes que seguem vivos em segundo
+ * plano depois que o turno acabou. Sem ela, eles só existiam no painel lateral
+ * e na área Agentes: a conversa parecia parada enquanto eles trabalhavam.
+ * Clicar abre o subagente.
+ */
+export function BackgroundStrip({
+  nodes,
+  taskActive,
+  now,
+  onOpen,
+}: {
+  nodes: SubagentNode[];
+  taskActive: boolean;
+  now: number;
+  onOpen(id: string): void;
+}) {
+  const vivos = nodes.filter((n) => subagentStatus(n, taskActive) === "background");
+  if (!vivos.length) return null;
+  return (
+    <div className="ses-bgstrip" role="status" aria-label="Subagentes em segundo plano">
+      <span className="ses-bgstrip-label">
+        <span className="ses-dot running" aria-hidden="true" />
+        {vivos.length === 1 ? "1 subagente em segundo plano" : `${vivos.length} subagentes em segundo plano`}
+      </span>
+      {vivos.map((n) => {
+        const name = n.description || n.subagent_type || n.id;
+        const duration = subagentDuration(n, "background", now);
+        return (
+          <button key={n.id} type="button" className="ses-bgstrip-chip" title={`${name}\nAbrir o subagente`} onClick={() => onOpen(n.id)}>
+            <span className="ellipsis">{name}</span>
+            {duration && <span className="muted">{duration}</span>}
+          </button>
+        );
+      })}
+    </div>
   );
 }

@@ -93,7 +93,7 @@ export default function AgentMap({ taskId, active }: AgentMapProps) {
   const numbers = useMemo(() => subagentNumbers(events), [events]);
   const commands = useMemo(() => backgroundCommands(events), [events]);
   const totals = useMemo(() => usageTotals(events, null), [events]);
-  const ticking = active && busy && tree.some((n) => !n.done);
+  const ticking = active && tree.some((n) => !n.done && (busy || n.background));
   const now = useNow(ticking, 1000);
   const nodes = useMemo(() => mapNodes(tree, numbers, busy, now), [tree, numbers, busy, now]);
   const layout = useMemo(() => layoutGraph(nodes), [nodes]);

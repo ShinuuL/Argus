@@ -8,6 +8,7 @@
  * somente leitura: não tem caixa de resposta.
  */
 import { Select } from "@/shell/Select";
+import { BackgroundStrip } from "./SubagentTree";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -588,7 +589,8 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     () => entries.flatMap((e) => (e.type === "user" ? [splitPrompt(e.text).text] : [])).filter((t) => t.trim()),
     [entries],
   );
-  const anyRunning = busy && nodes.some((n) => !n.done);
+  // Subagente em segundo plano continua contando tempo com a conversa livre.
+  const anyRunning = nodes.some((n) => !n.done && (busy || n.background));
   const now = useTick(anyRunning);
 
   // Pontos de retorno: relidos ao abrir e a cada turno que termina.
@@ -1094,6 +1096,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         </header>
 
         {current && <SubagentBar node={current} taskActive={busy} now={now} onBack={() => selectSub(null)} />}
+        {!current && <BackgroundStrip nodes={nodes} taskActive={busy} now={now} onOpen={selectSub} />}
 
         {taskId == null ? (
           <div className="cv-scroll">

@@ -230,9 +230,13 @@ export function commandGroup(c: BackgroundCommand, alive: boolean, taskActive: b
   return "done";
 }
 
-/** Grupo de um subagente na lista de tarefas. */
+/**
+ * Grupo de um subagente na lista de tarefas. "background" é subagente vivo
+ * depois que o turno principal acabou: continua rodando, não está concluído
+ * (antes caía em "done" e sumia no "Limpar concluídas").
+ */
 export function subagentGroup(status: SubagentStatus): TaskGroup {
-  return status === "running" ? "running" : status === "error" ? "failed" : "done";
+  return status === "running" || status === "background" ? "running" : status === "error" ? "failed" : "done";
 }
 
 /** "16 s", "1 min 02 s", "1 h 05 min" (estilo do painel de tarefas). */

@@ -237,6 +237,13 @@ impl AgentProvider for ClaudeProvider {
 
     fn host_turn_started(&self, line: &str) -> bool {
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return false };
+        // Linha de subagente (em segundo plano, depois do `result`) não é turno da
+        // conversa: sem isto a primeira mensagem dele abria um "turno de segundo
+        // plano", a sessão voltava a "trabalhando" e o que o usuário digitasse ia
+        // para a fila, justo o que o `run_in_background` existe para evitar.
+        if v.get("parent_tool_use_id").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
+            return false;
+        }
         match v.get("type").and_then(Value::as_str) {
             Some("assistant") | Some("stream_event") => true,
             Some("system") => v.get("subtype").and_then(Value::as_str) == Some("init"),
@@ -1311,6 +1318,9 @@ mod tests {
         assert!(!p.host_turn_started(r#"{"type":"command_lifecycle","command_uuid":"c","state":"completed"}"#));
         assert!(!p.host_turn_started(r#"{"type":"rate_limit_event"}"#));
         assert!(!p.host_turn_started(r#"{"type":"result","subtype":"success"}"#));
+        // Subagente em segundo plano falando depois do `result`: não abre turno.
+        assert!(!p.host_turn_started(r#"{"type":"assistant","parent_tool_use_id":"toolu_01X","message":{"content":[]}}"#));
+        assert!(p.host_turn_started(r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[]}}"#));
         // CLI 2.1.220: sem `user_message_uuids`, mas o lifecycle devolve o uuid
         // enviado. É o que permite manter o host vivo depois do `result`.
         assert_eq!(p.host_result_message_ids(r#"{"type":"result","uuid":"x","num_turns":1}"#), None);
