@@ -89,8 +89,9 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 0.8; 
 .tabs .tab:hover { background: var(--bg-hover); }
 
 /* ---------- Painel direito ---------- */
-.rp { width: var(--right-width); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid var(--border); }
-.rp-tabs { display: flex; flex: none; height: var(--tab-height); background: var(--bg-tabs); border-bottom: 1px solid var(--border); }
+.rp { width: var(--right-width); flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; background: var(--surface); border-left: 1px solid var(--border); }
+.rp-tabs { display: flex; flex: none; height: var(--tab-height); background: var(--bg-tabs); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.rp-tabs::-webkit-scrollbar { display: none; }
 .rp-tab { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-2); font-size: var(--fs-2); }
 /* O ícone só aparece na aba ativa: os quatro rótulos precisam caber inteiros. */
 .rp-tab-ic { display: none; }
@@ -99,7 +100,13 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 0.8; 
 .rp-tab:hover { background: var(--bg-hover); color: var(--text); }
 .rp-tab.on { color: var(--text); border-bottom-color: var(--focus); }
 .rp-count { flex: none; min-width: 16px; padding: 0 5px; border-radius: var(--radius-lg); background: var(--bg-control); color: var(--text); font-size: var(--fs-1); text-align: center; }
-.rp-scroll { flex: 1; min-height: 0; overflow: auto; }
+/*
+ * O inspetor tem largura fixa e o conteúdo (caminhos, comandos, tabelas) às
+ * vezes é mais largo: rola por dentro, com a barra escondida, em vez de empurrar
+ * o painel para a direita. A roda e o arrasto continuam rolando.
+ */
+.rp-scroll { flex: 1; min-height: 0; min-width: 0; overflow: auto; scrollbar-width: none; }
+.rp-scroll::-webkit-scrollbar { display: none; }
 .rp-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; min-width: 0; }
 .rp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .rp-head .wb-sbtn { display: inline-flex; align-items: center; gap: 5px; flex: none; }
