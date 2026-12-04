@@ -549,6 +549,10 @@ struct Inner {
     /// isto acima de zero (interrupção, ferramenta que não devolveu), e aí a
     /// compactação do turno seguinte mataria o comando no meio.
     tool_voo: Mutex<HashMap<TaskId, usize>>,
+    /// Compactação em andamento, com o motivo. O `Compacting` só vai ao vivo:
+    /// quem abre a conversa no meio dela pergunta aqui, senão via o silêncio
+    /// como "N min sem resposta".
+    compacting: Mutex<HashMap<TaskId, String>>,
     tx: broadcast::Sender<OrchestratorEvent>,
     next_id: AtomicU64,
     db: Option<Arc<Db>>,
@@ -805,6 +809,7 @@ impl Orchestrator {
                 bg_live: Mutex::new(HashMap::new()),
                 painel: super::segundo_plano::Painel::com_banco(db.clone()),
                 tool_voo: Mutex::new(HashMap::new()),
+                compacting: Mutex::new(HashMap::new()),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
@@ -1083,6 +1088,45 @@ impl Orchestrator {
         self.reply_as(id, message, Some((picked, extra)))
     }
 
+    /// Entrega `message` ao turno em andamento, sem esperar ele acabar. A CLI
+    /// lê a mensagem antes da próxima chamada ao modelo, e o turno atual fecha
+    /// normalmente (o `result` lista as duas mensagens).
+    ///
+    /// `Ok(false)` quando não dá: tarefa parada, provedor sem host com entrada
+    /// em stream, ou o host fora de um turno. Quem chama põe na fila.
+    pub async fn steer(&self, id: TaskId, message: &str) -> Result<bool, OrchestratorError> {
+        let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
+        if t.state != TaskState::Running {
+            return Ok(false);
+        }
+        let prov = self.provider(&t.provider)?;
+        if !prov.host_steer() {
+            return Ok(false);
+        }
+        let Some(host) = self.inner.hosts.lock().unwrap().get(&id).cloned() else {
+            return Ok(false);
+        };
+        let stdin = {
+            let h = host.lock().unwrap_or_else(|e| e.into_inner());
+            // O turno em andamento segura o leitor; entre turnos ele fica com o
+            // vigia ocioso. Escrever entre turnos abriria um turno que ninguém lê.
+            let in_turn = h.lines.lock().unwrap_or_else(|e| e.into_inner()).is_none() && h.idle.is_none();
+            if !in_turn {
+                return Ok(false);
+            }
+            h.stdin.clone()
+        };
+        let line = prov.host_message(message, &host_message_id(id, 0));
+        {
+            let mut sin = stdin.lock().await;
+            sin.write_all(format!("{line}\n").as_bytes()).await?;
+            let _ = sin.flush().await;
+        }
+        tracing::info!(task = id, "mensagem entregue ao turno em andamento");
+        self.record(id, &t, 0, AgentEvent::User(message.into()));
+        Ok(true)
+    }
+
     fn reply_as(
         &self,
         id: TaskId,
@@ -1163,11 +1207,14 @@ impl Orchestrator {
                     // A compactação é um turno inteiro e pode demorar minutos sem
                     // imprimir nada. Sem este aviso a tela fica igual a uma CLI
                     // travada: "Trabalhando" parado, e nada dizendo por quê.
+                    this.inner.compacting.lock().unwrap().insert(id, why.id().to_string());
                     let _ = this.inner.tx.send(OrchestratorEvent::Agent {
                         task: id,
                         event: AgentEvent::Compacting { reason: why.id().to_string() },
                     });
-                    if let Ok((TaskState::Cancelled, _)) = this.run_turn(&t, prov.clone(), "/compact", Some(sid), &workdir, &opts, &cancel).await {
+                    let compactou = this.run_turn(&t, prov.clone(), "/compact", Some(sid), &workdir, &opts, &cancel).await;
+                    this.inner.compacting.lock().unwrap().remove(&id);
+                    if let Ok((TaskState::Cancelled, _)) = compactou {
                         this.finish(id, &cancel, TaskState::Cancelled);
                         return;
                     }
@@ -2022,6 +2069,11 @@ impl Orchestrator {
     }
 
     /// Quanto trabalho em segundo plano esta conversa tem de pé agora.
+    /// Motivo da compactação em andamento (`size` ou `idle`), se houver.
+    pub fn compacting(&self, id: TaskId) -> Option<String> {
+        self.inner.compacting.lock().unwrap().get(&id).cloned()
+    }
+
     fn background_live(&self, id: TaskId) -> usize {
         self.inner.bg_live.lock().unwrap().get(&id).map_or(0, BackgroundWork::total)
     }
@@ -4621,6 +4673,89 @@ mod tests {
     /// fim de um comando em segundo plano): `init`, um texto e um `result` sem
     /// correlação com nenhum pedido. Só `sh`: o caso é o mesmo em qualquer
     /// sistema, e o laço do vigia não depende de plataforma.
+    /// Host que só responde depois de receber uma segunda mensagem no meio do
+    /// turno, como o claude com steering: um `result` só, com os dois uuids.
+    #[cfg(unix)]
+    struct HostSteer(PathBuf);
+    #[cfg(unix)]
+    impl AgentProvider for HostSteer {
+        fn id(&self) -> &str {
+            "hoststeer"
+        }
+        fn display_name(&self) -> &str {
+            "Host Steer"
+        }
+        fn detect(&self) -> Option<PathBuf> {
+            None
+        }
+        fn login_status(&self) -> LoginStatus {
+            LoginStatus::Unknown
+        }
+        fn login_command(&self) -> CommandSpec {
+            CommandSpec::new("sh")
+        }
+        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+            CommandSpec::new("sh").stdin(prompt).cwd(cwd)
+        }
+        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+            Some(CommandSpec::new("sh").arg(self.0.to_string_lossy().into_owned()).cwd(cwd))
+        }
+        fn host_message(&self, prompt: &str, id: &str) -> String {
+            format!("{id}|{prompt}")
+        }
+        fn host_steer(&self) -> bool {
+            true
+        }
+        fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
+            if let Some(s) = l.trim().strip_prefix("SESSION:") {
+                return vec![AgentEvent::Session(s.to_string())];
+            }
+            if let Some(t) = l.trim().strip_prefix("TEXT:") {
+                return vec![AgentEvent::Text(t.to_string())];
+            }
+            if l.contains("\"result\"") {
+                vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+            } else {
+                vec![]
+            }
+        }
+        fn host_turn_ended(&self, l: &str) -> bool {
+            l.contains("\"result\"")
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn steer_entrega_mensagem_ao_turno_em_andamento() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("steer.sh");
+        std::fs::write(
+            &script,
+            "read a; echo SESSION:s-1; read b; printf 'TEXT:%s\\n' \"${b#*|}\"; \
+             printf '{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"%s\",\"%s\"]}\\n' \"${a%%|*}\" \"${b%%|*}\"; \
+             while read l; do :; done\n",
+        )
+        .unwrap();
+        let o = Orchestrator::with_db(vec![Arc::new(HostSteer(script))], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        let id = o.submit(dir.path(), "hoststeer", "um").unwrap();
+        let mut entregue = false;
+        for _ in 0..100 {
+            if o.steer(id, "mudança de planos").await.unwrap() {
+                entregue = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(entregue, "o turno em andamento não aceitou a mensagem");
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        let h = o.history(id);
+        assert!(h.iter().any(|e| matches!(e.inner(), AgentEvent::User(t) if t == "mudança de planos")), "{h:?}");
+        assert!(h.iter().any(|e| matches!(e.inner(), AgentEvent::Text(t) if t == "mudança de planos")), "{h:?}");
+        // Turno encerrado: não há o que guiar, quem chama põe na fila.
+        assert!(!o.steer(id, "depois").await.unwrap());
+        o.discard_host(id);
+    }
+
     #[cfg(unix)]
     struct HostWake(PathBuf);
     #[cfg(unix)]

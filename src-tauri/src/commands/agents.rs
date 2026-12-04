@@ -619,6 +619,23 @@ pub async fn task_reply(ctx: State<'_, AppCtx>, id: TaskId, message: String) -> 
     ctx.orch.reply(id, message).map_err(err)
 }
 
+/// Compactação em andamento na tarefa (`size` ou `idle`); `null` sem compactação.
+#[tauri::command]
+pub fn task_compacting(ctx: State<'_, AppCtx>, id: TaskId) -> Option<String> {
+    ctx.orch.compacting(id)
+}
+
+/// Entrega a mensagem ao turno em andamento (steering). `false` = não deu
+/// (agente parado ou provedor sem suporte): a interface põe na fila.
+#[tauri::command]
+pub async fn task_steer(ctx: State<'_, AppCtx>, id: TaskId, message: String) -> Result<bool, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Escreva a mensagem.".into());
+    }
+    ctx.orch.steer(id, message).await.map_err(err)
+}
+
 /// Responde ao agente a partir de um cartão de pergunta. O turno é igual ao do
 /// `task_reply`; muda o que fica gravado: as escolhas voltam para o cartão em
 /// vez de virarem um balão de fala do usuário.

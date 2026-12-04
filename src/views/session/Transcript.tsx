@@ -205,7 +205,23 @@ export function liveActivity(entries: ChatEntry[], base: string | null): string 
  * São duas cópias do mesmo caminho (a segunda com meio ciclo de atraso); o CSS
  * em session.css cuida do desenho e do deslize.
  */
-export function WorkingLine({ activity }: { activity?: string }) {
+/**
+ * Linha "trabalhando" com a esteira. Com `stalledMin` (CLI muda há N minutos)
+ * a esteira para e o texto diz isso: uma sessão travada não pode parecer igual
+ * a uma que está trabalhando.
+ */
+export function WorkingLine({ activity, stalledMin }: { activity?: string; stalledMin?: number }) {
+  if (stalledMin != null) {
+    return (
+      <div className="cv-working stalled" role="status" aria-live="polite">
+        <Icon name="clock" size={14} />
+        <span className="cv-working-text">
+          {`Parado: a CLI não responde há ${stalledMin < 1 ? "menos de 1" : stalledMin} min`}
+          {activity ? ` · último passo: ${activity}` : ""}
+        </span>
+      </div>
+    );
+  }
   return (
     <div className="cv-working" role="status" aria-live="polite">
       <span className="cv-belt" aria-hidden="true">

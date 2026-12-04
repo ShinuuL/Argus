@@ -102,11 +102,34 @@ export function AgentStateIcon({ kind, size = 13, title }: { kind: AgentStateKin
 }
 
 /** A partir daqui o silêncio da CLI deixa de ser espera normal e vira aviso. */
-const STALL_MS = 60_000;
+export const STALL_MS = 60_000;
+
+/**
+ * Há quanto tempo (ms) a CLI não dá sinal de vida no turno em andamento; 0 fora
+ * de turno. Medido num lugar só, para a pílula e a linha "trabalhando" nunca
+ * discordarem.
+ */
+export function useQuietMs(lastEventAt: MutableRefObject<number | null>, active: boolean): number {
+  const [quiet, setQuiet] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setQuiet(0);
+      return;
+    }
+    // Sem evento neste turno ainda, o silêncio conta do começo dele, não do
+    // último evento do turno anterior.
+    const since = Date.now();
+    const read = () => setQuiet(Date.now() - Math.max(lastEventAt.current ?? 0, since));
+    read();
+    const timer = setInterval(read, 1000);
+    return () => clearInterval(timer);
+  }, [active, lastEventAt]);
+  return active ? quiet : 0;
+}
 
 export interface StalledPillProps {
-  /** Último sinal de vida do agente (ref: os deltas chegam rápido demais para virar estado). */
-  lastEventAt: MutableRefObject<number | null>;
+  /** Silêncio da CLI no turno, de [`useQuietMs`]. */
+  quiet: number;
   /** Turno em andamento; fora dele não há o que avisar. */
   active: boolean;
   /** Interrompe o turno. Ausente enquanto já está sendo interrompido. */
@@ -130,23 +153,7 @@ const COMPACT_WHY: Record<string, string> = {
  * pílula aparece de imediato dizendo o que está acontecendo, em vez de só
  * reclamar da demora depois de um minuto.
  */
-export function StalledPill({ lastEventAt, active, onStop, compacting }: StalledPillProps) {
-  const [quiet, setQuiet] = useState(0);
-
-  useEffect(() => {
-    if (!active) {
-      setQuiet(0);
-      return;
-    }
-    // Sem evento neste turno ainda, o silêncio conta do começo dele, não do
-    // último evento do turno anterior.
-    const since = Date.now();
-    const read = () => setQuiet(Date.now() - Math.max(lastEventAt.current ?? 0, since));
-    read();
-    const timer = setInterval(read, 1000);
-    return () => clearInterval(timer);
-  }, [active, lastEventAt]);
-
+export function StalledPill({ quiet, active, onStop, compacting }: StalledPillProps) {
   if (!active || (!compacting && quiet < STALL_MS)) return null;
   const mins = Math.floor(quiet / 60_000);
   const label = compacting

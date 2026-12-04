@@ -371,6 +371,10 @@ export const taskAcpAnswer = (
 
 /** Responde ao agente: novo turno na mesma sessão da CLI. */
 export const taskReply = (id: TaskId, message: string): Promise<void> => invoke("task_reply", { id, message });
+/** Entrega a mensagem ao turno em andamento; `false` = não deu (agente parado ou sem suporte), vai para a fila. */
+/** Motivo da compactação em andamento (`size` ou `idle`); `null` sem compactação. */
+export const taskCompacting = (id: TaskId): Promise<string | null> => invoke("task_compacting", { id });
+export const taskSteer = (id: TaskId, message: string): Promise<boolean> => invoke("task_steer", { id, message });
 
 /**
  * Responde a partir de um cartão de pergunta. O agente recebe `message` igual

@@ -230,6 +230,13 @@ impl AgentProvider for ClaudeProvider {
         Some(self.base_command(cwd, session, opts, true))
     }
 
+    /// Conferido no claude 2.1.335: a mensagem escrita no stdin durante o turno
+    /// fica `queued`, entra depois do resultado da ferramenta em curso e o
+    /// `result` final lista o uuid das duas em `user_message_uuids`.
+    fn host_steer(&self) -> bool {
+        true
+    }
+
     fn host_turn_ended(&self, line: &str) -> bool {
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return false };
         v.get("type").and_then(Value::as_str) == Some("result")

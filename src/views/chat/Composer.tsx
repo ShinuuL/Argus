@@ -87,12 +87,13 @@ export interface ComposerProps {
    * já com os anexos pelo caminho) e as partes separadas. Se rejeitar, a caixa
    * devolve o rascunho e mostra o erro.
    *
-   * Só é chamado com o agente parado. Com `busy`, a mensagem entra na fila, e a
+   * Só é chamado com o agente parado. Com `busy`, a mensagem vai ao turno vivo
+   * por `api.taskSteer`; se ele recusar, entra na fila, e a
    * fila sai sozinha por `api.taskReply(taskId, prompt)` quando o turno termina
    * (mesmo com a aba fechada), sem passar por `onSend`.
    */
   onSend: (prompt: string, message: OutgoingMessage) => void | Promise<void>;
-  /** O agente está trabalhando (tarefa na fila ou rodando): Enter enfileira. */
+  /** O agente está trabalhando (tarefa na fila ou rodando): Enter entrega ao turno ou enfileira. */
   busy?: boolean;
   /**
    * Pasta onde o agente roda (worktree da tarefa, ou o projeto antes de ela
@@ -459,7 +460,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           lines.join("\n") +
           "\n/ abre os comandos em qualquer ponto da mensagem; os do Argus acima só executam se a barra for a primeira coisa escrita." +
           "\n@ menciona arquivos e agentes · Enter envia · Shift+Enter quebra a linha" +
-          "\nCom o agente trabalhando, Enter põe na fila e Ctrl+Enter para o turno e envia.",
+          "\nCom o agente trabalhando, Enter entrega a mensagem ao turno em andamento (ou põe na fila, se o agente não aceitar) e Ctrl+Enter para o turno e envia.",
       });
       return;
     }
@@ -553,11 +554,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
         return;
       }
-      store.enqueue(key, { text: raw, attachments, quote });
       store.setDraft(key, "");
       store.setAttachments(key, []);
       store.setQuote(key, null);
       setBeforePolish(null);
+      // Primeiro tenta entregar ao turno vivo (o claude lê a mensagem antes da
+      // próxima chamada ao modelo). Se o provedor não aceita ou o turno acabou
+      // no caminho, a mensagem vai para a fila como antes.
+      let steered = false;
+      if (taskId != null) {
+        steered = await api
+          .taskSteer(taskId, buildPrompt(quote ? asQuote(quote) + raw : raw, attachments))
+          .catch(() => false);
+      }
+      if (!steered) store.enqueue(key, { text: raw, attachments, quote });
       return;
     }
 
@@ -696,7 +706,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const canSend = !disabled && !sending && (!!text.trim() || attachments.length > 0 || !!quote);
   const hint = busy
-    ? "Enter põe na fila · Ctrl+Enter para o turno e envia agora"
+    ? "Enter entrega ao turno em andamento · Ctrl+Enter para o turno e envia agora"
     : `Enter envia · Shift+Enter quebra a linha · ↑ recupera o último pedido${mode !== "off" ? " · Ctrl+I melhora o pedido" : ""}`;
 
   /** Fecha o menu "+" e devolve o foco ao texto ou ao próprio botão. */

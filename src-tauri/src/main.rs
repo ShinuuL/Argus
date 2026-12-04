@@ -180,6 +180,8 @@ fn main() {
             agents::task_cancel,
             agents::task_acp_answer,
             agents::task_reply,
+            agents::task_steer,
+            agents::task_compacting,
             agents::task_answer_ask,
             caveman::caveman_status,
             caveman::caveman_compress,

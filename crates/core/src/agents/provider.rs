@@ -488,6 +488,11 @@ pub trait AgentProvider: Send + Sync {
         })
         .to_string()
     }
+    /// O host aceita uma mensagem nova no meio de um turno (steering): a CLI a
+    /// encaixa antes da próxima chamada ao modelo e fecha tudo num `result` só.
+    fn host_steer(&self) -> bool {
+        false
+    }
     /// Verdadeiro quando uma linha do host fecha o turno atual.
     fn host_turn_ended(&self, _line: &str) -> bool {
         false

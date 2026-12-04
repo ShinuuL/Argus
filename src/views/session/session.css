@@ -134,6 +134,7 @@
  */
 .cv-working { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-2); min-height: 18px; }
 .cv-belt { display: inline-flex; flex: none; line-height: 0; }
+.cv-working.stalled { color: var(--warn); }
 .cv-belt path { fill: none; stroke: var(--run); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* O laço: duas cópias do mesmo traço, defasadas em meio ciclo, para que a

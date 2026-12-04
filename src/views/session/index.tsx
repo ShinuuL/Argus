@@ -75,7 +75,7 @@ import { LiveThinking } from "./ToolRow";
 import { useTaskEvents } from "./useTaskEvents";
 import { EditorChips } from "./EditorChips";
 import { withEditorContext } from "@/views/workbench/editorContext";
-import { AgentState, agentStateLabel, agentStateOf, lastTurnDenied, StalledPill } from "./AgentState";
+import { AgentState, agentStateLabel, agentStateOf, lastTurnDenied, STALL_MS, StalledPill, useQuietMs } from "./AgentState";
 import "./session.css";
 
 const BUDGETS = [0.5, 1, 2, 5, 10];
@@ -440,6 +440,9 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
 
   const busy = task ? isTaskActive(task.state) : false;
   const { events, times, loaded, error: loadError, draft, thinking, lastEventAt, compacting } = useTaskEvents(taskId, busy);
+  const quiet = useQuietMs(lastEventAt, busy);
+  // Compactando, o silêncio está explicado: a pílula diz isso e a esteira segue.
+  const stalledMin = busy && !compacting && quiet >= STALL_MS ? Math.floor(quiet / 60_000) : undefined;
   const pricing = usePricing();
   const [provider, setProvider] = useState("");
   /** Modelo escolhido para a conversa nova (undefined = o inicial do provedor). */
@@ -1016,7 +1019,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
       <div className="cv-status">
         {task && <AgentState task={task} label />}
         <StalledPill
-          lastEventAt={lastEventAt}
+          quiet={quiet}
           active={busy}
           compacting={compacting}
           onStop={taskId != null && !cancelling ? cancel : undefined}
@@ -1024,7 +1027,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         {task?.context && <ContextMeter ctx={task.context} />}
       </div>
       {!current && busy && (
-        <WorkingLine activity={liveActivity(entries, project)} />
+        <WorkingLine activity={liveActivity(entries, project)} stalledMin={stalledMin} />
       )}
     </>
   );

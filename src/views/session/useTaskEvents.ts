@@ -93,6 +93,16 @@ export function useTaskEvents(taskId: TaskId | null, active: boolean): TaskEvent
 
     lastEventAt.current = null;
 
+    // O `Compacting` só chega ao vivo: abrindo a conversa no meio de uma
+    // compactação, pergunta ao core. Um fim que chegue antes da resposta vence.
+    let compactEnded = false;
+    void api
+      .taskCompacting(taskId)
+      .then((reason) => {
+        if (alive && reason && !compactEnded) setCompacting(reason);
+      })
+      .catch(() => undefined);
+
     // Os deltas chegam token a token: cada um viraria um redesenho da conversa
     // inteira. Eles se juntam aqui e saem num `setState` por quadro.
     let textBuf = "";
@@ -182,7 +192,8 @@ export function useTaskEvents(taskId: TaskId | null, active: boolean): TaskEvent
 
     const off = onTaskEvent(taskId, (event) => {
       if (!alive) return;
-      lastEventAt.current = Date.now();
+      // Limite do plano chega sem o modelo ter feito nada: não é sinal de vida.
+      if (!("RateLimit" in event)) lastEventAt.current = Date.now();
       // Texto parcial: acumula no rascunho, fora da lista de eventos.
       if ("SubagentProgress" in event) {
         const p = event.SubagentProgress;
@@ -197,7 +208,10 @@ export function useTaskEvents(taskId: TaskId | null, active: boolean): TaskEvent
       }
       // Fim do resumo. O `Result` é a rede de segurança: se a CLI não imprimir o
       // `compact_boundary`, o fim do turno de compactação encerra o aviso.
-      if ("Compacted" in event || "Result" in event) setCompacting(null);
+      if ("Compacted" in event || "Result" in event) {
+        compactEnded = true;
+        setCompacting(null);
+      }
       // Limite do plano: vive no popover de uso, não na conversa. Na lista de
       // eventos ele aparecia como a linha solta "(evento RateLimit)".
       if ("RateLimit" in event) return;
