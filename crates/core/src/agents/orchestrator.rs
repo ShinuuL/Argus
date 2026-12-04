@@ -3992,6 +3992,7 @@ async fn interrupt_host(pid: u32) -> bool {
 pub fn build_command(spec: &CommandSpec, default_cwd: Option<&Path>) -> tokio::process::Command {
     let program = resolve_program(&spec.program);
     let mut cmd = tokio::process::Command::new(program);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(&spec.args);
     if let Some(c) = spec.cwd.as_deref().or(default_cwd) {
         cmd.current_dir(c);

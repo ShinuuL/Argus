@@ -731,7 +731,11 @@ pub async fn runs_open_folder(path: PathBuf) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         let r = std::process::Command::new("open").arg(if path.is_file() { path.parent().unwrap_or(&path) } else { &path }).spawn();
         #[cfg(all(unix, not(target_os = "macos")))]
-        let r = std::process::Command::new("xdg-open").arg(if path.is_file() { path.parent().unwrap_or(&path) } else { &path }).spawn();
+        let r = {
+            let mut c = std::process::Command::new("xdg-open");
+            argus_core::login_path::clean_child_env(&mut c);
+            c.arg(if path.is_file() { path.parent().unwrap_or(&path) } else { &path }).spawn()
+        };
         r.map(|_| ()).map_err(|e| format!("Não foi possível abrir a pasta: {e}"))
     })
     .await

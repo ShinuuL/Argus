@@ -26,6 +26,7 @@ fn git_raw(dir: &Path, args: &[&str], index: Option<&Path>) -> Option<Vec<u8>> {
 fn git_stdin(dir: &Path, args: &[&str], index: Option<&Path>, input: Option<&[u8]>) -> Option<Vec<u8>> {
     use std::io::Write;
     let mut cmd = Command::new(crate::agents::orchestrator::resolve_program("git"));
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(args)
         .current_dir(dir)
         .stdin(if input.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })

@@ -725,6 +725,7 @@ pub fn restart(s: &ServerInfo) -> anyhow::Result<u32> {
     let (prog, args) = parts.split_first().ok_or_else(|| anyhow::anyhow!("linha de comando desconhecida"))?;
     let _ = kill_tree(s.pid);
     let mut cmd = std::process::Command::new(prog);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if let Some(cwd) = &s.cwd {
         cmd.current_dir(cwd);

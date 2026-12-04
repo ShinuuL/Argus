@@ -650,6 +650,7 @@ pub(crate) fn which_in(name: &str, path: &std::ffi::OsStr, pathext: Option<&str>
 /// Executa um comando curto e devolve (sucesso, stdout+stderr). Sem janela de console no Windows.
 pub(crate) fn run_capture(program: &Path, args: &[&str]) -> Option<(bool, String)> {
     let mut cmd = std::process::Command::new(program);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(args).stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
@@ -666,6 +667,7 @@ pub(crate) fn run_capture(program: &Path, args: &[&str]) -> Option<(bool, String
 /// Como `run_capture`, devolvendo só a saída padrão (stderr descartado).
 pub(crate) fn run_capture_stdout(program: &Path, args: &[&str]) -> Option<(bool, String)> {
     let mut cmd = std::process::Command::new(program);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {

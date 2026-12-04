@@ -81,7 +81,9 @@ fn shim_command(bin: &PathBuf) -> (String, Vec<String>) {
 pub fn compress(text: &str) -> Result<CavemanResult, String> {
     let bin: PathBuf = which_bin("caveman").ok_or_else(|| "caveman não está instalado; rode `caveman setup`".to_string())?;
     let (program, args) = shim_command(&bin);
-    let mut child = Command::new(program)
+    let mut cmd = Command::new(program);
+    crate::login_path::clean_child_env(&mut cmd);
+    let mut child = cmd
         .args(args)
         .env("DO_NOT_TRACK", "1")
         .stdin(Stdio::piped())

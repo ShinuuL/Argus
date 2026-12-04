@@ -126,9 +126,131 @@ pub fn merge(login: &str, atual: &str, appdir: Option<&str>) -> String {
     frente.join(":")
 }
 
+/// Variáveis que só existem porque o Argus roda de dentro de um AppImage.
+const SO_DO_APPIMAGE: [&str; 4] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+
+/// Ajustes de ambiente para os processos filhos (terminal, agentes, git,
+/// servidores). O processo do Argus precisa do `LD_LIBRARY_PATH` e das
+/// variáveis do GTK apontando para dentro da imagem, porque o WebKit carrega
+/// as bibliotecas embutidas. Um filho que herda isso carrega as mesmas
+/// bibliotecas no lugar das do sistema: o `pacman` morre com "undefined
+/// symbol" (libnghttp2 antiga) e o `git` reclama da libpcre2.
+///
+/// Cada variável que aponta para dentro de `appdir` perde essas pastas. Se não
+/// sobrar nada, ela sai do ambiente. Sem AppImage, a lista vem vazia.
+pub fn child_overrides<I>(vars: I, appdir: &str) -> Vec<(String, Option<String>)>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    let a = appdir.trim_end_matches('/');
+    if a.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (k, v) in vars {
+        if SO_DO_APPIMAGE.contains(&k.as_str()) {
+            out.push((k, None));
+        } else if points_into(&v, a) {
+            let resto: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(a)).collect();
+            out.push((k, if resto.is_empty() { None } else { Some(resto.join(":")) }));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Os ajustes do processo atual, calculados uma vez. Chamado depois de
+/// [`apply`], então o PATH já é o do shell de login.
+fn overrides() -> &'static [(String, Option<String>)] {
+    static CACHE: std::sync::OnceLock<Vec<(String, Option<String>)>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| match std::env::var("APPDIR") {
+        Ok(appdir) if !appdir.is_empty() => child_overrides(std::env::vars(), &appdir),
+        _ => Vec::new(),
+    })
+}
+
+/// Algo que recebe variáveis de ambiente: `Command` do std e do tokio e o
+/// `CommandBuilder` do portable-pty.
+pub trait EnvDoFilho {
+    fn definir(&mut self, chave: &str, valor: &str);
+    fn remover(&mut self, chave: &str);
+}
+
+impl EnvDoFilho for std::process::Command {
+    fn definir(&mut self, chave: &str, valor: &str) {
+        self.env(chave, valor);
+    }
+    fn remover(&mut self, chave: &str) {
+        self.env_remove(chave);
+    }
+}
+
+impl EnvDoFilho for tokio::process::Command {
+    fn definir(&mut self, chave: &str, valor: &str) {
+        self.env(chave, valor);
+    }
+    fn remover(&mut self, chave: &str) {
+        self.env_remove(chave);
+    }
+}
+
+impl EnvDoFilho for portable_pty::CommandBuilder {
+    fn definir(&mut self, chave: &str, valor: &str) {
+        self.env(chave, valor);
+    }
+    fn remover(&mut self, chave: &str) {
+        self.env_remove(chave);
+    }
+}
+
+/// Tira do ambiente do filho o que aponta para dentro do AppImage. Fora do
+/// AppImage (e fora do Linux) não faz nada.
+pub fn clean_child_env<C: EnvDoFilho>(cmd: &mut C) {
+    for (k, v) in overrides() {
+        match v {
+            Some(v) => cmd.definir(k, v),
+            None => cmd.remover(k),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_env_drops_appimage_dirs_and_keeps_the_rest() {
+        let vars = [
+            ("LD_LIBRARY_PATH", "/tmp/.mount_X/usr/lib/:/tmp/.mount_X/usr/lib32/:"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_X/usr/share/:/usr/share:/var/lib/flatpak/exports/share"),
+            ("PATH", "/home/u/.cargo/bin:/usr/bin:/tmp/.mount_X/usr/bin/"),
+            ("GTK_DATA_PREFIX", "/tmp/.mount_X"),
+            ("APPDIR", "/tmp/.mount_X"),
+            ("APPIMAGE", "/home/u/Argus.AppImage"),
+            ("HOME", "/home/u"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+        let got = child_overrides(vars, "/tmp/.mount_X/");
+        let esperado: Vec<(String, Option<String>)> = [
+            ("APPDIR", None),
+            ("APPIMAGE", None),
+            ("GTK_DATA_PREFIX", None),
+            ("LD_LIBRARY_PATH", None),
+            ("PATH", Some("/home/u/.cargo/bin:/usr/bin")),
+            ("XDG_DATA_DIRS", Some("/usr/share:/var/lib/flatpak/exports/share")),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+        .collect();
+        assert_eq!(got, esperado);
+    }
+
+    #[test]
+    fn child_env_without_appimage_changes_nothing() {
+        let vars = vec![("LD_LIBRARY_PATH".to_string(), "/opt/x/lib".to_string())];
+        assert!(child_overrides(vars.clone(), "").is_empty());
+        assert!(child_overrides(vars, "/tmp/.mount_X").is_empty());
+    }
 
     #[test]
     fn login_first_then_inherited_then_appimage() {

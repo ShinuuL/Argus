@@ -157,7 +157,9 @@ pub async fn audit_record_reveal() -> Result<std::path::PathBuf, String> {
         };
         // O explorer do Windows devolve código 1 mesmo abrindo: o que importa é
         // ter conseguido lançar o processo.
-        std::process::Command::new(prog).arg(&p).spawn().map(|_| ()).map_err(err)
+        let mut c = std::process::Command::new(prog);
+        argus_core::login_path::clean_child_env(&mut c);
+        c.arg(&p).spawn().map(|_| ()).map_err(err)
     })
     .await?;
     Ok(pasta)

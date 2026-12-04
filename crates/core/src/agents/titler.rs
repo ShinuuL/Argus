@@ -95,6 +95,7 @@ async fn capture(spec: CommandSpec) -> Option<String> {
     use tokio::io::AsyncWriteExt;
 
     let mut cmd = tokio::process::Command::new(&spec.program);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(&spec.args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

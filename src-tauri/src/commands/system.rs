@@ -79,7 +79,11 @@ pub async fn open_with_system(url: String) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         let r = std::process::Command::new("open").arg(&url).spawn();
         #[cfg(all(unix, not(target_os = "macos")))]
-        let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+        let r = {
+            let mut c = std::process::Command::new("xdg-open");
+            argus_core::login_path::clean_child_env(&mut c);
+            c.arg(&url).spawn()
+        };
         r.map(|_| ()).map_err(|e| format!("Não foi possível abrir {url}: {e}"))
     })
     .await

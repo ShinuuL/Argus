@@ -82,6 +82,7 @@ fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandl
 
 fn run(exe: &Path, args: &[&str], cwd: Option<&Path>) -> Result<Out, String> {
     let mut cmd = Command::new(exe);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

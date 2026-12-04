@@ -53,6 +53,7 @@ pub fn collect(root: &Path, since: i64) -> Vec<Changes> {
             continue;
         }
         let mut cmd = Command::new("git");
+        crate::login_path::clean_child_env(&mut cmd);
         cmd.arg("-C")
             .arg(&p.path)
             .args(["log", "--no-merges", "--format=%s", &format!("--since=@{since}")]);

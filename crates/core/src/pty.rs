@@ -107,6 +107,7 @@ impl PtyManager {
 
         let (program, args) = launch_target(&cmd.program, &cmd.args);
         let mut builder = CommandBuilder::new(&program);
+        crate::login_path::clean_child_env(&mut builder);
         builder.args(&args);
         if let Some(cwd) = &cmd.cwd {
             builder.cwd(cwd);

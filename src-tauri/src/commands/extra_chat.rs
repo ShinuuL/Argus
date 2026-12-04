@@ -424,6 +424,7 @@ fn probe_claude(dir: &Path) -> Result<AgentCapabilities, String> {
 
     let exe = argus_core::agents::orchestrator::resolve_program("claude");
     let mut cmd = Command::new(exe);
+    argus_core::login_path::clean_child_env(&mut cmd);
     cmd.args([
         "-p",
         "--input-format",
@@ -598,6 +599,7 @@ fn run_polish(request: &str, model: &str) -> Result<String, String> {
 
     let exe = argus_core::agents::orchestrator::resolve_program("claude");
     let mut cmd = Command::new(exe);
+    argus_core::login_path::clean_child_env(&mut cmd);
     cmd.args([
         "-p",
         "--model",

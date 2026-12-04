@@ -76,7 +76,9 @@ pub fn cli() -> Option<PathBuf> {
 /// Roda a CLI e devolve (stdout, stderr) quando o comando termina bem.
 fn run(args: &[&str]) -> anyhow::Result<(String, String)> {
     let bin = cli().ok_or_else(|| anyhow::anyhow!("Tailscale não encontrado neste computador."))?;
-    let mut child = Command::new(&bin)
+    let mut cmd = Command::new(&bin);
+    crate::login_path::clean_child_env(&mut cmd);
+    let mut child = cmd
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

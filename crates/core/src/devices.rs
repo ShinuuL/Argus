@@ -212,6 +212,7 @@ impl ScreenMirror {
         }
         let port = free_port()?;
         let mut cmd = Command::new("node");
+        crate::login_path::clean_child_env(&mut cmd);
         cmd.args(["src/cli.ts", "serve", "--port", &port.to_string()])
             .current_dir(&dir)
             .env("SM_HOST", HOST)
@@ -294,6 +295,7 @@ pub fn parse_version(v: &str) -> Option<(u32, u32)> {
 
 fn node_version() -> Option<String> {
     let mut cmd = Command::new("node");
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.arg("--version").stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -581,6 +583,7 @@ impl ScreenMirror {
         let adb = adb_path(self.locate(root).as_deref())
             .ok_or_else(|| anyhow::anyhow!("adb não encontrado. Instale o Android platform-tools ou defina ADB_PATH."))?;
         let mut cmd = Command::new(adb);
+        crate::login_path::clean_child_env(&mut cmd);
         cmd.arg("-s").arg(serial).arg("install").arg("-r").arg(&apk).stdin(Stdio::null());
         #[cfg(windows)]
         {

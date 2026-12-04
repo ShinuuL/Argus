@@ -277,7 +277,9 @@ pub fn generate(prompt: &str) -> Result<ImagemGerada, String> {
     );
     let program = if cfg!(windows) { "curl.exe" } else { "curl" };
     let result = (|| -> Result<ImagemGerada, String> {
-        let mut child = Command::new(program)
+        let mut cmd = Command::new(program);
+        crate::login_path::clean_child_env(&mut cmd);
+        let mut child = cmd
             .args(["--silent", "--show-error", "--config", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

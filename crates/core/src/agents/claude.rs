@@ -46,6 +46,7 @@ pub struct CliFlags {
 pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli> {
     let Some(exe) = which_bin("claude") else { return Vec::new() };
     let mut cmd = std::process::Command::new(&exe);
+    crate::login_path::clean_child_env(&mut cmd);
     cmd.args(["agents", "--json"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     if let Some(d) = dir {
         cmd.current_dir(d);
