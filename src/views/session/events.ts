@@ -23,10 +23,26 @@ export function isHiddenNotice(line: string): boolean {
  * `max` aqui é só para quem mostra num espaço menor, como a barra de status.
  */
 export function taskTitle(task: { prompt: string; title?: string | null }, max = 80): string {
-  const own = task.title?.trim();
+  const own = semRepeticao(task.title?.trim() ?? "");
   if (!own) return sessionTitle(task.prompt, max);
   const chars = Array.from(own);
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : own;
+}
+
+/**
+ * Título gravado em dobro ("Assunto XAssunto X", ou cortado no meio da
+ * segunda cópia). Até 03/12/2026 o titler juntava o texto em pedaços e o
+ * texto inteiro da CLI; o core já não grava assim, e isto conserta na tela
+ * os títulos antigos. Só conta como repetição uma segunda cópia de 8 letras
+ * ou mais que comece logo depois da primeira, colada.
+ */
+export function semRepeticao(titulo: string): string {
+  const c = Array.from(titulo);
+  for (let k = Math.ceil(c.length / 2); k < c.length - 7; k++) {
+    const resto = c.slice(k).join("");
+    if (resto.length >= 8 && c.slice(0, k).join("").startsWith(resto) && c[k - 1] !== " ") return c.slice(0, k).join("");
+  }
+  return titulo;
 }
 
 /** Título de uma sessão: a primeira linha do primeiro pedido, sem o bloco de anexos. */

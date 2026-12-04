@@ -27,6 +27,11 @@ pub const TIMEOUT: Duration = Duration::from_secs(45);
 /// no começo dos dois; mandar mais só encarece a chamada.
 const MAX_TRECHO: usize = 1200;
 
+/// Teto do nome gerado. O título posto à mão continua indo até
+/// [`crate::agents::orchestrator::TITLE_MAX`]; o automático é para a aba e para
+/// a lista de sessões, onde 60 caracteres sempre apareciam cortados.
+pub const AUTO_MAX: usize = 36;
+
 fn trecho(s: &str, max: usize) -> String {
     let s = s.trim();
     let chars: Vec<char> = s.chars().collect();
@@ -37,10 +42,12 @@ fn trecho(s: &str, max: usize) -> String {
 /// assistente costuma pôr em volta ("Claro! O título seria:").
 pub fn prompt(pedido: &str, resposta: &str) -> String {
     format!(
-        "Dê um título curto para a conversa abaixo, em português do Brasil. \
-Responda com o título e nada mais: sem aspas, sem markdown, sem ponto final, sem explicação, sem prefixo como Título:. \
-No máximo 60 caracteres. Diga o assunto concreto da conversa, não o que o agente fez.\n\n\
+        "Dê um nome curto para a conversa abaixo, em português do Brasil, para caber numa aba. \
+Responda com o nome e nada mais: sem aspas, sem markdown, sem ponto final, sem explicação, sem prefixo como Título:. \
+De 2 a 5 palavras e no máximo {} caracteres, sem artigo no começo. \
+Diga o assunto concreto da conversa, não o que o agente fez (por exemplo: G Hub e RGB no Linux, Cálculo do ICMS ST, Login do app celular).\n\n\
 PEDIDO DO USUÁRIO:\n{}\n\nRESPOSTA DO AGENTE:\n{}",
+        AUTO_MAX,
         trecho(pedido, MAX_TRECHO),
         trecho(resposta, MAX_TRECHO)
     )
@@ -76,18 +83,29 @@ pub fn clean(raw: &str) -> Option<String> {
 /// Roda a chamada e devolve o título já limpo. `spec` tem o prompt no `stdin`.
 pub async fn run(spec: CommandSpec, prov: Arc<dyn AgentProvider>) -> Option<String> {
     let saida = tokio::time::timeout(TIMEOUT, capture(spec)).await.ok()??;
-    // O texto do título pode vir em vários eventos (uma CLI que manda o texto
-    // em pedaços); junta todos antes de limpar.
-    let mut texto = String::new();
-    for linha in saida.lines() {
-        for ev in prov.parse_line(linha) {
-            match ev {
-                AgentEvent::Text(t) | AgentEvent::TextDelta(t) => texto.push_str(&t),
-                _ => {}
-            }
-        }
-    }
-    clean(&texto)
+    let eventos: Vec<AgentEvent> = saida.lines().flat_map(|l| prov.parse_line(l)).collect();
+    clean(&texto_da_resposta(&eventos))
+}
+
+/// O texto da resposta. A CLI do claude manda o mesmo texto duas vezes: em
+/// pedaços (`TextDelta`, do stream) e inteiro (`Text`, da mensagem final).
+/// Juntar os dois gravava o título repetido ("Assunto XAssunto X"). Vale o
+/// texto inteiro quando existe; os pedaços só servem para CLI que não manda o
+/// inteiro.
+fn texto_da_resposta(eventos: &[AgentEvent]) -> String {
+    let inteiro = eventos.iter().find_map(|e| match e {
+        AgentEvent::Text(t) if !t.trim().is_empty() => Some(t.clone()),
+        _ => None,
+    });
+    inteiro.unwrap_or_else(|| {
+        eventos
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TextDelta(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    })
 }
 
 /// Sobe o processo, manda o prompt pelo stdin e junta a saída padrão.
@@ -125,6 +143,19 @@ async fn capture(spec: CommandSpec) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pedaços e mensagem inteira com o mesmo texto: o título sai uma vez só.
+    #[test]
+    fn texto_inteiro_vence_os_pedacos() {
+        let ev = vec![
+            AgentEvent::TextDelta("G Hub e ".into()),
+            AgentEvent::TextDelta("RGB no Linux".into()),
+            AgentEvent::Text("G Hub e RGB no Linux".into()),
+        ];
+        assert_eq!(texto_da_resposta(&ev), "G Hub e RGB no Linux");
+        let so_pedacos = vec![AgentEvent::TextDelta("Cálculo ".into()), AgentEvent::TextDelta("do ICMS".into())];
+        assert_eq!(texto_da_resposta(&so_pedacos), "Cálculo do ICMS");
+    }
 
     /// O que o modelo costuma devolver em volta do título.
     #[test]
