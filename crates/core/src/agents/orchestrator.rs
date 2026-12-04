@@ -602,11 +602,12 @@ fn int_pt(n: u64) -> String {
 }
 
 /// Argumentos de permissão de uma linha de comando: `--allowedTools`,
-/// `--disallowedTools` e `--permission-mode`, cada um com os valores que o
-/// seguem até a próxima opção. O resto (`--resume`, `--add-dir`) fica de fora:
+/// `--disallowedTools`, `--permission-mode` e `--settings` (onde as listas vão
+/// quando a linha ficaria longa demais; o nome do arquivo muda com o conteúdo),
+/// cada um com os valores que o seguem até a próxima opção. O resto (`--resume`, `--add-dir`) fica de fora:
 /// muda entre turnos sem que o processo precise ser trocado.
 fn permission_args(args: &[String]) -> Vec<String> {
-    const FLAGS: [&str; 3] = ["--allowedTools", "--disallowedTools", "--permission-mode"];
+    const FLAGS: [&str; 4] = ["--allowedTools", "--disallowedTools", "--permission-mode", "--settings"];
     let mut out = Vec::new();
     let mut inside = false;
     for a in args {

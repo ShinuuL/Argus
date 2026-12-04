@@ -238,6 +238,21 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// O título sem a segunda cópia colada no fim, ou `None` se não há repetição.
+/// Mesma regra de `semRepeticao` na interface: a cópia tem 8 letras ou mais,
+/// começa logo depois da primeira (sem espaço entre elas) e pode estar cortada.
+pub fn sem_repeticao(titulo: &str) -> Option<String> {
+    let c: Vec<char> = titulo.chars().collect();
+    let n = c.len();
+    for k in n.div_ceil(2)..n.saturating_sub(7) {
+        let resto = &c[k..];
+        if resto.len() >= 8 && c[..k].starts_with(resto) && c[k - 1] != ' ' {
+            return Some(c[..k].iter().collect());
+        }
+    }
+    None
+}
+
 fn to_i(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
@@ -388,6 +403,18 @@ impl Db {
             conn.prepare("SELECT 1 FROM pragma_table_info('usage') WHERE name='turn'")?.exists([])?;
         if !has_turn {
             conn.execute_batch("ALTER TABLE usage ADD COLUMN turn INTEGER;")?;
+        }
+        // Títulos gravados em dobro pelo titler até a 0.1.10 ("Assunto XAssunto X",
+        // às vezes cortado no fim). A causa já saiu; isto conserta o que ficou no
+        // banco. Idempotente: título sem repetição não muda.
+        let dobrados: Vec<(i64, String)> = conn
+            .prepare("SELECT id, title FROM tasks WHERE title IS NOT NULL")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .filter_map(Result::ok)
+            .filter_map(|(id, t)| sem_repeticao(&t).map(|novo| (id, novo)))
+            .collect();
+        for (id, titulo) in dobrados {
+            conn.execute("UPDATE tasks SET title=?2 WHERE id=?1", params![id, titulo])?;
         }
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -1284,6 +1311,27 @@ mod tests {
         assert_eq!(db.get_task(b).unwrap().unwrap().fork_of, Some(a));
         assert_eq!(db.get_task(c).unwrap().unwrap().fork_of, None);
         assert_eq!(db.list_tasks().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn titulo_em_dobro_e_consertado_ao_abrir() {
+        assert_eq!(sem_repeticao("Erro do GParted ao aumentar partição NTFSErro do GParted ao aumentar partição NT").as_deref(), Some("Erro do GParted ao aumentar partição NTFS"));
+        assert_eq!(sem_repeticao("Login do app celularLogin do app celular").as_deref(), Some("Login do app celular"));
+        assert_eq!(sem_repeticao("Login do app celular"), None);
+        assert_eq!(sem_repeticao("abc abc abc abc"), None, "repetição separada por espaço é texto de verdade");
+
+        let pasta = std::env::temp_dir().join(format!("argus-db-titulo-{}", std::process::id()));
+        let arquivo = pasta.join("t.db");
+        {
+            let db = Db::open(&arquivo).unwrap();
+            let id = db.insert_task(None, "/p", "claude", "x", "done").unwrap();
+            db.set_task_title(id, Some("Cálculo do ICMS STCálculo do ICMS")).unwrap();
+        }
+        let db = Db::open(&arquivo).unwrap();
+        let t: String = db.c().query_row("SELECT title FROM tasks", [], |r| r.get(0)).unwrap();
+        assert_eq!(t, "Cálculo do ICMS ST");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&pasta);
     }
 
     #[test]

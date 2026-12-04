@@ -28,6 +28,11 @@ pub fn base_dir() -> Option<std::path::PathBuf> {
 
 /// Pasta de dados do Argus (`<base>/argus` ou `<base>/argus-dev`).
 pub fn data_dir() -> Option<std::path::PathBuf> {
+    // Nos testes do core, nada vai para a pasta de verdade: os turnos falsos
+    // deixavam centenas de logs (`fake-…`, `hostfake-…`) junto dos reais.
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join("argus-testes"));
+    }
     base_dir().map(|b| b.join(dir_name()))
 }
 

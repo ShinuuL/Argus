@@ -686,10 +686,81 @@ pub fn plan_args() -> Vec<String> {
 /// Bypass os argumentos já vêm do provedor (`TurnOptions::access`) e a política
 /// de shell do Argus não entra (Planejar não altera nada; Bypass a desliga).
 pub fn apply_for(spec: CommandSpec, project: &Path, levels: GitLevels, mode: PermissionMode, access: AccessMode) -> CommandSpec {
-    match access {
+    let spec = match access {
         AccessMode::Normal => apply(spec, project, levels, mode),
         AccessMode::Plan | AccessMode::Bypass => spec,
+    };
+    // Só o Windows tem o teto curto; no Linux e no macOS a linha aguenta megabytes.
+    if !cfg!(windows) {
+        return spec;
     }
+    compactar(spec, crate::paths::data_dir().map(|d| d.join("permissoes")).as_deref(), LINHA_MAX)
+}
+
+/// Acima disto as listas de permissão saem da linha de comando para um arquivo.
+///
+/// O Windows recusa linha de comando acima de 32.767 caracteres com o erro 206
+/// ("O nome do arquivo ou a extensão é muito grande"), e o turno nem começa.
+/// Só as listas do Auto no Windows somam ~24,6 mil (medido em 04/12/2026);
+/// com o aviso de sistema, as pastas e os comandos liberados do projeto,
+/// passou do teto numa conversa real.
+const LINHA_MAX: usize = 16_000;
+
+/// Se os argumentos do claude passarem de `limite` caracteres, move todos os
+/// `--allowedTools`/`--disallowedTools` para um arquivo de configuração
+/// (`{"permissions": {"allow": [...], "deny": [...]}}`) passado em
+/// `--settings`, que a CLI soma às outras configurações com as mesmas regras.
+/// O nome do arquivo é o hash do conteúdo: a mesma política reusa o mesmo
+/// arquivo. Sem pasta para gravar, deixa como estava.
+pub fn compactar(mut spec: CommandSpec, pasta: Option<&Path>, limite: usize) -> CommandSpec {
+    if !program_is(&spec, "claude") {
+        return spec;
+    }
+    let total: usize = spec.args.iter().map(|a| a.len() + 3).sum();
+    let Some(pasta) = pasta.filter(|_| total > limite) else { return spec };
+    let mut allow: Vec<String> = Vec::new();
+    let mut deny: Vec<String> = Vec::new();
+    let mut resto: Vec<String> = Vec::with_capacity(spec.args.len());
+    let mut alvo: Option<bool> = None; // Some(true) = allow, Some(false) = deny
+    for a in std::mem::take(&mut spec.args) {
+        if a == "--allowedTools" || a == "--allowed-tools" {
+            alvo = Some(true);
+        } else if a == "--disallowedTools" || a == "--disallowed-tools" {
+            alvo = Some(false);
+        } else if a.starts_with("--") {
+            alvo = None;
+            resto.push(a);
+        } else {
+            match alvo {
+                Some(true) => allow.push(a),
+                Some(false) => deny.push(a),
+                None => resto.push(a),
+            }
+        }
+    }
+    let json = serde_json::json!({ "permissions": { "allow": allow, "deny": deny } }).to_string();
+    use sha2::Digest;
+    let hash: String = sha2::Sha256::digest(json.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let arquivo = pasta.join(format!("permissoes-{hash}.json"));
+    let gravado = arquivo.exists() || (std::fs::create_dir_all(pasta).is_ok() && std::fs::write(&arquivo, &json).is_ok());
+    if !gravado {
+        // Sem arquivo, a linha longa pelo menos tenta; perder as permissões seria pior.
+        let mut v = resto;
+        if !allow.is_empty() {
+            v.push("--allowedTools".into());
+            v.extend(allow);
+        }
+        if !deny.is_empty() {
+            v.push("--disallowedTools".into());
+            v.extend(deny);
+        }
+        spec.args = v;
+        return spec;
+    }
+    resto.push("--settings".into());
+    resto.push(arquivo.to_string_lossy().into_owned());
+    spec.args = resto;
+    spec
 }
 
 /// Padrão que libera exatamente o comando negado (para o atalho "Liberar este
@@ -733,6 +804,28 @@ mod tests {
     fn defaults_by_mode() {
         assert_eq!(GitLevels::defaults(WorkMode::Isolated), GitLevels { local: true, remote: false, build: true });
         assert_eq!(GitLevels::defaults(WorkMode::Direct), GitLevels { local: false, remote: false, build: true });
+    }
+
+    /// Linha longa: as listas vão para um arquivo `--settings`; curta, fica igual.
+    #[test]
+    fn listas_longas_vao_para_arquivo_de_configuracao() {
+        let pasta = std::env::temp_dir().join(format!("argus-perm-{}", std::process::id()));
+        let curta = { let mut c = CommandSpec::new("claude"); c.args = vec!["-p".into(), "--allowedTools".into(), "Bash(ls:*)".into()]; c };
+        assert_eq!(compactar(curta.clone(), Some(&pasta), LINHA_MAX).args, curta.args);
+
+        let mut args = vec!["-p".to_string(), "--model".into(), "opus".into(), "--allowedTools".into()];
+        args.extend((0..2000).map(|i| format!("Bash(cmd{i}:*)")));
+        args.extend(["--disallowedTools".to_string(), "Bash(sudo:*)".into(), "--verbose".into()]);
+        let longa = { let mut c = CommandSpec::new("/usr/bin/claude"); c.args = args; c };
+        let c = compactar(longa, Some(&pasta), LINHA_MAX);
+        assert!(!c.args.iter().any(|a| a.starts_with("Bash(")), "{:?}", &c.args[..6]);
+        assert!(c.args.windows(2).any(|w| w[0] == "--model" && w[1] == "opus"));
+        assert!(c.args.iter().any(|a| a == "--verbose"));
+        let i = c.args.iter().position(|a| a == "--settings").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&c.args[i + 1]).unwrap()).unwrap();
+        assert_eq!(v["permissions"]["allow"].as_array().unwrap().len(), 2000);
+        assert_eq!(v["permissions"]["deny"][0], "Bash(sudo:*)");
+        let _ = std::fs::remove_dir_all(&pasta);
     }
 
     /// Consultas do sistema entram no Planejar (chat geral), sem `find`,
