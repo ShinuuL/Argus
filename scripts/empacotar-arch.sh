@@ -26,6 +26,11 @@ TRABALHO="$RAIZ/target/arch"
 [ -x "$BIN" ] || { echo "binário não encontrado: $BIN" >&2; exit 1; }
 command -v makepkg >/dev/null || { echo "makepkg não encontrado (base-devel)" >&2; exit 1; }
 
+# O nome não pode ser `argus-bin`: o AUR já tem um `argus-bin` (release-argus, um
+# monitor de releases) com versão maior, e um `-Syu` com ajudante do AUR trocava
+# a IDE por ele. Pelo mesmo motivo `argus` não serve em provides/conflicts.
+PACOTE="argus-ide-bin"
+
 VERSAO="$(grep -o '"version": "[^"]*"' "$RAIZ/package.json" | head -1 | cut -d'"' -f4)"
 [ -n "$VERSAO" ] || { echo "não consegui ler a versão do package.json" >&2; exit 1; }
 
@@ -49,10 +54,10 @@ StartupWMClass=argus-desktop
 Categories=Development;
 DESKTOP
 
-tar -C "$TRABALHO/src" -czf "$TRABALHO/argus-bin-$VERSAO.tar.gz" .
+tar -C "$TRABALHO/src" -czf "$TRABALHO/$PACOTE-$VERSAO.tar.gz" .
 
 cat > "$TRABALHO/PKGBUILD" <<PKGBUILD
-pkgname=argus-bin
+pkgname=$PACOTE
 pkgver=$VERSAO
 pkgrel=1
 pkgdesc='IDE desktop para varios projetos com agentes de IA (binario pre-compilado)'
@@ -61,10 +66,12 @@ url='https://github.com/ShinuuL/Argus'
 license=('custom')
 depends=('webkit2gtk-4.1' 'gtk3' 'libappindicator' 'librsvg' 'libgit2' 'openssl' 'alsa-lib' 'dbus')
 optdepends=('xdg-utils: abrir links no navegador padrao')
-provides=('argus')
-conflicts=('argus')
+provides=('argus-ide')
+# argus-bin<0.2 são as versões antigas deste mesmo pacote (até 0.1.x); o
+# argus-bin do AUR (0.38 em diante) não entra no conflito.
+conflicts=('argus-ide' 'argus-bin<0.2')
 options=('!debug')
-source=("argus-bin-\$pkgver.tar.gz")
+source=("$PACOTE-\$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 package() {
@@ -81,4 +88,4 @@ PKGBUILD
   PKGDEST="$DEST" makepkg -f --nodeps --noconfirm
 )
 
-echo "pacote: $DEST/argus-bin-$VERSAO-1-x86_64.pkg.tar.zst"
+echo "pacote: $DEST/$PACOTE-$VERSAO-1-x86_64.pkg.tar.zst"
