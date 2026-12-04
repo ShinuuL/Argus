@@ -122,6 +122,11 @@ export function startApp(): () => void {
         api.serversList(),
       ]);
       useApp.setState({ servers, autowork: Object.fromEntries(autowork.map((a) => [a.task, a])) });
+      // Sem a pasta do chat geral a opção some; o resto da IDE segue igual.
+      void api.chatGeralDir().then(
+        (chatDir) => useApp.setState({ chatDir }),
+        () => undefined,
+      );
       if (root) {
         app.applyRoot(root);
         // A raiz veio de ARGUS_ROOT: os eventos de status podem ter saído antes da interface ouvir.

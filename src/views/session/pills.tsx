@@ -480,6 +480,8 @@ export interface ComposerOptionsProps {
   /** Modo de acesso da conversa (só com tarefa criada). */
   access?: AccessMode;
   onAccess?: (a: AccessMode) => void;
+  /** Acesso fixo (chat geral): o texto aparece no lugar das opções. */
+  accessLocked?: string;
   /**
    * "Resumir a resposta": resposta final curta e didática. Ausente (conversa
    * nova, ainda sem tarefa) esconde a seção — a opção é gravada por conversa.
@@ -512,7 +514,7 @@ const WORK_MODE_SHORT: Record<WorkMode, string> = {
   Direct: "Na própria pasta; vale na hora.",
 };
 
-export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditable, noGit, onMode, access = "normal", onAccess, brief, onBrief, extra, extraChanged = 0, extraSummary }: ComposerOptionsProps) {
+export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditable, noGit, onMode, access = "normal", onAccess, accessLocked, brief, onBrief, extra, extraChanged = 0, extraSummary }: ComposerOptionsProps) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const aw = useAutoWork(project, taskId);
@@ -617,7 +619,9 @@ export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditab
         )}
         <div className="pop-sec">
           <div className="pop-title">Acesso nesta conversa</div>
-          {onAccess ? (
+          {accessLocked ? (
+            <p className="pop-help">{accessLocked}</p>
+          ) : onAccess ? (
             <div className="pop-list" role="radiogroup" aria-label="Acesso nesta conversa">
               {(["plan", "normal", "bypass"] as AccessMode[]).map((a) => (
                 <button

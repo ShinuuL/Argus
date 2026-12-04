@@ -214,6 +214,9 @@ export interface TaskCreateOptions {
   access?: AccessMode | null;
 }
 
+/** Pasta do chat geral: conversa fora de projeto, somente leitura, com o disco todo legível. */
+export const chatGeralDir = (): Promise<Path> => invoke("chat_geral_dir");
+
 /** Cria uma tarefa (isolada num worktree, ou direto na pasta) e devolve o id; o andamento chega em `onOrch`. */
 export const taskCreate = (project: Path, provider: string, prompt: string, opts: TaskCreateOptions = {}): Promise<TaskId> =>
   invoke("task_create", { project, provider, prompt, model: opts.model || null, mode: opts.mode ?? null, access: opts.access ?? null });

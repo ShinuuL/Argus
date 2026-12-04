@@ -43,6 +43,8 @@ export interface AppState {
   /** Projeto ativo (o da aba em foco ou o clicado na barra esquerda): base do painel direito e dos terminais novos. */
   selected: Path | null;
   tasks: Task[];
+  /** Pasta do chat geral (conversa fora de projeto); null até o backend responder. */
+  chatDir: Path | null;
   /** Último progresso de auto-work por tarefa. */
   autowork: Record<TaskId, AutoWorkEvent>;
   servers: ServerInfo[];
@@ -94,6 +96,7 @@ export const useApp = create<AppState>()((set, get) => ({
   statuses: {},
   selected: null,
   tasks: [],
+  chatDir: null,
   autowork: {},
   servers: [],
   usage: { cpu: 0, mem_used_mb: 0, mem_total_mb: 0 },

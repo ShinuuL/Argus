@@ -176,6 +176,7 @@ fn main() {
             agents::tasks_archive,
             agents::task_get,
             agents::task_create,
+            agents::chat_geral_dir,
             agents::task_cancel,
             agents::task_acp_answer,
             agents::task_reply,

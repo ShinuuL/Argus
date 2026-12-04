@@ -104,6 +104,43 @@ pub const AUTO_READ: &[&str] = &[
     "docker compose logs:*", "docker stats --no-stream:*",
 ];
 
+/// Só no modo Auto e fora do Windows: consultas do Linux (serviços, sessão,
+/// hardware, áudio, vídeo e rede). Ficam fora do Windows para não pesar a linha
+/// de comando, que lá tem limite de 32.767 caracteres.
+pub const AUTO_READ_LINUX: &[&str] = &[
+    "systemctl status:*", "systemctl list-units:*", "systemctl list-unit-files:*", "systemctl is-active:*",
+    "systemctl is-enabled:*", "systemctl is-failed:*", "systemctl show:*", "systemctl cat:*", "systemctl --user status:*",
+    "systemctl --user list-units:*", "systemctl --user is-active:*", "systemctl --user show:*", "systemd-analyze:*",
+    "loginctl:*", "hostnamectl", "hostnamectl status:*", "timedatectl", "timedatectl status:*", "localectl", "localectl status:*",
+    "lsmod", "modinfo:*", "dmesg:*", "sensors:*", "nvidia-smi:*", "inxi:*", "fastfetch:*", "neofetch:*", "vmstat:*",
+    "iostat:*", "swapon --show:*", "zramctl:*", "mount", "top -b:*", "w", "who:*", "last:*", "groups:*", "getent:*",
+    "printenv:*", "locale:*", "ldd:*", "ldconfig -p:*", "strings:*", "udevadm info:*", "upower:*", "fc-list:*",
+    "glxinfo:*", "vulkaninfo:*", "xrandr --listmonitors:*", "xrandr --query:*", "wlr-randr", "pactl list:*", "pactl info:*",
+    "wpctl status:*", "wpctl inspect:*", "nmcli device status:*", "nmcli connection show:*", "nmcli general:*",
+    "xdg-mime query:*", "gsettings get:*", "dconf read:*", "checkupdates:*", "flatpak info:*", "snap list:*",
+    // Rede: diagnóstico sem enviar dado (só cabeçalho no curl).
+    "ping -c:*", "dig:*", "nslookup:*", "host:*", "traceroute:*", "tracepath:*", "curl -I:*", "curl -sI:*", "curl --head:*",
+];
+
+/// Só no modo Auto: instalação de dependências pelos gerenciadores de pacote
+/// das linguagens e pelos que instalam só para o usuário. Fica de fora o que
+/// pede `sudo` (pacman, apt, dnf, yay/paru): o `sudo` está na lista de nocivos
+/// e, num turno sem terminal, não haveria quem digitasse a senha.
+pub const AUTO_INSTALL: &[&str] = &[
+    "npm install:*", "npm i:*", "npm ci:*", "npm update:*", "pnpm install:*", "pnpm i:*", "pnpm add:*", "pnpm update:*",
+    "yarn install:*", "yarn add:*", "bun install:*", "bun i:*", "bun add:*", "deno install:*", "pip install:*",
+    "pip3 install:*", "python -m pip install:*", "python3 -m pip install:*", "python -m venv:*", "python3 -m venv:*",
+    "uv pip install:*", "uv add:*", "uv sync:*", "uv venv:*", "pipx install:*", "cargo add:*", "cargo fetch:*",
+    "cargo install:*", "cargo update:*", "rustup target add:*", "rustup component add:*", "rustup update:*", "go get:*",
+    "go install:*", "go mod download:*", "go mod tidy:*", "dotnet restore:*", "dotnet add:*", "dotnet tool install:*",
+    "composer install:*", "composer require:*", "gem install:*", "bundle install:*", "flatpak install --user:*",
+    "brew install:*", "winget install:*", "scoop install:*",
+];
+
+/// Ferramentas do claude liberadas no modo Auto além do shell: pesquisa e
+/// leitura de página na web (sem elas, cada busca passava pelo classificador).
+pub const AUTO_TOOLS: &[&str] = &["WebSearch", "WebFetch"];
+
 /// As consultas do PowerShell para o modo Auto (só na ferramenta `PowerShell`).
 pub const AUTO_READ_POWERSHELL: &[&str] = &[
     "Get-Process:*", "Get-Service:*", "Get-NetTCPConnection:*", "Get-NetIPAddress:*", "Get-CimInstance:*",
@@ -363,6 +400,14 @@ pub fn opencode_restricted_config(project_cmds: &[String], levels: GitLevels) ->
 /// por isso as regras do Argus chegam como `allow`/`deny` no `POST /api/session`
 /// (ou no `PATCH` da sessão, nos turnos seguintes). A ordem importa: a última
 /// regra que casa vence.
+///
+/// Fora da pasta (`external_directory`, que vale para `cd`, leitura e escrita):
+/// - Auto: liberado. O Auto confia no agente e só barra os nocivos; negar fora
+///   da pasta bloqueava até `cd /tmp/...` e consultas no resto da máquina;
+/// - Restrito: negado, exceto a pasta de dados do Argus (anexos) e a pasta
+///   temporária, sem as quais o agente não lê o anexo que a própria IDE mandou;
+/// - Planejar no chat geral: liberado, porque o agente `plan` não escreve e a
+///   conversa existe para ler o computador.
 pub fn opencode_session_rules(project: &Path, levels: GitLevels, mode: PermissionMode, access: AccessMode) -> serde_json::Value {
     let rule = |action: &str, resource: &str, effect: &str| {
         serde_json::json!({ "action": action, "resource": resource, "effect": effect })
@@ -372,14 +417,17 @@ pub fn opencode_session_rules(project: &Path, levels: GitLevels, mode: Permissio
         // A política é desligada de propósito nesta conversa.
         AccessMode::Bypass => rules.push(rule("*", "*", "allow")),
         // O agente `plan` da própria CLI já traz as regras de só leitura.
-        AccessMode::Plan => {}
+        AccessMode::Plan => {
+            if crate::chat_geral::is(project) {
+                rules.push(rule("external_directory", "*", "allow"));
+            }
+        }
         AccessMode::Normal => {
             if mode == PermissionMode::Auto {
                 rules.push(rule("*", "*", "allow"));
                 for p in crate::harmful::opencode_session_deny_patterns() {
                     rules.push(rule("shell", &p, "deny"));
                 }
-                rules.push(rule("external_directory", "*", "deny"));
             } else {
                 rules.push(rule("shell", "*", "deny"));
                 let cmds = crate::procs::allowed_commands(project);
@@ -393,10 +441,28 @@ pub fn opencode_session_rules(project: &Path, levels: GitLevels, mode: Permissio
                 }
                 rules.push(rule("edit", "*", "allow"));
                 rules.push(rule("external_directory", "*", "deny"));
+                for dir in opencode_restricted_external_dirs() {
+                    rules.push(rule("external_directory", &dir, "allow"));
+                }
             }
         }
     }
     serde_json::Value::Array(rules)
+}
+
+/// Pastas fora do projeto que o Restrito do opencode ainda libera: a pasta de
+/// dados do Argus (anexos) e a temporária. Formato do recurso do opencode:
+/// `<pasta>/*`, com `/` (o `*` dele casa subpastas também).
+fn opencode_restricted_external_dirs() -> Vec<String> {
+    let mut v = Vec::new();
+    for d in [crate::paths::data_dir(), Some(std::env::temp_dir())].into_iter().flatten() {
+        let d = d.to_string_lossy().replace('\\', "/");
+        let p = format!("{}/*", d.trim_end_matches('/'));
+        if !v.contains(&p) {
+            v.push(p);
+        }
+    }
+    v
 }
 
 /// Argumentos de permissão para a linha de comando do claude.
@@ -513,8 +579,9 @@ pub fn apply(mut spec: CommandSpec, project: &Path, levels: GitLevels, mode: Per
             let haiku = spec.args.windows(2).any(|w| w[0] == "--model" && w[1].to_lowercase().contains("haiku"));
             if haiku {
                 if let Some(i) = spec.args.iter().position(|a| a == "--allowedTools") {
-                    spec.args.insert(i + 1, "PowerShell".into());
-                    spec.args.insert(i + 1, "Bash".into());
+                    let at = i + 1;
+                    let web = AUTO_TOOLS.iter().map(|t| t.to_string());
+                    spec.args.splice(at..at, ["Bash".to_string(), "PowerShell".to_string()].into_iter().chain(web));
                 }
             } else {
                 replace_after(&mut spec.args, "--permission-mode", "auto");
@@ -552,14 +619,26 @@ pub fn apply(mut spec: CommandSpec, project: &Path, levels: GitLevels, mode: Per
     spec
 }
 
-/// Entradas do `--allowedTools` que o modo Auto acrescenta: [`AUTO_READ`] para
-/// `Bash` e `PowerShell`, e [`AUTO_READ_POWERSHELL`] só para o `PowerShell`.
+/// Entradas do `--allowedTools` que o modo Auto acrescenta: [`AUTO_TOOLS`] (web),
+/// [`AUTO_READ`] e [`AUTO_INSTALL`] para o shell; no Windows também para o
+/// `PowerShell`, com [`AUTO_READ_POWERSHELL`]; fora dele, [`AUTO_READ_LINUX`].
 pub fn auto_read_tools() -> Vec<String> {
-    let mut v = Vec::new();
-    for tool in ["Bash", "PowerShell"] {
-        v.extend(AUTO_READ.iter().map(|p| format!("{tool}({p})")));
+    auto_read_tools_for(cfg!(windows))
+}
+
+/// [`auto_read_tools`] para um sistema escolhido. A ferramenta `PowerShell` só
+/// existe no Windows; as consultas do Linux só fazem sentido fora dele.
+fn auto_read_tools_for(windows: bool) -> Vec<String> {
+    let mut v: Vec<String> = AUTO_TOOLS.iter().map(|t| t.to_string()).collect();
+    let common = || AUTO_READ.iter().chain(AUTO_INSTALL);
+    if windows {
+        for tool in ["Bash", "PowerShell"] {
+            v.extend(common().map(|p| format!("{tool}({p})")));
+        }
+        v.extend(AUTO_READ_POWERSHELL.iter().map(|p| format!("PowerShell({p})")));
+    } else {
+        v.extend(common().chain(AUTO_READ_LINUX).map(|p| format!("Bash({p})")));
     }
-    v.extend(AUTO_READ_POWERSHELL.iter().map(|p| format!("PowerShell({p})")));
     v
 }
 
@@ -785,9 +864,16 @@ mod tests {
         let c = apply(base(), dir, lv, PermissionMode::Auto);
         let cut = c.args.iter().position(|x| x == "--disallowedTools").unwrap();
         let (allow, deny) = c.args.split_at(cut);
-        for x in ["Bash(pacman -Q:*)", "Bash(gh run view:*)", "Bash(ps:*)", "Bash(find:*)", "Bash(sqlite3 -readonly:*)", "PowerShell(Get-Process:*)", "PowerShell(ps:*)"] {
+        for x in ["Bash(pacman -Q:*)", "Bash(gh run view:*)", "Bash(ps:*)", "Bash(find:*)", "Bash(sqlite3 -readonly:*)"] {
             assert!(allow.iter().any(|a| a == x), "faltou {x}");
         }
+        let win = auto_read_tools_for(true);
+        for x in ["PowerShell(Get-Process:*)", "PowerShell(ps:*)", "PowerShell(npm install:*)"] {
+            assert!(win.iter().any(|a| a == x), "faltou no Windows {x}");
+        }
+        assert!(!win.iter().any(|a| a.contains("systemctl")), "consulta do Linux não vai para o Windows");
+        let lin = auto_read_tools_for(false);
+        assert!(lin.iter().any(|a| a == "Bash(systemctl status:*)") && !lin.iter().any(|a| a.starts_with("PowerShell(")));
         for x in ["Bash(find * -delete*)", "Bash(find * -exec*)", "PowerShell(find * -exec*)"] {
             assert!(deny.iter().any(|a| a == x), "faltou negar {x}");
         }
@@ -795,10 +881,34 @@ mod tests {
         for x in ["Bash(sed:*)", "Bash(awk:*)", "Bash(curl:*)", "Bash(python:*)", "Bash(fd:*)"] {
             assert!(!allow.iter().any(|a| a == x), "{x} não pode entrar");
         }
+        // Web, instalação de dependências e consultas do Linux.
+        for x in ["WebSearch", "WebFetch", "Bash(npm install:*)", "Bash(cargo add:*)", "Bash(pip install:*)", "Bash(curl -I:*)"] {
+            assert!(allow.iter().any(|a| a == x), "faltou {x}");
+        }
+        // Instalação do sistema (com sudo) e o que altera serviço continuam de fora.
+        for x in ["Bash(sudo:*)", "Bash(pacman -S:*)", "Bash(apt install:*)", "Bash(systemctl start:*)", "Bash(systemctl:*)"] {
+            assert!(!allow.iter().any(|a| a == x), "{x} não pode entrar");
+        }
         let r = apply(base(), dir, lv, PermissionMode::Restricted);
-        assert!(!r.args.iter().any(|a| a == "Bash(pacman -Q:*)" || a == "Bash(find:*)"));
+        assert!(!r.args.iter().any(|a| a == "Bash(pacman -Q:*)" || a == "Bash(find:*)" || a == "WebSearch" || a == "Bash(npm install:*)"));
         // Toda entrada do Auto é uma regra bem formada (sem espaço sobrando).
-        assert!(auto_read_tools().iter().all(|t| t.ends_with(')') && !t.contains("( ") && !t.contains(" )")));
+        for windows in [true, false] {
+            let t = auto_read_tools_for(windows);
+            assert!(t.iter().all(|t| AUTO_TOOLS.contains(&t.as_str()) || (t.ends_with(')') && !t.contains("( ") && !t.contains(" )"))));
+            // Sem entrada repetida.
+            let mut u = t.clone();
+            u.sort();
+            u.dedup();
+            assert_eq!(u.len(), t.len(), "entrada repetida no Auto (windows={windows})");
+        }
+        // No Windows a linha de comando inteira tem limite de 32.767 caracteres;
+        // conta a linha deste sistema trocando a parte do Auto pela do Windows.
+        let len = |v: &[String]| v.iter().map(|a| a.len() + 3).sum::<usize>();
+        let total = len(&c.args) - len(&auto_read_tools()) + len(&auto_read_tools_for(true));
+        eprintln!("linha do Auto no Windows: {total} caracteres");
+        // O pedido vai pelo stdin; somam-se só o aviso de sistema, o modelo e as
+        // pastas extras (poucos milhares). 26 mil deixa folga para eles.
+        assert!(total < 26_000, "linha do Auto grande demais para o Windows: {total}");
     }
 
     /// Regras V2 gravadas na sessão do serviço compartilhado. Nunca `ask`: num
@@ -815,7 +925,8 @@ mod tests {
         let auto = opencode_session_rules(dir, lv, PermissionMode::Auto, AccessMode::Normal);
         assert_eq!(auto[0], rule("*", "*", "allow"));
         assert!(has(&auto, &rule("shell", "rm -rf /*", "deny")));
-        assert!(has(&auto, &rule("external_directory", "*", "deny")));
+        // `cd` e leitura fora da pasta passam no Auto (antes eram negados).
+        assert!(!auto.to_string().contains("external_directory"));
         assert!(!auto.to_string().contains("\"ask\""));
         // Regras V2 viajam como argumento de `opencode api --data`; no Windows
         // um JSON grande estoura a linha de comando (issue vista em 24/11).
@@ -827,12 +938,20 @@ mod tests {
         assert!(has(&r, &rule("shell", "git status *", "allow")));
         assert!(has(&r, &rule("edit", "*", "allow")));
         assert!(has(&r, &rule("external_directory", "*", "deny")));
+        // Os anexos do Argus e a pasta temporária continuam legíveis, depois da negação.
+        let deny_at = r.as_array().unwrap().iter().position(|x| x == &rule("external_directory", "*", "deny")).unwrap();
+        let tmp = format!("{}/*", std::env::temp_dir().to_string_lossy().replace('\\', "/").trim_end_matches('/'));
+        let tmp_at = r.as_array().unwrap().iter().position(|x| x == &rule("external_directory", &tmp, "allow")).unwrap();
+        assert!(tmp_at > deny_at, "a última regra que casa vence");
 
         // Bypass libera tudo; Planejar não grava regra (o agente `plan` da CLI já limita).
         let b = opencode_session_rules(dir, lv, PermissionMode::Auto, AccessMode::Bypass);
         assert_eq!(b, serde_json::json!([rule("*", "*", "allow")]));
         let p = opencode_session_rules(dir, lv, PermissionMode::Auto, AccessMode::Plan);
         assert_eq!(p, serde_json::json!([]));
+        // No chat geral o `plan` lê fora da pasta (não escreve em lugar nenhum).
+        let c = opencode_session_rules(&crate::chat_geral::dir(), lv, PermissionMode::Restricted, AccessMode::Plan);
+        assert_eq!(c, serde_json::json!([rule("external_directory", "*", "allow")]));
     }
 
     #[test]

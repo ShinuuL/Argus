@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod audit;
 pub mod audit_rec;
 pub mod caveman;
+pub mod chat_geral;
 pub mod autowork;
 pub mod checklist;
 pub mod checkpoints;

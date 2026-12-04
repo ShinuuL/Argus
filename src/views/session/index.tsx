@@ -431,6 +431,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   // Projeto com a pasta apagada não recebe conversa nova.
   const projects = useMemo(() => allProjects.filter((p) => !p.missing), [allProjects]);
   const root = useApp((s) => s.root);
+  const chatDir = useApp((s) => s.chatDir);
   const selectedProject = useApp((s) => s.selected);
   const selectedSub = useApp((s) => (taskId == null ? null : (s.subagentOf[taskId] ?? null)));
   const unread = useApp((s) => taskId != null && !!s.unread[taskId]);
@@ -551,9 +552,15 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
 
   const providerId = provider || (providers.find((p) => p.id === "claude") ?? providers[0])?.id || "claude";
   /** Projeto da conversa: o da tarefa, ou o escolhido para a conversa nova. */
+  const wanted = tabProject ?? selectedProject;
   const newProject =
-    projects.find((p) => samePath(p.path, tabProject ?? selectedProject))?.path ?? projects[0]?.path ?? null;
+    (chatDir && samePath(chatDir, wanted) ? chatDir : null) ??
+    projects.find((p) => samePath(p.path, wanted))?.path ??
+    projects[0]?.path ??
+    null;
   const project = task?.project ?? newProject;
+  /** Chat geral: fora de projeto, sempre somente leitura (o core força o acesso). */
+  const isChatGeral = !!chatDir && samePath(project, chatDir);
   const modeInfo = useWorkModeInfo(taskId == null ? newProject : null, active);
   const isGit = modeInfo?.is_git ?? true;
   /** Modo da conversa nova: sem git só existe o direto. */
@@ -836,7 +843,9 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     : noSession
       ? "Esta tarefa não tem sessão da CLI para continuar."
       : taskId == null
-        ? newProject
+        ? isChatGeral
+          ? "Pergunte sobre o sistema ou qualquer arquivo do computador…"
+          : newProject
           ? "Descreva a tarefa…"
           : // Sem nenhum projeto, a caixa mandava escolher um na pílula que não
             // tem o que listar, enquanto o centro da tela mandava abrir a pasta
@@ -927,7 +936,10 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
           icon={<Icon name="folder" size={12} />}
           placeholder="Nenhum projeto"
           value={newProject ?? ""}
-          options={projects.map((p) => ({ value: p.path, label: p.name }))}
+          options={[
+            ...(chatDir ? [{ value: chatDir, label: "Chat geral (sem projeto)" }] : []),
+            ...projects.map((p) => ({ value: p.path, label: p.name })),
+          ]}
           onChange={(v) => useWorkbench.getState().setChatProject(tabId, v || null)}
         />
       )}
@@ -989,8 +1001,9 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         modeEditable={taskId == null && !!newProject && isGit}
         noGit={taskId == null && !isGit}
         onMode={setModeChoice}
-        access={task?.access ?? accessChoice}
+        access={isChatGeral ? "plan" : (task?.access ?? accessChoice)}
         onAccess={closed ? undefined : (a) => void changeAccess(a)}
+        accessLocked={isChatGeral ? "Chat geral: somente leitura. O agente lê qualquer arquivo do computador, mas não altera nada." : undefined}
       />
     </>
   );

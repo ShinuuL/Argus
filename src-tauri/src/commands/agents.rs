@@ -280,6 +280,12 @@ pub async fn task_create(
     ctx.orch.submit_with(project, &provider, prompt, SubmitOptions { model, mode, access }).map_err(err)
 }
 
+/// Pasta do chat geral (conversa fora de projeto), criada se faltar.
+#[tauri::command]
+pub async fn chat_geral_dir() -> Result<PathBuf, String> {
+    argus_core::chat_geral::ensure().map_err(|e| format!("não foi possível criar a pasta do chat geral: {e}"))
+}
+
 /// Troca o modelo da tarefa (ausente ou vazio = padrão da CLI); vale a partir do próximo turno.
 #[tauri::command]
 pub async fn task_set_model(ctx: State<'_, AppCtx>, id: TaskId, model: Option<String>) -> Result<(), String> {

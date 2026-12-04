@@ -1339,9 +1339,17 @@ impl Orchestrator {
                     crate::memory::for_project(&t.project).map(|m| m.0).as_deref(),
                     self.brief(t.id),
                 );
-                if t.access == crate::permissions::AccessMode::Plan { format!("{PLAN_NOTE} {note}") } else { note }
+                // O chat geral também roda em Planejar, mas não é plano de
+                // nada: o aviso dele diz que é só leitura e pede resposta.
+                if crate::chat_geral::is(&t.project) {
+                    format!("{} {note}", crate::chat_geral::NOTE)
+                } else if t.access == crate::permissions::AccessMode::Plan {
+                    format!("{PLAN_NOTE} {note}")
+                } else {
+                    note
+                }
             }),
-            access: t.access,
+            access: crate::chat_geral::effective_access(&t.project, t.access),
             effort: self.effort(t.id),
             max_budget_usd: self.limits(t.id).max_budget_usd,
             fallback_model: self.limits(t.id).fallback_model,
@@ -3220,6 +3228,10 @@ impl Orchestrator {
                 let claude = Path::new(&spec.program).file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("claude"));
                 dirs.push(if claude { root } else { crate::memory::dir(&root) });
             }
+        }
+        // Chat geral: a raiz do disco fica legível (o turno é sempre Planejar).
+        if crate::chat_geral::is(&task.project) {
+            dirs.extend(crate::chat_geral::read_dirs(&spec.program));
         }
         let spec = crate::attachments::apply_add_dirs(spec, &dirs);
         // Celulares Android: MCP do Screen-Mirror, se configurado e ligado.

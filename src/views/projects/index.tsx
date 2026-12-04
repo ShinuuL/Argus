@@ -227,6 +227,7 @@ export default function ProjectsView() {
   const ready = useApp((s) => s.ready);
   const projects = useApp((s) => s.projects);
   const statuses = useApp((s) => s.statuses);
+  const chatDir = useApp((s) => s.chatDir);
   const tasks = useApp((s) => s.tasks);
   const selected = useApp((s) => s.selected);
   const pickRoot = useApp((s) => s.pickRoot);
@@ -261,7 +262,9 @@ export default function ProjectsView() {
 
   const q = query.trim().toLowerCase();
   const rows = useMemo(() => {
-    return projects
+    // O chat geral entra como um grupo à parte, antes dos projetos.
+    const listed: Project[] = chatDir ? [{ name: "Chat geral", path: chatDir, kinds: [] }, ...projects] : projects;
+    return listed
       .map((p: Project) => {
         const all = tasks.filter((t) => samePath(t.project, p.path));
         const nameHit = !q || p.name.toLowerCase().includes(q);
@@ -274,7 +277,7 @@ export default function ProjectsView() {
         return { project: p, sessions, tree: branchTree(sessions), total: all.length, show: nameHit || sessions.length > 0 };
       })
       .filter((r) => r.show);
-  }, [projects, tasks, q, hideClosed, showArchived]);
+  }, [projects, chatDir, tasks, q, hideClosed, showArchived]);
 
   const allCollapsed = projects.length > 0 && projects.every((p) => collapsed[p.path]);
   const toggleAll = () =>
@@ -504,6 +507,7 @@ export default function ProjectsView() {
         {rows.map(({ project: p, sessions, tree, total }) => {
           const open = q ? true : !collapsed[p.path];
           const isSel = samePath(p.path, selected);
+          const isChat = samePath(p.path, chatDir);
           const toggle = () => {
             useApp.getState().select(p.path);
             if (open && !isSel) return;
@@ -516,15 +520,15 @@ export default function ProjectsView() {
                 role="treeitem"
                 aria-expanded={open}
                 tabIndex={0}
-                title={p.missing ? `${p.path}
+                title={isChat ? "Conversas fora de projeto: somente leitura, com acesso aos arquivos do computador" : p.missing ? `${p.path}
 (pasta ausente)` : p.path}
                 onClick={toggle}
-                onContextMenu={(e) => projectMenu(e, p)}
+                onContextMenu={isChat ? undefined : (e) => projectMenu(e, p)}
                 onKeyDown={(e) => onActivateKey(e, toggle)}
               >
                 <span className="pj-name ellipsis">{p.name || baseName(p.path)}</span>
-                <GitInfo status={statuses[p.path]} kinds={p.kinds} missing={p.missing} />
-                {!p.missing && <ProjectServerButton project={p.path} />}
+                {!isChat && <GitInfo status={statuses[p.path]} kinds={p.kinds} missing={p.missing} />}
+                {!p.missing && !isChat && <ProjectServerButton project={p.path} />}
                 {!p.missing && (
                   <button
                     className="pj-ibtn pj-add"
