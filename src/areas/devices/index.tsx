@@ -122,6 +122,11 @@ export default function DevicesArea() {
   const devices = list?.devices ?? [];
   const current = devices.find((d) => d.serial === sel) ?? devices[0];
   const problem = status ? missing(status) : null;
+  // No quadro, o painel abre no modo só tela do Screen-Mirror: o espelho e a
+  // coluna de ferramentas ao lado. Logcat, arquivos e o resto ficam no "abrir
+  // fora". O aparelho só vai no endereço depois que o usuário escolhe um aqui;
+  // antes disso o painel usa o último que ele mesmo lembrou.
+  const frameUrl = url ? `${url}${url.includes("?") ? "&" : "?"}tela=1${sel ? `&serial=${encodeURIComponent(sel)}` : ""}` : null;
   const saveDir = () => {
     const d = dirInput.trim();
     if (d) void run(() => api.devicesSetDir(d));
@@ -232,7 +237,7 @@ export default function DevicesArea() {
             {url ? (
               <iframe
                 key={frameKey}
-                src={url}
+                src={frameUrl ?? url}
                 title="Painel do Screen-Mirror"
                 allow="clipboard-read; clipboard-write; fullscreen"
               />

@@ -712,6 +712,15 @@ pub struct StreamParser {
     ctx: HashMap<String, (String, ContextUsage)>,
     /// Tamanho da janela por modelo, informado pela CLI (`modelUsage.*.contextWindow`).
     windows: HashMap<String, u64>,
+    /// `task_id` da CLI -> id do subagente solto (do `task_started`). O
+    /// `task_updated` só traz o `task_id`.
+    task_ids: HashMap<String, String>,
+    /// Último texto de cada subagente aberto: vira o resultado quando o fim
+    /// não vem pelo `task_notification` (que é quem traz o resumo).
+    last_text: HashMap<String, String>,
+    /// Subagentes soltos que o `task_updated` já deu por terminados e que
+    /// ainda esperam o `task_notification`: id -> (ok, sessão).
+    finished: HashMap<String, (bool, String)>,
 }
 
 /// Janela informada pela CLI para `model`: o nome exato ou, como a chave do
@@ -806,6 +815,22 @@ impl StreamParser {
         Some(cur)
     }
 
+    /// Fecha os subagentes soltos da sessão `sid` que terminaram sem
+    /// `task_notification` (ver `task_updated`). O resultado é o último texto
+    /// que o subagente escreveu.
+    fn close_finished(&mut self, sid: &str) -> Vec<AgentEvent> {
+        let ids: Vec<String> = self.finished.iter().filter(|(_, (_, s))| s == sid).map(|(id, _)| id.clone()).collect();
+        let mut evs = Vec::new();
+        for id in ids {
+            let Some((ok, _)) = self.finished.remove(&id) else { continue };
+            if self.open.remove(&id).is_some() {
+                let result = self.last_text.remove(&id).unwrap_or_default();
+                evs.push(AgentEvent::SubagentEnd { id, ok, result });
+            }
+        }
+        evs
+    }
+
     pub fn parse(&mut self, line: &str) -> Vec<AgentEvent> {
         let line = line.trim();
         if line.is_empty() {
@@ -828,6 +853,9 @@ impl StreamParser {
                         Some("text") => {
                             let t = s(block, "text");
                             if !t.is_empty() {
+                                if let Some(p) = parent.filter(|p| self.open.contains_key(*p)) {
+                                    self.last_text.insert(p.to_string(), t.to_string());
+                                }
                                 evs.push(AgentEvent::Text(t.to_string()).scoped(parent));
                             }
                         }
@@ -917,7 +945,7 @@ impl StreamParser {
                 evs
             }
             Some("result") => {
-                let mut evs = Vec::new();
+                let mut evs = self.close_finished(v.get("session_id").and_then(Value::as_str).unwrap_or(""));
                 // Uso por modelo (preferido: já traz custo por modelo); senão o agregado.
                 // Já inclui o consumo dos subagentes.
                 let mut usages = Vec::new();
@@ -1006,6 +1034,8 @@ impl StreamParser {
                 // Fim de um subagente lançado em segundo plano.
                 (Some("task_notification"), _) => {
                     let id = s(&v, "tool_use_id");
+                    self.finished.remove(id);
+                    self.last_text.remove(id);
                     if self.open.get(id) == Some(&true) {
                         self.open.remove(id);
                         let stats = v.get("usage").and_then(|u| subagent_stats(id, u));
@@ -1103,10 +1133,38 @@ impl StreamParser {
                 // `tasks` com `task_id`/`task_type`/`description`, e `[]` quando
                 // nada está de pé). É a única fonte que diz, a qualquer momento,
                 // se matar a CLI agora joga trabalho fora.
-                (Some("background_tasks_changed"), _) => match v.get("tasks").and_then(Value::as_array) {
-                    Some(tasks) => vec![AgentEvent::BackgroundTasks { live: tasks.len() }],
-                    None => vec![],
-                },
+                (Some("background_tasks_changed"), sid) => {
+                    let mut evs = self.close_finished(sid.unwrap_or(""));
+                    if let Some(tasks) = v.get("tasks").and_then(Value::as_array) {
+                        evs.push(AgentEvent::BackgroundTasks { live: tasks.len() });
+                    }
+                    evs
+                }
+                (Some("task_started"), _) => {
+                    let id = s(&v, "tool_use_id");
+                    let task = s(&v, "task_id");
+                    if !task.is_empty() && self.open.contains_key(id) {
+                        self.task_ids.insert(task.to_string(), id.to_string());
+                    }
+                    vec![]
+                }
+                // Fim de um subagente solto visto pelo estado da tarefa. Quase
+                // sempre o `task_notification` vem logo atrás e fecha com o
+                // resumo; quando o agente principal já leu o resultado sozinho
+                // (TaskOutput), a CLI não notifica, e o subagente ficava
+                // "em segundo plano" para sempre na tela. Quem fecha nesse caso
+                // é a próxima lista de segundo plano ou o `result` da sessão.
+                (Some("task_updated"), sid) => {
+                    let status = v.pointer("/patch/status").and_then(Value::as_str).unwrap_or("");
+                    if matches!(status, "completed" | "failed" | "killed" | "stopped" | "cancelled") {
+                        if let Some(id) = self.task_ids.remove(s(&v, "task_id")) {
+                            if self.open.get(&id) == Some(&true) {
+                                self.finished.insert(id, (status == "completed", sid.unwrap_or("").to_string()));
+                            }
+                        }
+                    }
+                    vec![]
+                }
                 // task_started/task_progress/task_updated, status e hooks ok: sem evento de UI.
                 _ => vec![],
             },
@@ -1810,6 +1868,39 @@ mod tests {
                 AgentEvent::SubagentStats { id: "tA".into(), duration_ms: Some(4000), tokens: Some(120), tool_uses: Some(3) },
                 AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "ok".into() },
             ]
+        );
+    }
+
+    /// Subagente solto cujo resultado o agente principal leu sozinho: a CLI
+    /// não manda `task_notification`, só `task_updated` e a lista nova. O fim
+    /// sai na lista, com o último texto do subagente; o de outra sessão não.
+    #[test]
+    fn background_subagent_ends_without_notification() {
+        let mut p = StreamParser::new();
+        p.parse(N_A);
+        let launched = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tA","content":"em segundo plano"}]},"parent_tool_use_id":null,"tool_use_result":{"status":"async_launched","isAsync":true}}"#;
+        p.parse(launched);
+        p.parse(r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"tA","task_type":"local_agent","session_id":"s1"}"#);
+        p.parse(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Relatório final"}]},"parent_tool_use_id":"tA","session_id":"s1"}"#);
+        assert!(p.parse(r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"status":"completed"},"session_id":"s1"}"#).is_empty());
+        assert_eq!(
+            p.parse(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"outra"}"#),
+            vec![AgentEvent::BackgroundTasks { live: 0 }]
+        );
+        assert_eq!(
+            p.parse(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"s1"}"#),
+            vec![AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "Relatório final".into() }, AgentEvent::BackgroundTasks { live: 0 }]
+        );
+        // Com o aviso no meio (o caso comum), quem fecha é ele, uma vez só.
+        p.parse(N_A);
+        p.parse(launched);
+        p.parse(r#"{"type":"system","subtype":"task_started","task_id":"a2","tool_use_id":"tA","session_id":"s1"}"#);
+        p.parse(r#"{"type":"system","subtype":"task_updated","task_id":"a2","patch":{"status":"completed"},"session_id":"s1"}"#);
+        let done = r#"{"type":"system","subtype":"task_notification","tool_use_id":"tA","status":"completed","summary":"feito","session_id":"s1"}"#;
+        assert_eq!(p.parse(done), vec![AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "feito".into() }]);
+        assert_eq!(
+            p.parse(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"s1"}"#),
+            vec![AgentEvent::BackgroundTasks { live: 0 }]
         );
     }
 
