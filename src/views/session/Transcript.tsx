@@ -9,6 +9,7 @@ import { Icon } from "@/shell/icons";
 import { MessageView } from "@/views/chat";
 import { acpAskRef, isAskTool, parseAsk, splitAskBlock } from "./ask";
 import { AskCard } from "./AskCard";
+import { SudoCard, splitSudoBlocks } from "./SudoCard";
 import { allowAndRetry } from "./actions";
 import { QuoteAction, SelectionBar, useQuoteSelection } from "./quote";
 import { CavemanAction } from "./caveman";
@@ -393,10 +394,16 @@ export function Transcript(props: TranscriptProps) {
       case "text": {
         // Perguntas com opções escritas no bloco ```argus-ask viram o cartão clicável.
         // `argus-feito: N` marca um item da lista do usuário (painel Agentes); não é para ler.
-        const { text, ask, quebrado } = splitAskBlock(entry.text.replace(/^\s*`?argus-feito:\s*\d+`?\s*$/gm, "").trim());
+        const semAsk = splitAskBlock(entry.text.replace(/^\s*`?argus-feito:\s*\d+`?\s*$/gm, "").trim());
+        const { ask, quebrado } = semAsk;
+        // Comando com sudo vira cartão para o usuário rodar no terminal (ver SudoCard).
+        const { text, comandos } = splitSudoBlocks(semAsk.text);
         return (
           <TimelineItem key={key} dot={<Dot status="text" />} className="tl-text">
             {text && <MessageView event={{ Text: text }} />}
+            {comandos.length > 0 && (
+              <SudoCard comandos={comandos} project={props.project ?? null} onDone={live ? undefined : props.onRetry} />
+            )}
             {ask && (
               <AskCard
                 questions={ask}

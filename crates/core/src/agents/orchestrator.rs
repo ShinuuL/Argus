@@ -177,6 +177,14 @@ Antes de agir, junte numa pergunta só tudo o que depende de autorização do us
 Quando o próprio usuário pediu a ação no turno (abrir uma sessão nova, um fork), diga isso na mensagem antes de executar.";
 pub const ASK_NOTE: &str = "Quando precisar que o usuário escolha entre opções antes de continuar, termine a resposta com um bloco de código de linguagem argus-ask contendo um objeto JSON com a chave questions: uma lista de perguntas, cada uma com header (rótulo curto), question (a pergunta completa), multiSelect (true ou false) e options (de 2 a 4, cada uma com label e description). Pare logo depois do bloco: a interface mostra as opções e a escolha volta como a próxima mensagem. Pergunta aberta vai em texto normal.";
 
+/// Comandos com `sudo`/administrador: o agente não roda (`sudo` está na lista de
+/// nocivos e não há quem digite a senha num turno sem terminal). Ele escreve o
+/// comando num bloco ```argus-sudo, que a interface transforma num cartão para o
+/// usuário abrir no terminal integrado (`SudoCard.tsx`).
+pub const SUDO_NOTE: &str = "Comando que precisa de sudo, su ou administrador (instalar pacote do sistema, mexer em serviço, partição ou arquivo de /etc) você não roda nem tenta contornar: \
+escreva-o completo, com o sudo na frente, num bloco de código de linguagem argus-sudo, um comando por linha, e diga em uma frase o que ele faz. \
+A interface mostra um cartão para o usuário rodar no terminal; depois que ele avisar, confira o resultado com comandos de leitura.";
+
 /// Aviso de sistema completo: isolamento (se for o caso), preferências e memória
 /// (`crate::memory::note`) e o aviso de perguntas com opções. Só depende do modo e
 /// de caminhos, então não muda entre turnos.
@@ -204,6 +212,7 @@ pub fn compose_note(mode: WorkMode, project: &Path, memory: Option<&str>, brief:
         parts.push(m.to_string());
     }
     parts.push(ASK_NOTE.to_string());
+    parts.push(SUDO_NOTE.to_string());
     parts.push(SHELL_NOTE.to_string());
     parts.push(AUTO_NOTE.to_string());
     if brief {
@@ -5955,15 +5964,15 @@ mod tests {
         let iso = compose_note(WorkMode::Isolated, &proj, Some(&mem), false);
         assert!(iso.starts_with(&isolation_note(&proj)) && iso.ends_with(AUTO_NOTE) && iso.contains(&mem), "{iso}");
         let direct = compose_note(WorkMode::Direct, &proj, Some(&mem), false);
-        assert_eq!(direct, format!("{mem} {ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
+        assert_eq!(direct, format!("{mem} {ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
         assert!(direct.contains("Preferencias.md") && direct.contains("Memoria.md"));
         assert!(!iso.contains('\n') && !iso.contains('"'));
         assert_eq!(compose_note(WorkMode::Isolated, &proj, Some(&mem), false), iso, "estável entre turnos");
-        assert_eq!(compose_note(WorkMode::Direct, &proj, None, false), format!("{ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
+        assert_eq!(compose_note(WorkMode::Direct, &proj, None, false), format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
         // "Resumir a resposta" entra no fim e nao mexe no resto: o aviso e texto
         // fixo entre turnos, e alteracao no meio regravaria o cache.
         let curto = compose_note(WorkMode::Direct, &proj, None, true);
-        assert_eq!(curto, format!("{ASK_NOTE} {SHELL_NOTE} {AUTO_NOTE} {BRIEF_NOTE}"));
+        assert_eq!(curto, format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {BRIEF_NOTE}"));
         assert!(!curto.contains('\n') && !curto.contains('"'));
         // Orientação de economia de contexto (texto fixo: o aviso é o mesmo a cada turno).
         assert!(SHELL_NOTE.contains("git status -s") && SHELL_NOTE.contains("offset e limit"));
