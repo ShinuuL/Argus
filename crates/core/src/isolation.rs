@@ -73,7 +73,7 @@ pub fn is_git_repo(project: &Path) -> bool {
     project.join(".git").exists()
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let mut cmd = std::process::Command::new(crate::agents::orchestrator::resolve_program("git"));
     crate::login_path::clean_child_env(&mut cmd);
     cmd.args(args).current_dir(dir).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());

@@ -244,11 +244,42 @@ impl Finding {
     }
 }
 
-const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git", ".argus-worktrees"];
+const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git", ".argus-worktrees", "dist"];
 const COMMENT_MARKS: &[&str] = &["//", "#", "/*", "<!--", "--", ";", "*", "'", "REM "];
 
 fn is_word(c: Option<char>) -> bool {
     c.is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// A palavra é citada, não é um marcador: dentro de string, entre crases ou aspas,
+/// nome de arquivo (`TODO.md`) ou par com barra (`TODO/FIXME`).
+fn cited(before: &str, after: &str) -> bool {
+    let mut quotes = 0;
+    let mut escaped = false;
+    for c in before.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quotes += 1;
+        }
+    }
+    if quotes % 2 == 1 {
+        return true;
+    }
+    let mut prev = before.chars().rev();
+    match prev.next() {
+        Some('`' | '"' | '\'') => return true,
+        Some('/') if prev.next().is_some_and(|c| is_word(Some(c)) || c == '`') => return true,
+        _ => {}
+    }
+    let mut next = after.chars();
+    match next.next() {
+        Some('`' | '"' | '\'' | '/') => true,
+        Some('.') => is_word(next.next()),
+        _ => false,
+    }
 }
 
 /// Procura `TODO`/`FIXME` (palavra inteira, depois de um marcador de comentário).
@@ -262,7 +293,7 @@ pub fn find_marker(line: &str) -> Option<(&'static str, String)> {
                 continue;
             }
             let before = &line[..at];
-            if !COMMENT_MARKS.iter().any(|m| before.contains(m)) {
+            if !COMMENT_MARKS.iter().any(|m| before.contains(m)) || cited(before, &line[from..]) {
                 continue;
             }
             let mut rest = line[from..].trim_start();
@@ -278,8 +309,46 @@ pub fn find_marker(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
-/// Varre TODO/FIXME em arquivos de texto, ignorando target/node_modules/.git.
+/// Varre TODO/FIXME em arquivos de texto. Num repositório git, só os arquivos que o
+/// git enxerga (versionados ou novos, fora do `.gitignore`); sem git, percorre a
+/// pasta ignorando target/node_modules/.git/dist.
 pub fn scan_todos(root: &Path) -> Vec<Finding> {
+    let mut out = match crate::isolation::git(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
+        Some(list) => {
+            let mut v = Vec::new();
+            for rel in list.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+                let rel = String::from_utf8_lossy(rel).replace('\\', "/");
+                if rel.split('/').any(|seg| SKIP_DIRS.contains(&seg)) {
+                    continue;
+                }
+                scan_file(&root.join(&rel), &rel, &mut v);
+            }
+            v
+        }
+        None => scan_tree(root),
+    };
+    out.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+    out
+}
+
+fn scan_file(path: &Path, rel: &str, out: &mut Vec<Finding>) {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    if crate::checklist::CHECKLIST_FILES.contains(&name) || std::fs::metadata(path).map(|m| !m.is_file() || m.len() > 1_000_000).unwrap_or(true) {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(path) else { return };
+    if bytes.contains(&0) {
+        return; // binário
+    }
+    let Ok(s) = String::from_utf8(bytes) else { return };
+    for (i, l) in s.lines().enumerate() {
+        if let Some((kind, text)) = find_marker(l) {
+            out.push(Finding { file: rel.to_string(), line: i + 1, kind, text });
+        }
+    }
+}
+
+fn scan_tree(root: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -296,23 +365,13 @@ pub fn scan_todos(root: &Path) -> Vec<Finding> {
                 }
                 continue;
             }
-            if !ft.is_file() || crate::checklist::CHECKLIST_FILES.contains(&name.as_str()) || e.metadata().map(|m| m.len() > 1_000_000).unwrap_or(true) {
+            if !ft.is_file() {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&path) else { continue };
-            if bytes.contains(&0) {
-                continue; // binário
-            }
-            let Ok(s) = String::from_utf8(bytes) else { continue };
             let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-            for (i, l) in s.lines().enumerate() {
-                if let Some((kind, text)) = find_marker(l) {
-                    out.push(Finding { file: rel.clone(), line: i + 1, kind, text });
-                }
-            }
+            scan_file(&path, &rel, &mut out);
         }
     }
-    out.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     out
 }
 
@@ -1033,6 +1092,35 @@ mod tests {
         assert!(f[0].listed_in(&doc));
         assert!(!f[1].listed_in(&doc));
         assert_eq!(find_marker("x = TODOS"), None);
+    }
+
+    #[test]
+    fn marcador_citado_nao_conta() {
+        assert_eq!(find_marker("//! pendências (PENDENCIAS.md, TODO/FIXME no código)"), None);
+        assert_eq!(find_marker("/// Procura `TODO`/`FIXME` (palavra inteira)"), None);
+        assert_eq!(find_marker("/// Check-list (PENDENCIAS.md ou TODO.md na raiz)."), None);
+        assert_eq!(find_marker("write(p, \"fn a() {}\\n// TODO: tratar erro\\n\")"), None);
+        assert_eq!(find_marker("# TODO: Remove this in v3").map(|m| m.1), Some("Remove this in v3".into()));
+        assert_eq!(find_marker("// TODO. revisar").map(|m| m.1), Some(". revisar".into()));
+        assert_eq!(find_marker(r#"let s = "a\"b"; // FIXME: lento"#).map(|m| m.0), Some("FIXME"));
+    }
+
+    #[test]
+    fn varredura_respeita_gitignore() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        if crate::isolation::git(p, &["init", "-q"]).is_none() {
+            return; // sem git na máquina: o caminho sem git já é coberto por scans_todos
+        }
+        std::fs::create_dir_all(p.join("gen/android")).unwrap();
+        std::fs::create_dir_all(p.join("dist")).unwrap();
+        std::fs::write(p.join(".gitignore"), "/gen\n").unwrap();
+        std::fs::write(p.join("gen/android/a.kt"), "// TODO: gerado\n").unwrap();
+        std::fs::write(p.join("dist/b.js"), "// TODO: build\n").unwrap();
+        std::fs::write(p.join("c.rs"), "// TODO: real\n").unwrap();
+        let f = scan_todos(p);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].file, "c.rs");
     }
 
     #[test]
