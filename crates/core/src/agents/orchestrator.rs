@@ -2783,6 +2783,9 @@ impl Orchestrator {
                     continue;
                 }
                 if !prov.host_turn_started(&raw) {
+                    // Linha entre turnos (ex.: aviso de fim de subagente). Vai
+                    // para o log do último turno, senão o diagnóstico não a vê.
+                    host.lock().unwrap_or_else(|e| e.into_inner()).log.lock().unwrap_or_else(|e| e.into_inner()).line("out_idle", &raw);
                     for ev in prov.parse_line(&raw) {
                         self.record(id, &task, task.turns as i64, ev);
                     }
@@ -2826,7 +2829,13 @@ impl Orchestrator {
         let log = crate::agentlog::TurnLog::new(&task.provider, id, turn);
         log.line(
             "meta",
-            &format!("provider={} task={} turn={} turno de segundo plano: a CLI comecou um turno sozinha", task.provider, id, turn),
+            &format!(
+                "provider={} task={} turn={} turno de segundo plano: a CLI comecou um turno sozinha cwd={}",
+                task.provider,
+                id,
+                turn,
+                task.workdir.as_ref().unwrap_or(&task.project).display()
+            ),
         );
         host.lock().unwrap_or_else(|e| e.into_inner()).set_log(log.clone());
         let opts = self.turn_options(task);

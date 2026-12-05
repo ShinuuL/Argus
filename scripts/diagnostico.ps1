@@ -11,6 +11,7 @@
     2. Subagentes em segundo plano: quais foram soltos e nunca receberam o
        aviso de fim (task_notification), e se a CLI mandou o task_updated.
     3. Uso: turnos por projeto, provedor, modelo e dia; falhas e tempos.
+    4. Tokens: entrada, cache (escrita e leitura), saída e onde pesam.
 
   Não grava nada fora do relatório, não mexe no banco e não mostra pedido,
   resposta nem aviso de sistema: só contagens, tamanhos e nomes de pasta.
@@ -128,18 +129,28 @@ $regexOpcao = '(?<= )(' + (($opcoes | ForEach-Object { [regex]::Escape($_) }) -j
 $turnos = New-Object System.Collections.Generic.List[object]
 $linhas = New-Object System.Collections.Generic.List[object]
 $presos = New-Object System.Collections.Generic.List[object]
+$usos = New-Object System.Collections.Generic.List[object]
+# Subagentes por tarefa, somando todos os arquivos dela: o aviso de fim costuma
+# chegar entre turnos ou no turno seguinte, não no arquivo que soltou.
+$soltos = @{}       # "tarefa|tool_use_id" -> arquivo que soltou
+$avisados = @{}     # "tarefa|tool_use_id" -> $true
+$atualizados = @{}  # "tarefa|tool_use_id" -> status do task_updated
+$taskIds = @{}      # "tarefa|task_id" -> tool_use_id
+$entreTurnos = 0    # linhas out_idle (versões a partir da 0.1.12)
+
+function Campo([string]$json, [string]$nome) {
+    # Primeira ocorrência de "nome":<número>; 0 quando não há.
+    $m = [regex]::Match($json, '"' + $nome + '":(\d+)')
+    if ($m.Success) { return [long]$m.Groups[1].Value } else { return [long]0 }
+}
 
 foreach ($f in $arquivos) {
     $null = $f.Name -match '^(\w+)-(\d+)-(\d+)\.log$'
     $prov = $Matches[1]; $tarefaId = [int]$Matches[2]
     $t = [ordered]@{
         Arquivo = $f.Name; Provedor = $prov; Tarefa = $tarefaId; Dia = $f.LastWriteTime.ToString("yyyy-MM-dd")
-        Projeto = "?"; Modelo = "padrão"; Linha = 0; Erro = ""; ResultMs = $null; Host = $false
+        Projeto = "?"; Modelo = "padrão"; Linha = 0; Erro = ""; ResultMs = $null; Host = $false; Fundo = $false
     }
-    $soltos = @{}       # tool_use_id -> $true
-    $avisados = @{}     # tool_use_id -> $true
-    $atualizados = @{}  # tool_use_id -> status do task_updated
-    $taskIds = @{}      # task_id -> tool_use_id
 
     foreach ($l in [IO.File]::ReadLines($f.FullName)) {
         # "<data> <rótulo> <texto>"
@@ -166,6 +177,7 @@ foreach ($f in $arquivos) {
             "meta" {
                 if ($texto -match 'cwd=(.+)$') { $t.Projeto = Split-Path -Leaf $Matches[1].Trim() }
                 if ($texto -like 'host reaproveitado*') { $t.Host = $true }
+                if ($texto -like '*turno de segundo plano: a CLI*') { $t.Fundo = $true }
             }
             "err" {
                 if (-not $t.Erro -and $texto -match '206|muito grande|too long|n.o foi poss.vel|failed|erro') {
@@ -177,27 +189,55 @@ foreach ($f in $arquivos) {
             }
             default {
                 if ($rotulo -notlike "out*") { continue }
-                if ($texto -like '*"async_launched"*' -and $texto -match '"tool_use_id":"([^"]+)"') { $soltos[$Matches[1]] = $true }
+                if ($rotulo -eq "out_idle") { $entreTurnos++ }
+                $pre = "$tarefaId|"
+                if ($texto -like '*"async_launched"*' -and $texto -match '"tool_use_id":"([^"]+)"') {
+                    if (-not $soltos.ContainsKey($pre + $Matches[1])) { $soltos[$pre + $Matches[1]] = $f.Name }
+                }
                 elseif ($texto -like '*"subtype":"task_started"*' -and $texto -match '"task_id":"([^"]+)"') {
                     $tid = $Matches[1]
-                    if ($texto -match '"tool_use_id":"([^"]+)"') { $taskIds[$tid] = $Matches[1] }
+                    if ($texto -match '"tool_use_id":"([^"]+)"') { $taskIds[$pre + $tid] = $Matches[1] }
                 }
                 elseif ($texto -like '*"subtype":"task_updated"*' -and $texto -match '"task_id":"([^"]+)"') {
-                    $tid = $Matches[1]
-                    if ($texto -match '"status":"([^"]+)"' -and $taskIds.ContainsKey($tid)) { $atualizados[$taskIds[$tid]] = $Matches[1] }
+                    $tid = $pre + $Matches[1]
+                    if ($texto -match '"status":"([^"]+)"' -and $taskIds.ContainsKey($tid)) { $atualizados[$pre + $taskIds[$tid]] = $Matches[1] }
                 }
-                elseif ($texto -like '*"subtype":"task_notification"*' -and $texto -match '"tool_use_id":"([^"]+)"') { $avisados[$Matches[1]] = $true }
+                elseif ($texto -like '*"subtype":"task_notification"*' -and $texto -match '"tool_use_id":"([^"]+)"') { $avisados[$pre + $Matches[1]] = $true }
+                elseif ($rotulo -ne "out_stale_idle" -and $texto.StartsWith('{') -and $texto -like '*"type":"result"*') {
+                    # Só números do bloco "usage" do turno (o texto da resposta
+                    # vem na mesma linha e não é lido). "modelUsage" acumula a
+                    # vida do processo inteiro e fica de fora.
+                    $i = $texto.IndexOf('"usage":{')
+                    if ($i -ge 0) {
+                        $fim = $texto.IndexOf('"modelUsage"', $i)
+                        $u = if ($fim -gt $i) { $texto.Substring($i, $fim - $i) } else { $texto.Substring($i) }
+                        $usos.Add([pscustomobject]@{
+                            Arquivo = $f.Name; Tarefa = $tarefaId; Dia = $t.Dia
+                            Entrada = (Campo $u 'input_tokens'); Leitura = (Campo $u 'cache_read_input_tokens')
+                            Escrita = (Campo $u 'cache_creation_input_tokens'); Saida = (Campo $u 'output_tokens')
+                            Escrita1h = (Campo $u 'ephemeral_1h_input_tokens'); Escrita5m = (Campo $u 'ephemeral_5m_input_tokens')
+                            Chamadas = (Campo $texto 'num_turns'); Subagentes = (Campo $texto 'spawned')
+                        })
+                    }
+                }
             }
-        }
-    }
-    foreach ($id in $soltos.Keys) {
-        if (-not $avisados.ContainsKey($id)) {
-            $st = if ($atualizados.ContainsKey($id)) { $atualizados[$id] } else { "(sem task_updated neste arquivo)" }
-            $presos.Add([pscustomobject]@{ Tarefa = $tarefaId; Arquivo = $f.Name; Subagente = $id; TaskUpdated = $st })
         }
     }
     $turnos.Add([pscustomobject]$t)
 }
+foreach ($k in $soltos.Keys) {
+    if (-not $avisados.ContainsKey($k)) {
+        $tar, $id = $k -split '\|', 2
+        $st = if ($atualizados.ContainsKey($k)) { $atualizados[$k] } else { "(sem task_updated)" }
+        $presos.Add([pscustomobject]@{ Tarefa = [int]$tar; Arquivo = $soltos[$k]; Subagente = $id; TaskUpdated = $st })
+    }
+}
+# Turno de segundo plano de versão antiga não grava a pasta: herda a da tarefa.
+$pastaDa = @{}
+foreach ($t in $turnos) { if ($t.Projeto -ne "?") { $pastaDa[$t.Tarefa] = $t.Projeto } }
+foreach ($t in $turnos) { if ($t.Projeto -eq "?" -and $pastaDa.ContainsKey($t.Tarefa)) { $t.Projeto = $pastaDa[$t.Tarefa] } }
+$projetoDe = @{}
+foreach ($t in $turnos) { $projetoDe[$t.Arquivo] = $t }
 
 # ---------------------------------------------------------------------------
 Titulo "1. Linha de comando (erro 206)"
@@ -233,10 +273,14 @@ if ($presos.Count -eq 0) {
 } else {
     Diga "Cada linha é um subagente que a tela pode ter deixado em 'em segundo plano'."
     Diga "TaskUpdated = status final que a CLI mandou sem o aviso (a correção nova fecha por ele)."
-    foreach ($p in $presos) {
+    foreach ($p in ($presos | Sort-Object Tarefa)) {
         Diga ("  tarefa {0,-5} {1,-34} {2}" -f $p.Tarefa, $p.Subagente, $p.TaskUpdated)
     }
-    Diga "Obs.: o aviso pode cair no log do turno seguinte da mesma tarefa; confira com -Tarefa <n>."
+}
+if ($entreTurnos -eq 0) {
+    Diga ""
+    Diga "Obs.: nenhum log tem linhas de entre turnos (out_idle). Antes da 0.1.12 o aviso"
+    Diga "que chega com a conversa parada não ia para o log; a lista acima pode ter falso positivo."
 }
 
 # ---------------------------------------------------------------------------
@@ -266,11 +310,81 @@ if ($tempos.Count) {
 }
 $reuso = @($turnos | Where-Object { $_.Host }).Count
 Diga ("Turnos que reaproveitaram o processo da conversa: {0} de {1}" -f (Num $reuso), (Num $turnos.Count))
+$fundo = @($turnos | Where-Object { $_.Fundo }).Count
+Diga ("Turnos abertos pela CLI sozinha (fim de subagente/comando em segundo plano): {0}" -f (Num $fundo))
 $falhas = @($turnos | Where-Object { $_.Erro })
 Diga ""
 Diga ("Turnos com erro no log: {0}" -f $falhas.Count)
 foreach ($g in ($falhas | Group-Object Erro | Sort-Object Count -Descending | Select-Object -First 8)) {
     Diga ("  {0,4}x  {1}" -f $g.Count, $g.Name)
+}
+
+# ---------------------------------------------------------------------------
+Titulo "4. Tokens (Claude)"
+if ($usos.Count -eq 0) {
+    Diga "Nenhum resultado de turno com uso no período."
+} else {
+    $sEnt = ($usos | Measure-Object Entrada -Sum).Sum
+    $sLei = ($usos | Measure-Object Leitura -Sum).Sum
+    $sEsc = ($usos | Measure-Object Escrita -Sum).Sum
+    $sSai = ($usos | Measure-Object Saida -Sum).Sum
+    $s1h = ($usos | Measure-Object Escrita1h -Sum).Sum
+    $s5m = ($usos | Measure-Object Escrita5m -Sum).Sum
+    $prompt = $sEnt + $sLei + $sEsc
+    Diga ("Turnos com uso: {0}; chamadas à API: {1}; subagentes iniciados: {2}" -f (Num $usos.Count), (Num ($usos | Measure-Object Chamadas -Sum).Sum), (Num ($usos | Measure-Object Subagentes -Sum).Sum))
+    Diga ""
+    Diga ("  Entrada sem cache        {0,16}" -f (Num $sEnt))
+    Diga ("  Escrita de cache         {0,16}   (1 h: {1}; 5 min: {2})" -f (Num $sEsc), (Num $s1h), (Num $s5m))
+    Diga ("  Leitura de cache         {0,16}" -f (Num $sLei))
+    Diga ("  Saída                    {0,16}" -f (Num $sSai))
+    if ($prompt -gt 0) {
+        Diga ""
+        Diga ("Do que foi lido pelo modelo, {0:N1}% veio do cache." -f (100.0 * $sLei / $prompt))
+    }
+    # Peso relativo no preço, em unidades de "token de entrada" (tabela da
+    # Anthropic: escrita 5 min 1,25x, escrita 1 h 2x, leitura 0,1x, saída 5x).
+    # Não é valor em dólar: mostra onde o gasto se concentra.
+    $pEnt = $sEnt; $pEsc = 1.25 * $s5m + 2 * $s1h + 1.25 * [Math]::Max(0, $sEsc - $s1h - $s5m)
+    $pLei = 0.1 * $sLei; $pSai = 5 * $sSai
+    $pTot = $pEnt + $pEsc + $pLei + $pSai
+    if ($pTot -gt 0) {
+        Diga ""
+        Diga "Onde o custo pesa (proporção aproximada):"
+        Diga ("  entrada {0:N0}%  escrita de cache {1:N0}%  leitura de cache {2:N0}%  saída {3:N0}%" -f `
+            (100 * $pEnt / $pTot), (100 * $pEsc / $pTot), (100 * $pLei / $pTot), (100 * $pSai / $pTot))
+    }
+    # Cache frio: o turno reescreveu mais do que leu. Acontece com processo novo
+    # (sem reaproveitar o host), conversa parada além da validade do cache ou
+    # troca de modelo/opções.
+    $frios = @($usos | Where-Object { $_.Escrita -gt 20000 -and $_.Escrita -gt $_.Leitura })
+    if ($frios.Count) {
+        $friosNovos = @($frios | Where-Object { $projetoDe.ContainsKey($_.Arquivo) -and -not $projetoDe[$_.Arquivo].Host }).Count
+        Diga ""
+        Diga ("Turnos com cache frio (escreveu mais de 20 mil e mais do que leu): {0}, somando {1} tokens de escrita" -f `
+            (Num $frios.Count), (Num ($frios | Measure-Object Escrita -Sum).Sum))
+        Diga ("  desses, {0} abriram processo novo da CLI" -f (Num $friosNovos))
+    }
+    Diga ""
+    Diga "Por projeto (milhares de tokens):"
+    Diga ("  {0,-30} {1,6} {2,10} {3,10} {4,10} {5,8}" -f "projeto", "turnos", "leitura", "escrita", "saída", "cache%")
+    $porProj = $usos | Group-Object { if ($projetoDe.ContainsKey($_.Arquivo)) { $projetoDe[$_.Arquivo].Projeto } else { "?" } }
+    foreach ($g in ($porProj | Sort-Object { ($_.Group | Measure-Object Escrita -Sum).Sum + ($_.Group | Measure-Object Saida -Sum).Sum * 4 } -Descending | Select-Object -First 10)) {
+        $l = ($g.Group | Measure-Object Leitura -Sum).Sum; $e = ($g.Group | Measure-Object Escrita -Sum).Sum
+        $n = ($g.Group | Measure-Object Entrada -Sum).Sum; $o = ($g.Group | Measure-Object Saida -Sum).Sum
+        $pct = if (($l + $e + $n) -gt 0) { 100.0 * $l / ($l + $e + $n) } else { 0 }
+        $nome = if ($g.Name.Length -gt 30) { $g.Name.Substring(0, 30) } else { $g.Name }
+        Diga ("  {0,-30} {1,6} {2,10} {3,10} {4,10} {5,7:N1}%" -f $nome, (Num $g.Count), (Num ($l / 1000)), (Num ($e / 1000)), (Num ($o / 1000)), $pct)
+    }
+    Diga ""
+    Diga "Por dia (milhares de tokens de saída e de escrita de cache):"
+    foreach ($g in ($usos | Group-Object Dia | Sort-Object Name)) {
+        Diga ("  {0}  saída {1,8}  escrita {2,8}" -f $g.Name, (Num (($g.Group | Measure-Object Saida -Sum).Sum / 1000)), (Num (($g.Group | Measure-Object Escrita -Sum).Sum / 1000)))
+    }
+    Diga ""
+    Diga "Turnos mais caros (escrita de cache + 5x saída, em milhares):"
+    foreach ($x in ($usos | Sort-Object { $_.Escrita + 5 * $_.Saida } -Descending | Select-Object -First 5)) {
+        Diga ("  tarefa {0,-5} {1}  escrita {2,7}  saída {3,6}  leitura {4,8}  chamadas {5}" -f $x.Tarefa, $x.Dia, (Num ($x.Escrita / 1000)), (Num ($x.Saida / 1000)), (Num ($x.Leitura / 1000)), $x.Chamadas)
+    }
 }
 
 $saida | Set-Content -LiteralPath $relatorio -Encoding UTF8
