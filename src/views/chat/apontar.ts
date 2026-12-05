@@ -29,6 +29,8 @@ export interface Apontado {
   tokens: string[];
   /** Caixa do elemento na janela, em px CSS: é o recorte da foto. */
   caixa: { x: number; y: number; w: number; h: number };
+  /** Rota da página, quando o elemento veio do app do projeto (aba Prévia). */
+  endereco?: string;
 }
 
 const Z = "2147483646";
@@ -155,7 +157,7 @@ function descrever(el: Element, mapa: Map<string, string[]>): Apontado {
 /** Texto que vai ao agente, um elemento por bloco. */
 export function textoDoApontado(a: Apontado): string {
   const linhas = [
-    a.comp || a.src ? `Componente: ${a.comp ?? "?"}${a.src ? ` (${a.src})` : ""}` : "Componente: fora do código do Argus (sem endereço)",
+    a.comp || a.src ? `Componente: ${a.comp ?? "?"}${a.src ? ` (${a.src})` : ""}` : "Componente: sem endereço no código",
     `Elemento: <${a.tag}>${a.texto ? ` com o texto "${a.texto}"` : ""}`,
     `Seletor: ${a.seletor}`,
     `Tamanho na tela: ${a.largura}×${a.altura} px`,

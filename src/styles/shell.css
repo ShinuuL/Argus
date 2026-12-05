@@ -343,8 +343,16 @@ button.df-file:hover { background: var(--bg-hover); }
 .sh-chat.term-full .bottom.collapsed .terms { display: flex; }
 
 /* Inspetor */
-.rp > .ui-tabs { align-items: center; gap: 0; padding: 6px 4px; overflow-x: auto; scrollbar-width: none; }
-.rp > .ui-tabs::-webkit-scrollbar { display: none; }
+.rp > .ui-tabs { align-items: center; gap: 0; padding: 6px 4px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.rp > .ui-tabs::-webkit-scrollbar { height: 0; }
+/* Barra fina só com o mouse em cima: a roda já rola, a barra mostra onde se está. */
+.rp > .ui-tabs:hover { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.rp > .ui-tabs:hover::-webkit-scrollbar { height: 3px; }
+.rp > .ui-tabs:hover::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-pill); }
+/* Borda esmaecida do lado em que há aba escondida. */
+.rp > .ui-tabs[data-mais-dir] { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.rp > .ui-tabs[data-mais-esq] { mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.rp > .ui-tabs[data-mais-esq][data-mais-dir] { mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 /* As abas do inspetor não cabem em ~300 px: mais justas, e a lista rola (a ativa vem para a vista). */
 .rp > .ui-tabs .ui-tab { flex: none; padding: 3px 6px; font-size: var(--fs-2); }
 

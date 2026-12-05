@@ -148,13 +148,40 @@ pub async fn workspace_pick_root(app: AppHandle) -> Result<Option<PathBuf>, Stri
     .await
 }
 
-/// Abre `path` como pasta raiz (varre projetos, liga o watcher, emite status).
+/// Abre `path` como pasta raiz (varre projetos, liga o watcher, emite status)
+/// e a grava como a última escolhida, para o próximo início reabri-la.
 #[tauri::command]
 pub async fn workspace_open_root(app: AppHandle, path: PathBuf) -> Result<RootInfo, String> {
-    blocking(move || open_root(&app, path)).await
+    blocking(move || {
+        let info = open_root(&app, path)?;
+        remember_root(&app, &info.root);
+        Ok(info)
+    })
+    .await
 }
 
-/// Pasta raiz já aberta (ex.: via `ARGUS_ROOT`), ou None.
+/// Grava a raiz escolhida no banco. Falha só vai para o stderr: a raiz já
+/// está aberta, apenas não será reaberta no próximo início.
+fn remember_root(app: &AppHandle, dir: &Path) {
+    let ctx = app.state::<AppCtx>();
+    if let Some(db) = ctx.orch.db() {
+        if let Err(e) = workspace::save_last_root(db, dir) {
+            eprintln!("última pasta raiz não gravada: {e}");
+        }
+    }
+}
+
+/// Pasta raiz do início: `ARGUS_ROOT` (se for pasta) tem prioridade; sem ela,
+/// a última escolhida, se ainda existir. None = abre sem raiz, como antes.
+pub fn startup_root(app: &AppHandle) -> Option<(PathBuf, &'static str)> {
+    if let Some(dir) = std::env::var_os("ARGUS_ROOT").map(PathBuf::from).filter(|d| d.is_dir()) {
+        return Some((dir, "ARGUS_ROOT"));
+    }
+    let ctx = app.state::<AppCtx>();
+    ctx.orch.db().and_then(workspace::last_root).map(|d| (d, "última pasta raiz"))
+}
+
+/// Pasta raiz já aberta no início (`ARGUS_ROOT` ou a última escolhida), ou None.
 #[tauri::command]
 pub async fn workspace_current(ctx: State<'_, AppCtx>) -> Result<Option<RootInfo>, String> {
     let root = ctx.root.lock().map_err(err)?.clone();

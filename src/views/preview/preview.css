@@ -21,3 +21,50 @@
 .pv-empty h2 { margin: 0; font-size: var(--fs-2); font-weight: 600; color: var(--text); }
 .pv-empty p { margin: 0; font-size: var(--fs-2); color: var(--text-2); line-height: 1.5; }
 .pv-empty .pv-actions { justify-content: flex-start; }
+
+/* Configuração do Apontar (Bento): cartão com três passos numerados. */
+.pv-setup { margin: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); font-size: var(--fs-3); }
+.pv-setup code { font: var(--font-mono); font-size: var(--fs-2); }
+.pv-setup-h { display: flex; flex-direction: column; gap: 3px; }
+.pv-setup-h b { font-size: var(--fs-4); font-weight: 600; color: var(--text); }
+.pv-setup-h span { color: var(--text-2); line-height: 1.5; }
+.pv-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pv-steps > li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); min-width: 0; }
+.pv-steps > li.on { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.pv-steps > li > .ui-btn { flex: none; align-self: center; }
+.pv-step-n { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--radius-pill); border: 1px solid var(--border-strong); color: var(--text-2); font-size: var(--fs-1); font-weight: 600; }
+.pv-step-n.on { border-color: var(--accent); color: var(--accent-text); }
+.pv-step-n.ok { border-color: transparent; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.pv-step-c { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pv-step-c > b { font-weight: 600; color: var(--text); }
+.pv-step-c > span { color: var(--text-2); font-size: var(--fs-2); line-height: 1.5; }
+.pv-code-box { margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); overflow: hidden; }
+.pv-code-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--border); font: var(--font-mono); font-size: var(--fs-1); color: var(--text-2); }
+.pv-code { margin: 0; padding: 8px 10px; font: var(--font-mono); white-space: pre; overflow-x: auto; color: var(--text); }
+
+/* Fonte da prévia: o app (servidor de dev) ou os mockups do agente. */
+.pv-src { display: flex; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--border); flex: none; }
+.pv-src > button { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 0; border-radius: var(--radius-pill); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-2); cursor: pointer; }
+.pv-src > button:hover { color: var(--text); }
+.pv-src > button.on { background: var(--selection); color: var(--text); }
+.pv-src-n { font-size: var(--fs-1); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.pv > .pv { flex: 1; min-height: 0; height: auto; }
+.pv-mk-sel { flex: 1 1 auto; min-width: 0; max-width: 260px; font-size: var(--fs-2); padding: 3px 8px; border-radius: var(--radius-md); }
+.pv-mk-hora { flex: none; text-align: right; }
+
+/* Tamanho de tela emulado (Livre · Celular · Tablet). */
+.pv-dev { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); overflow: hidden; flex: none; }
+.pv-dev > button { border: 0; border-radius: 0; background: none; padding: 2px 9px; font: inherit; font-size: var(--fs-1); color: var(--text-2); cursor: pointer; }
+.pv-dev > button + button { border-left: 1px solid var(--border-strong); }
+.pv-dev > button:hover { color: var(--text); }
+.pv-dev > button.on { background: var(--selection); color: var(--text); }
+.pv-palco { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; background: var(--bg); padding: 12px; }
+.pv-encaixe { position: relative; flex: none; }
+.pv-aparelho { position: absolute; top: 0; left: 0; transform-origin: 0 0; padding: 8px; border-radius: 36px; background: var(--surface-2); border: 1px solid var(--border-strong); box-shadow: 0 18px 40px var(--shadow); display: flex; }
+.pv-aparelho.tablet { border-radius: 28px; }
+.pv-aparelho > .pv-frame { flex: 1; width: 100%; height: 100%; border-radius: 28px; background: var(--bg); }
+.pv-aparelho.tablet > .pv-frame { border-radius: 20px; }
+.pv-escala { position: absolute; right: 10px; bottom: 6px; font-size: var(--fs-1); color: var(--text-2); font-variant-numeric: tabular-nums; }
+/* Prévia como aba do editor: ocupa a área toda. */
+.pv-page { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.pv-page > .pv, .pv-page > .pv-empty { flex: 1; min-height: 0; }

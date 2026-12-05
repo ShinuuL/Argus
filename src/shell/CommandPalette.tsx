@@ -163,6 +163,14 @@ function commands(): Cmd[] {
     });
   }
   list.push({
+    id: "tabpage-preview",
+    group: "Abrir como aba",
+    label: "Prévia",
+    keys: "previa preview app mockup celular emular mobile tela responsiva aba",
+    lead: <Icon name="eye" size={14} className="pal-ic" />,
+    run: () => (layout.setArea("chat"), wb.openPageTab("preview")),
+  });
+  list.push({
     id: "tabarea-dashboard",
     group: "Abrir como aba",
     label: "Painel",

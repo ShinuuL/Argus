@@ -1,0 +1,118 @@
+/*
+ * Tema Vidro (glassmorphism + Spatial UI). Só vale com data-theme="vidro" e só
+ * usa os tokens --glass-* de tokens.css: nenhuma cor direta aqui.
+ *
+ * O canvas com luz colorida fica no .shell; as faixas que pintavam --page
+ * (barra do topo, barra de ícones, corpo) ficam transparentes porque o token
+ * é transparent neste tema. As ilhas do shell viram vidro: preenchimento
+ * translúcido, desfoque com saturação, brilho de 1 px no alto e sombra longa.
+ * Menus, popovers e campos continuam nas superfícies opacas.
+ */
+[data-theme="vidro"] body,
+[data-theme="vidro"] .shell,
+[data-theme="vidro"] .sp {
+  background: var(--glass-canvas);
+  background-attachment: fixed;
+}
+
+[data-theme="vidro"] .sh-main > .pj,
+[data-theme="vidro"] .sh-main > .wb-center > .wb-area,
+[data-theme="vidro"] .sh-main > .rp,
+[data-theme="vidro"] .sh-body > .ui-area,
+[data-theme="vidro"] .sh-main .bottom,
+[data-theme="vidro"] .sh-chat.term-full .ta-head,
+[data-theme="vidro"] .sh-chat.term-full .ta-side,
+[data-theme="vidro"] .sh-chat.term-full > .sh-main {
+  background: var(--glass-sheen), var(--glass-fill);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hilite), 0 24px 48px var(--glass-shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  transition: border-color 200ms ease;
+}
+/* visionOS: painel grande não cresce no foco; a borda é que acende. */
+[data-theme="vidro"] .sh-main > .wb-center > .wb-area:focus-within,
+[data-theme="vidro"] .sh-body > .ui-area:focus-within {
+  border-color: var(--glass-border-focus);
+}
+
+/* Contêineres que pintavam --bg ou --surface por cima do vidro. */
+[data-theme="vidro"] .ui-area,
+[data-theme="vidro"] .wb-tabs,
+[data-theme="vidro"] .wb-body,
+[data-theme="vidro"] .cv-root,
+[data-theme="vidro"] .ui-side,
+[data-theme="vidro"] .sa-sb,
+[data-theme="vidro"] .mxa-sb,
+[data-theme="vidro"] .gt-sb {
+  background: transparent;
+}
+[data-theme="vidro"] .ui-card,
+[data-theme="vidro"] .ui-vazio,
+[data-theme="vidro"] .sa-panel,
+[data-theme="vidro"] .srva-panel,
+[data-theme="vidro"] .gt-side,
+[data-theme="vidro"] .gt-center,
+[data-theme="vidro"] .set-appear-row,
+[data-theme="vidro"] .set-theme,
+[data-theme="vidro"] .el-papel,
+[data-theme="vidro"] .pv-setup {
+  background: var(--glass-fill-soft);
+  border-color: var(--glass-border);
+}
+[data-theme="vidro"] .ui-it.on,
+[data-theme="vidro"] .ui-tab.on {
+  background: var(--glass-fill-strong);
+  box-shadow: inset 0 0 0 1px var(--glass-border);
+}
+
+/* Botão principal em pílula, como no visionOS. */
+[data-theme="vidro"] .ui-btn,
+[data-theme="vidro"] button.primary {
+  border-radius: var(--radius-pill);
+}
+[data-theme="vidro"] .ui-btn.g {
+  background: var(--glass-fill-soft);
+  border-color: var(--glass-border);
+}
+[data-theme="vidro"] .ui-btn.g:hover:not(:disabled) {
+  background: var(--glass-fill-strong);
+}
+
+/* Camadas flutuantes mais usadas: quase opacas e com desfoque, para ler bem. */
+[data-theme="vidro"] .pal {
+  background: var(--glass-solid);
+  border-color: var(--glass-border);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+}
+
+/* Cartão do tema na Aparência: a amostra mostra o canvas com luz. */
+.set-swatch[data-theme="vidro"] { background: var(--glass-canvas); }
+.set-swatch[data-theme="vidro"] .set-sw-side { background: var(--glass-fill); border-right-color: var(--glass-border); }
+
+/*
+ * Quem pede menos transparência recebe painéis sólidos; e o desfoque sai em
+ * quem pede menos movimento (é o efeito mais caro de compor, e no Linux com
+ * WebKit sem DMA-BUF a composição é em software).
+ */
+@media (prefers-reduced-transparency: reduce) {
+  [data-theme="vidro"] .sh-main > .pj,
+  [data-theme="vidro"] .sh-main > .wb-center > .wb-area,
+  [data-theme="vidro"] .sh-main > .rp,
+  [data-theme="vidro"] .sh-body > .ui-area,
+  [data-theme="vidro"] .sh-main .bottom {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="vidro"] .sh-main > .pj,
+  [data-theme="vidro"] .sh-main > .wb-center > .wb-area,
+  [data-theme="vidro"] .sh-main > .rp,
+  [data-theme="vidro"] .sh-body > .ui-area,
+  [data-theme="vidro"] .sh-main .bottom {
+    transition: none;
+  }
+}

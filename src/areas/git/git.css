@@ -58,3 +58,30 @@
 .gt-conn-acc { color: var(--text-2); font-size: var(--fs-2); overflow-wrap: anywhere; }
 /* O rodapé encosta embaixo para os cartões da fileira terminarem na mesma linha. */
 .gt-conn-foot { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; }
+
+/*
+ * Bento: tabelas da área em cartão arredondado, abas sem régua embaixo e as
+ * colunas da revisão (arquivos e diff) como painéis com raio.
+ */
+.gt-top { border-bottom: 0; padding-right: 22px; }
+.gt-tabs { padding: 4px 22px 8px; }
+.gt-body { padding: 4px 22px 18px; }
+.gt-body > table.ui-t, .gt-body > .ui-card > table.ui-t { border-collapse: separate; border-spacing: 0; }
+.gt-body > table.ui-t { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); }
+.gt-body > table.ui-t tr:last-child td { border-bottom: 0; }
+.gt-body > table.ui-t th { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
+.gt-rhead { border-bottom: 0; padding: 8px 22px; }
+.gt-review { gap: 12px; padding: 0 12px 12px; }
+.gt-side { border: 1px solid var(--border); border-radius: var(--radius-panel); }
+.gt-center { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.gt-msg { background: var(--bg); border-color: var(--border-strong); border-radius: var(--radius-lg); font-size: var(--fs-3); }
+.gt-msg:focus { outline: 0; border-color: var(--focus); }
+.gt-fname { font-size: var(--fs-2); }
+.gt-diff { border-radius: 0; background: transparent; }
+.gt-conn-card { padding: 14px 16px; gap: 8px; }
+/* Sem overflow: hidden na tabela (cortaria colunas numa janela estreita): o
+   raio vai nas células dos cantos. */
+.gt-body > table.ui-t th:first-child { border-top-left-radius: var(--radius-xl); }
+.gt-body > table.ui-t th:last-child { border-top-right-radius: var(--radius-xl); }
+.gt-body > table.ui-t tr:last-child td:first-child { border-bottom-left-radius: var(--radius-xl); }
+.gt-body > table.ui-t tr:last-child td:last-child { border-bottom-right-radius: var(--radius-xl); }

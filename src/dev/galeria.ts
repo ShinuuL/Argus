@@ -150,6 +150,8 @@ export function montarCenario(
   abrirSessao?: (task: number) => void,
 ): void {
   if (cen.tema) trocarTema(cen.tema);
-  irPara(cen.area);
+  // A sessão primeiro: abri-la leva à área de Conversas, e um cenário de outra
+  // área que precisa de conversa ativa (Agentes › Elenco) voltaria para o chat.
   if (cen.sessao != null) abrirSessao?.(cen.sessao);
+  irPara(cen.area);
 }

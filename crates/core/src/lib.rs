@@ -28,6 +28,8 @@ pub mod outbox;
 pub mod paths;
 pub mod permissions;
 pub mod polish;
+pub mod previa;
+pub mod estilos_ui;
 pub mod procs;
 pub mod pty;
 pub mod remote;

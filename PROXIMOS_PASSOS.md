@@ -474,6 +474,7 @@ tempo.
       `aviso_de` por eles. Hoje o orquestrador cola o aviso só no prompt do
       agente principal (`orchestrator.rs:2535`), que é o único prompt que o
       Argus escreve — o prompt do subagente quem monta é a CLI.
+      **05/12/2026:** a tela que define o elenco existe (Agentes › Elenco, `src/areas/agents/Elenco.tsx`, chama `task_set_elenco`). Com elenco, cada papel nasce pelo `--agents` com a instrução de ler o mural (`elenco::prompt_de`). Falta conferir num turno real do claude que o subagente chama `mural_ver`.
 
 **Fase 2 — dono declarado antes, não depois**
 
@@ -502,6 +503,7 @@ tempo.
 - [ ] Ninguém declara sozinho ainda: o `Brief` nasce de um agente chamando a
       ferramenta, não do orquestrador ao criar o subagente. Fechar isso é o
       mesmo nó do fim da Fase 1 — o prompt do subagente quem monta é a CLI.
+      **05/12/2026:** com a tela do elenco, o `enxame_brief` do `SubagentStart` passa a ter papel para declarar. Falta ver um turno real.
 - [ ] **Por isso a Fase 2 não tem como ser conferida na janela ainda** (tentado
       em 2026-12-01). Dentro do Argus Dev nada declara um `Brief`: a única porta
       é a ferramenta MCP, que pede o servidor remoto ligado, e ligar o remoto na
@@ -528,6 +530,7 @@ tempo.
 - [ ] Área "Enxame" ou aba no painel direito, com **Mural** (feed) e **Elenco**
       (quem está ativo, dormindo, morto, e quanto cada um gastou). O Graph fica
       para o item 10, que já é isso.
+      **05/12/2026:** parte do Elenco feita: vista "Elenco" na área Agentes, com papéis (nome normalizado como menção, descrição, terreno, critério), validação, Aplicar e Desligar, e a lista de subagentes da CLI abaixo. Conferido na galeria (cenário `agentes-elenco`) pela ponte. Falta o Mural nessa tela e o estado/gasto por papel.
 
 ### O que recusamos de propósito
 
@@ -580,7 +583,7 @@ usuário clica e o script conta o que foi clicado.
       — o `_debugSource` foi removido no React 19, então ou isto fica preso à
       18, ou a travessia passa a usar o nome do componente mais um mapa gerado
       no build. Decidir antes de escrever, não depois de quebrar.
-- [ ] O pedido leva junto, sem o usuário pedir: o seletor, o arquivo e a linha,
+- [x] O pedido leva junto, sem o usuário pedir: o seletor, o arquivo e a linha,
       os tokens de tema efetivos no elemento (que é o que o agente precisa para
       não inventar hex, já que `tokens.css` manda em tudo) e um recorte da
       região.
@@ -620,9 +623,10 @@ usuário clica e o script conta o que foi clicado.
       captura, avisa uma vez e segue só com o texto. Typecheck e `cargo check`
       passaram; **não foi fotografado na janela** (o spectacle pega a janela
       ativa, e no teste pela ponte ela seria a conversa real do usuário).
-- [ ] Apontar dentro da aba Prévia (projeto do usuário): o plugin do Vite
+- [x] Apontar dentro da aba Prévia (projeto do usuário): o plugin do Vite
       distribuível descrito na seção seguinte; `apontar.ts` e o formato da
       menção são reaproveitados.
+      **05/12/2026, feito:** plugin `crates/core/assets/preview/argus-apontar.mjs` (sem dependência, só `vite dev`), copiado para `.argus/argus-apontar.mjs` por `preview_plugin_install` (`crates/core/src/previa.rs`); o Argus não edita o `vite.config`, mostra as duas linhas. Ver o item da seção seguinte.
 - [ ] Conferir com o mouse de verdade no app instalado (a ponte disparou
       eventos sintéticos).
 
@@ -667,12 +671,16 @@ Metade disto já está montada e ninguém ligou os fios:
       npm run app:dev (porta 1420)" e o botão "Iniciar". **Falta** exercitar o
       ramo com servidor no ar (`iframe`) e o "Parar"/"Subindo" — precisam de um
       projeto de teste com porta livre.
-- [ ] O modo "apontar" da seção anterior vale dentro dessa prévia. Aí o ciclo
+- [x] O modo "apontar" da seção anterior vale dentro dessa prévia. Aí o ciclo
       fecha: o usuário aponta no app dele, o agente edita, o HMR repinta, o
       usuário aponta de novo. Ressalva de implementação: `iframe` de outra
       origem não deixa ler o DOM — o overlay tem que ser injetado **no projeto
       do usuário**, por um plugin Vite de desenvolvimento que o Argus oferece
       instalar, conversando por `postMessage`. Não dá para fazer por fora.
+      **05/12/2026, feito.** O plugin marca cada elemento com `data-argus-src` pela posição do sourcemap combinado (o `lineNumber` do `jsxDEV` vem deslocado pelo preâmbulo do react-refresh quando há HMR) e injeta um cliente que só obedece à janela-mãe. A aba faz "ola" → "pronto" a cada carregamento; sem resposta em 1,5 s mostra a instalação. "Apontar" liga o modo com as cores do tema; cada elemento vai, com recorte, para a caixa da conversa ativa (`apontarBus.ts`), como "Elemento apontado no app do projeto …". Componente pelo fiber do React (17 a 19), Vue (`__vueParentComponent`) e Svelte (`__svelte_meta`).
+      Conferido: marcas certas nos caminhos esbuild e Babel do `@vitejs/plugin-react` (53 elementos, JS válido) e com HMR num projeto de teste (`App.tsx:3:5`, `4:7`, `5:7`); na janela de dev pela ponte, com projeto Vite real na Prévia: aviso sem plugin → cópia do arquivo → linhas do `vite.config` → aperto de mão entre origens e botão "Apontar". O cliente, num `iframe` `srcdoc` na mesma janela: "pronto", realce com rótulo, clique engolido, elemento com arquivo:linha e token, Esc encerra e limpa.
+- [ ] Prévia: clicar com o mouse de verdade dentro do app do projeto e ver o anexo chegar à caixa (a ponte não alcança `iframe` de outra origem); conferir o nome do componente vindo do fiber num app React real; Vue e Svelte não foram exercitados.
+- [ ] Prévia: avisar quando o plugin responde mas é de versão anterior (hoje "Atualizar" só aparece quando ele não responde; o `pronto` já traz `versao`).
 
 ### Figma: por que não, e o que no lugar
 
@@ -1166,7 +1174,7 @@ Ficou de fora: checkpoints por turno ("Voltar a este ponto", ref `refs/argus/t<i
 15. **Eficiência de tokens (2026-11-19).**
     - Feito: o claude roda com `--exclude-dynamic-system-prompt-sections` (o git status saía do prompt de sistema e regravava o cache da conversa inteira a cada turno; a sessão #9 regravou ~10,9 M tokens em 21 turnos) e com `--include-partial-messages` (o texto aparece enquanto é gerado, como `TextDelta`, que não é gravado no banco nem enviado ao celular).
     - Feito (2026-11-19): compactação automática. Antes de um turno de resposta do claude, se o contexto do último pedido passou do limite (Configurações › Contexto; padrão 200 mil, 0 desliga), o Argus roda `/compact` com `--resume` e só então o turno. Conferido na CLI 2.1.220: 39 252 → 2 663 tokens e a sessão lembrou o contexto. O `compact_boundary` vira a divisória "Conversa compactada" no chat. **Falta ver numa sessão longa real dentro do app.**
-    - Pendente: as opções novas do claude exigem uma CLI recente (conferidas na 2.1.220); com uma antiga, todo turno falharia. Checar a versão antes de passar as opções.
+    - Feito (05/12/2026: cada opção é detectada pelo `--help` em `claude.rs`): as opções novas do claude exigem uma CLI recente (conferidas na 2.1.220); com uma antiga, todo turno falharia. Checar a versão antes de passar as opções.
     - Pendente: "Padrão da CLI" hoje resolve para o modelo de 1M; avaliar um padrão de janela menor para conversas comuns.
     - Pendente: medir de novo uma sessão longa com as duas opções e comparar `cache_write` por turno.
 16. **Refazer o ícone do app (não crítico).** O olho atual é provisório; redesenhar o ícone do Argus (janela, barra de tarefas, instalador e web app do celular).
@@ -1183,11 +1191,11 @@ Ficou de fora: checkpoints por turno ("Voltar a este ponto", ref `refs/argus/t<i
 - App instalado x desenvolvimento: o instalado (`npm run app:instalador`, NSIS em `target\release\bundle\nsis\`) usa `%APPDATA%\argus\`; `npm run app:dev` abre o "Argus Dev" com `%APPDATA%\argus-dev\`. O app instalado foi instalado e conferido pelo usuário em 2026-11-16.
 - Linux (2026-12-02): a pasta de dados passou a ser resolvida por `argus_core::paths::data_dir()` — `%APPDATA%\argus` no Windows; `$XDG_CONFIG_HOME/argus` ou `~/.config/argus` no restante. O AppImage não tenta mais gravar em `current_dir()` (no AppImage, `/tmp/.mount_*`, somente leitura); o banco do Windows foi copiado para `~/.config/argus/argus.db` com 56 tarefas. Os caminhos `C:\…`/`D:\…` continuam inválidos no Linux, como combinado; projetos usáveis precisam ser abertos de pastas Linux. O AppImage sai de `npm run app:instalador -- --bundles appimage --no-sign` e o pacote Arch, de `scripts/empacotar-arch.sh`; a assinatura do updater fica de fora, como no fluxo do GitHub Actions. A 0.1.8 gerou `target/linux/release/bundle/appimage/Argus_0.1.8_amd64.AppImage` e `target/linux/release/bundle/arch/argus-bin-0.1.8-1-x86_64.pkg.tar.zst`.
 - [x] Linux: AppImage 0.1.8 aberto no CachyOS com `~/.config/argus/argus.db` (56 tarefas) e conversa com o Claude Code funcionando por ele (2026-12-02). Gates no Linux: typecheck, `cargo test --workspace` (452 + 23 testes), `teste:celular` e `node --check` passaram.
-- [ ] Linux: validar instalação e remoção do pacote `argus-bin` (`sudo pacman -U` / `sudo pacman -R argus-bin`).
+- [ ] Linux: validar instalação e remoção do pacote `argus-ide-bin` (`sudo pacman -U` / `sudo pacman -R argus-ide-bin`; o nome mudou por colidir com o AUR).
 - [x] Linux: o Argus aberto pela interface gráfica herdava o PATH da sessão, sem o que o fish de login acrescenta (`cargo` dava "command not found" no agente), com `/tmp/.mount_*/usr/bin` do AppImage na frente. `argus_core::login_path::apply()` roda no `main`, pergunta o PATH a `$SHELL -l -i -c` (prazo de 5 s) e monta: shell de login, depois o herdado, e as pastas do AppImage por último. Também tira `PYTHONHOME`, `PYTHONPATH` e `PERLLIB` quando apontam para o AppImage (o `python3` do sistema morria sem `encodings`).
 - [x] Linux: conferir no AppImage reconstruído que o agente acha o `cargo` e roda o `python3` do sistema. **Feito em 2026-12-02** (conversa 64): `cargo 1.100.1` e `Python 3.14.10` responderam pelo agente.
 - [x] Linux (Wayland + NVIDIA, COSMIC): a conversa parava numa saída e só mostrava o resto quando o usuário mandava outra mensagem. Hipótese: o renderizador DMA-BUF do WebKitGTK não apresenta quadro sem evento de entrada, e o `requestAnimationFrame` de `useTaskEvents` não roda. O `main` passou a ligar `WEBKIT_DISABLE_DMABUF_RENDERER=1` quando há `/proc/driver/nvidia/version` e a variável não foi definida. Conferir na tela com uma resposta longa e a janela parada; se não resolver, trocar o `requestAnimationFrame` de `useTaskEvents` por um temporizador. **Conferido em 2026-12-02** (conversa 64): resposta de cerca de 6.000 palavras com a janela parada, o texto apareceu sozinho até o fim (confirmado pelo usuário na tela); no log, 2.649 pedaços de texto em 2 min, intervalo máximo de 0,23 s. O temporizador não foi necessário.
-- [ ] Linux: `LD_LIBRARY_PATH` e as variáveis do GTK do AppImage continuam vazando para agentes e terminais. Ficaram de propósito porque o WebKit precisa delas; limpar só ao criar processos filhos (`CommandSpec`, pty), se aparecer CLI quebrando por biblioteca da imagem.
+- [x] Linux: `LD_LIBRARY_PATH` e as variáveis do GTK do AppImage continuam vazando para agentes e terminais. Ficaram de propósito porque o WebKit precisa delas; limpar só ao criar processos filhos (`CommandSpec`, pty), se aparecer CLI quebrando por biblioteca da imagem. **05/12/2026:** feito em `login_path::clean_child_env` (commit dd9b9cf).
 - [x] Linux: a cópia de trabalho veio do Windows com CRLF e 167 arquivos apareciam alterados só por fim de linha. `.gitattributes` com `* text=auto` (e `*.sh` sempre LF) resolveu; o índice já estava todo em LF.
 
 ## Decisões fixas
@@ -1254,7 +1262,7 @@ Consumo (análise de 2026-11-19, banco real: 162 turnos, US$ 299,71): opus[1m] =
 - [x] Conferir na tela, com o claude de verdade, um turno que a CLI abre sozinha: pedir um comando longo em segundo plano, deixar o turno terminar e ver a conversa voltar a "trabalhando" e mostrar a resposta sem nova mensagem. **Conferido em 2026-12-02** no Argus Dev (Linux, ponte, `~/.config/argus-dev`, claude Opus 5.5): `sleep 25` em segundo plano, turno fechado às 15:04:58 com "aguardando"; sem nova mensagem, a CLI acordou e o log marcou `turno de segundo plano: a CLI comecou um turno sozinha` (15:05:22), o texto "TERMINOU PRONTO-BG" chegou à tela e ao banco às 15:05:26 com o horário real e o turno fechou `Completed`. Na mesma conversa: "Git push e abrir PR" ligado com a conversa aberta → o turno seguinte registrou `host descartado: opcoes mudaram entre turnos`, reabriu com `--resume` e `Bash(git push:*)` no `--allowedTools`; o turno depois, sem mudança, registrou `host reaproveitado do turno anterior`.
 - [x] Demora antes de cada mensagem (2026-12-02): nos logs, `snapshot_ms` com mediana de 12,5 s neste repositório, contra 1,3 s do pedido ao primeiro token. Causa: o ponto de retorno lia e fazia o hash de todo arquivo novo fora do `.gitignore`, e o `src-tauri/target/` (2,1 GB) não era ignorado; sem a pasta, 19 ms. Correção: `.gitignore` com `target/` em qualquer nível, e `checkpoints::filtrar_novos` deixa de fora arquivo novo acima de 20 MB e o que passar de 5.000 arquivos ou 200 MB somados. O que ficou de fora vai na mensagem do commit do retrato (`pulado: <até dois níveis>`), o `restore` não apaga esses caminhos, e o chat recebe um aviso "Ponto de retorno parcial" com as pastas. Testes: `arquivo_novo_grande_fica_fora_e_sobrevive_ao_restore`, `prefixo_agrupa_em_dois_niveis`, `aviso_de_retrato_parcial_em_pt_br`.
 - [ ] Conferir no Windows (0.1.10) o `snapshot_ms` dos projetos do serviço, onde a espera chegava a 3 minutos, e se o aviso de retrato parcial aparece com a pasta certa.
-- [ ] Configurações › Permissões: o bloco "Últimas decisões" ainda diz "O Argus ainda não grava as decisões de permissão dos agentes", mas a trilha de auditoria já grava (`permissao.*`). Mesmo caso da página Auditoria que saiu das Configurações: ligar à trilha ou tirar o bloco.
+- [x] Configurações › Permissões: o bloco "Últimas decisões" ainda diz "O Argus ainda não grava as decisões de permissão dos agentes", mas a trilha de auditoria já grava (`permissao.*`). Mesmo caso da página Auditoria que saiu das Configurações: ligar à trilha ou tirar o bloco. **05/12/2026:** o bloco lista as últimas `ferramenta.negada` e `comando.bloqueado` da trilha (do projeto do escopo ou de todos), com ferramenta, comando e hora. Criar regra com um clique continua em aberto.
 - [x] Modo Auto mais solto para consultas comuns (2026-12-02): `permissions::AUTO_READ` e `AUTO_READ_POWERSHELL` entram no `--allowedTools` só no modo Auto (fora do caso Haiku): processos, rede e discos de consulta, leitura de arquivo, versões das ferramentas, `gh` de consulta, pacotes instalados, `sqlite3 -readonly`, Docker de consulta e git de leitura extra. `AUTO_DENY` nega `find` com `-delete`, `-exec`, `-execdir`, `-ok`, `-fprint` e `-fls`. Ficaram de fora `sed`, `awk`, `curl`, `python -c` e `fd`. Teste: `auto_libera_consultas_comuns_e_nega_find_que_apaga`.
 - [ ] Conferir o modo Auto com o claude de verdade (um `ps`, um `gh run view` e um `find -delete` negado) e mostrar essas listas na tela de Permissões, que hoje só exibe o conjunto básico.
 
@@ -1663,15 +1671,15 @@ antes do código: no Windows o agrupamento visual no Gerenciador de Tarefas sai
 de **Job Object** por árvore de execução, não de nome de processo — a própria
 especificação (§4.3) proíbe atribuir processo ao Argus por heurística de nome.
 
-- [ ] Camada `BackgroundTask` no core com `root_task_id`/`parent_task_id` e
+- [x] Camada `BackgroundTask` no core com `root_task_id`/`parent_task_id` e
       `origin`, reaproveitando `procs`, `autowork`, `schedules` e `agents`.
 - [ ] Processo detectado e não iniciado pelo Argus entra como `external`.
-- [ ] Pai que morre não conclui filho por inferência.
+- [x] Pai que morre não conclui filho por inferência.
 - [ ] Painel "Tarefas em segundo plano" com expansão e cancelamento cooperativo.
 
 ### O resto
 
-- [ ] **`SubagentHandback` não existe no código Rust.** O `tool_result` do
+- [x] **`SubagentHandback` não existe no código Rust.** O `tool_result` do
       `Agent` carrega só um ponteiro — *"This agent's report was delivered to
       you as a message from `<id>` (its SubagentHandback call)"*. O termo
       aparece 20× num transcript e 62× em outro, e **0× em todo o core**. Isso
@@ -2005,4 +2013,5 @@ O `release.yml` chegou a ser escrito e foi **apagado sem nunca rodar**: ele exig
 
 - [x] Configurar `bundle.windows.nsis.installerIcon` (`icons/icon.ico`) e `installMode: currentUser`. Conferido com `npm run app:instalador` em 27/11: o build passou com a config nova e gerou `Argus_0.1.5_x64-setup.exe` (9,76 MiB) assinado — o key id da assinatura bate com a `pubkey` do `tauri.conf.json`.
 - [ ] Criar assets NSIS `sidebarImage` (164×314) e `headerImage` (150×57): precisam ser **BMP**, e não há no repositório nem biblioteca de imagem no projeto para gerar a partir do PNG. É trabalho de arte, não de configuração.
-- [ ] Validar visual do instalador e do desinstalador no Windows (o instalador foi gerado, mas não foi executado).
+- [x] Validar visual do instalador e do desinstalador no Windows. **05/12/2026:** conferido pelo usuário. O instalador traz o ícone do Argus; o desinstalador não trazia, porque o template NSIS do Tauri só define `MUI_UNICON` quando `bundle.windows.nsis.uninstallerIcon` está preenchido. Agora o `tauri.conf.json` tem `"uninstallerIcon": "icons/icon.ico"`, confirmado no schema da CLI 2.12.4; o `cargo check -p argus-desktop` passou com a config nova.
+- [ ] Conferir o ícone do desinstalador no próximo instalador do Windows, que sai do CI (`release-windows`).

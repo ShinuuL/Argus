@@ -129,7 +129,7 @@ export function startApp(): () => void {
       );
       if (root) {
         app.applyRoot(root);
-        // A raiz veio de ARGUS_ROOT: os eventos de status podem ter saído antes da interface ouvir.
+        // A raiz foi aberta no início (ARGUS_ROOT ou a última escolhida): os eventos de status podem ter saído antes da interface ouvir.
         const statuses = await api.monitorStatuses(root.projects.map((p) => p.path));
         statuses.forEach(({ path, status }) => useApp.getState().setStatus(path, status));
       }

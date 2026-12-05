@@ -19,7 +19,7 @@ A meta é que o Argus seja o hub único das ferramentas de desenvolvimento. Trê
 - [ ] **Helper elevado.** Matar processos de outros usuários, parar serviços e mexer no firewall exigem administrador. O Argus **não** deve rodar inteiro elevado. Proposta: um executável pequeno `argus-elevated.exe`, iniciado sob demanda via UAC, que fala com o app por named pipe e só aceita uma lista fechada de comandos. Toda ação vai para o log de auditoria.
 - [ ] **Política e auditoria unificadas.** Juntar `permissions` (comandos liberados ao agente) com o `policy.ts` do Screen-Mirror (modos leitura/interativo/total, apps bloqueados, limite de taxa, `audit.log`) numa política única em `%APPDATA%\argus\`, com tela de edição em Configurações.
 - [ ] **Ferramentas para os agentes.** Expor os módulos novos aos agentes do orquestrador (portas, celular, captura) como ferramentas MCP servidas pelo próprio Argus, sempre passando pela política.
-- [ ] **Componentes de UI.** Tabela filtrável, selo de status e painel de detalhes compartilhados, seguindo `tokens.css` e os ícones Lucide.
+- [ ] **Componentes de UI.** Tabela filtrável, selo de status e painel de detalhes compartilhados, seguindo `tokens.css` e os ícones Lucide. **05/12/2026:** `DataTable`, `Chip`, `StatusDot` e `AreaHeader` existem em `src/ui/components.tsx`; falta o filtro dentro da tabela.
 
 ---
 
@@ -72,7 +72,7 @@ O Screen-Mirror funciona e tem MCP pronto. Reescrever o protocolo do scrcpy de c
 - [x] A4. Registrar o MCP do Screen-Mirror automaticamente nas conversas de agente, com a política aplicada. Feito para **claude** (`--mcp-config` + `--allowedTools mcp__screen-mirror`) e **codex** (`-c mcp_servers.screen-mirror.*`), com liga/desliga na aba Dispositivos. Nada é injetado se a CLI já tiver o Screen-Mirror configurado. **opencode** e **gemini** ficam de fora: o gemini não tem opção de linha de comando para MCP, e o opencode 2.3.0 não somou servidores por `OPENCODE_CONFIG_CONTENT` nem `OPENCODE_CONFIG` nos testes. Pendente: conferir um turno do codex de verdade (não instalado na máquina dos testes).
 - [x] Som do celular no PC: feito no Screen-Mirror (branch `audio-no-pc`). O scrcpy manda PCM cru (48 kHz, estéreo) por um terceiro socket e o painel toca pela Web Audio API. Tem botão de liga/desliga, e o celular fica mudo enquanto o som vai para o PC. Precisa de Android 11 ou mais novo. Testado com um tom de 440 Hz no SM-M556B.
 - [x] A5. Instalar APK do projeto ativo (faixa na aba Dispositivos; `adb install -r` com confirmação; só APKs das pastas de build do Gradle e do Flutter). Testado até o adb; ainda não instalei nada de verdade no celular.
-- [ ] ~~A5 original:~~ Instalar APK do projeto ativo: detectar o APK gerado (Gradle/Flutter) e oferecer "instalar no aparelho", mantendo a confirmação de usuário que já existe.
+- [x] ~~A5 original:~~ Instalar APK do projeto ativo: detectar o APK gerado (Gradle/Flutter) e oferecer "instalar no aparelho", mantendo a confirmação de usuário que já existe.
 
 **Cuidado:** a API HTTP do Screen-Mirror não tem autenticação. Manter em `127.0.0.1` e, se possível, passar um token aleatório gerado pelo Argus (exige um ajuste pequeno no `http.ts`).
 
@@ -139,14 +139,75 @@ O Screen-Mirror funciona e tem MCP pronto. Reescrever o protocolo do scrcpy de c
 
 _2026-11-23. Plano completo em [docs/PLANO_UI_BENTO.md](docs/PLANO_UI_BENTO.md); referência visual e spec em `docs/referencia-bento/`._
 
-- [ ] Fase A: tema Bento nos tokens (hexes da spec, `--radius-panel` 16px, tema padrão novo)
-- [ ] Fase B: shell bento — canvas `--page`, painéis arredondados com gap de 8px, busca em pílula
-- [ ] Fase C: composer em pílula — popover `+`, sub-barra de metadados (modelo/esforço, modo, anel), badge de fila só quando ocupado, some o `.chat-hint`
-- [ ] Fase D: Conversas — lista de sessões arredondada, blocos de código `rounded-xl` com Copiar, telemetria por mensagem no hover
-- [ ] Fase E: as nove áreas em painel arredondado (Início, Git, Servidores, Dispositivos, Métricas, Terminal, Tarefas, Configurações, Agentes)
-- [ ] Fase F: componentes de sistema (ui-card, menus, popovers, paleta Ctrl+K, holds)
+- [x] Fase A: tema Bento nos tokens (hexes da spec, `--radius-panel` 16px, tema padrão novo)
+- [x] Fase B: shell bento — canvas `--page`, painéis arredondados com gap de 8px, busca em pílula
+- [x] Fase C: composer em pílula — popover `+`, sub-barra de metadados (modelo/esforço, modo, anel), badge de fila só quando ocupado, some o `.chat-hint`
+- [x] Fase D: Conversas — lista de sessões arredondada, blocos de código `rounded-xl` com Copiar, telemetria por mensagem no hover
+- [x] Fase E: as nove áreas em painel arredondado (Início, Git, Servidores, Dispositivos, Métricas, Terminal, Tarefas, Configurações, Agentes)
+- [x] Fase F: componentes de sistema (ui-card, menus, popovers, paleta Ctrl+K, holds)
+- [x] (05/12/2026) Abas do inspetor cortadas depois de "Prévia": a faixa já rolava, mas sem barra e sem a roda do mouse. `Tabs` (`src/ui/components.tsx`) passou a converter a roda vertical em rolagem lateral e marca `data-mais-esq`/`data-mais-dir` para esmaecer a borda com aba escondida; barra fina no hover. Conferido pela ponte: 400 px em 338 px, roda leva até "Pendências" visível.
+- [x] (05/12/2026) Segunda passada Bento:
+  - **Comando negado** no chat virou cartão arredondado, com as ações no cabeçalho. O comando fica num bloco que recolhe depois de 3 linhas, com o botão "Ver tudo (N linhas)".
+  - **Configurações:** um só desenho de botão (30 px, 13 px, raio 8) para os `<button>` antigos, o `.primary` e o `.ui-btn`; título da página em 20 px; dicas `.small` de 11 para 12 px; campos com 32 px. Em Permissões, a tabela foi para dentro de um cartão, os modos prontos viraram três escolhas com a descrição, o seletor de regra subiu para 28 px e "Últimas decisões" virou um painel arredondado.
+  - **Elenco:** cada papel virou um cartão numerado com a menção `@nome`, e "Adicionar papel" passou a ser tracejado.
+  - **Prévia:** a configuração do Apontar virou três passos numerados (copiar, ligar, recarregar), com o trecho do vite.config num bloco que tem Copiar.
+  - **Git, Servidores e Métricas:** tabelas em cartão, painéis laterais flutuando com raio de 16 px e número de destaque maior.
+  - **Conferido pela ponte, sem foto:** medidas do DOM e console limpo.
+  - A galeria passou a abrir a sessão antes de ir à área, porque senão o `agentes-elenco` caía no chat. A conversa da galeria ganhou duas negações.
+- [ ] Prévia: conferir na tela os três passos da configuração do Apontar. Nesta passada, só passaram tipos e build.
+- [ ] Galeria com dado que envelhece:
+  - `git-cheio` espera "2 parados" e hoje mostra 3, porque as datas da fixture são absolutas;
+  - `metricas-cheio` espera "66%" e mostrou 68%;
+  - `dispositivos-vazio` não acha "Nenhum celular conectado por ADB";
+  - `servidores-estreito` não muda a largura da janela no Linux (`innerWidth` ficou em 1400).
+- [x] (05/12/2026) **Tema Vidro.** Glassmorphism com Spatial UI (visionOS), em jade e ouro, fora do azul, violeta e rosa das referências.
+  - Os tokens ficam no fim de `tokens.css` e as regras em `src/styles/vidro.css`.
+  - As ilhas do shell ganham vidro: preenchimento translúcido, `blur(28px) saturate(160%)` e raio de 20 px. Num painel grande, o foco acende a borda.
+  - Menus e campos continuam opacos.
+  - Os fundos `prefers-reduced-transparency` sólidos foram mantidos.
+  - Conferido pela ponte, sem foto: o vidro foi medido em Configurações e Conversas, sem nenhum fundo opaco grande sobre ele.
+- [ ] Vidro: conferir na tela o contraste do texto e o desempenho do `backdrop-filter` no Linux com NVIDIA (WebKit sem DMA-BUF).
+- [ ] Vidro: as telas de áreas menores (Dispositivos, Rotinas, Terminal em tela cheia) não foram medidas.
+- [ ] Vidro: a web app do celular tem os próprios temas (Oceano, Nebulosa e Brasa) e não ganhou o Vidro.
+- [x] (05/12/2026) **Skill `estilos-ui`.**
+  - Fica em `crates/core/assets/skills/estilos-ui/`, com o catálogo dos 67 estilos de uistyleguide.com.
+  - O Argus instala ou atualiza a skill no boot em `~/.claude/skills` e `~/.agents/skills`, só onde a pasta da CLI já existe. Não mexe numa versão que não tenha a marca do Argus.
+  - O aviso de sistema (`DESIGN_NOTE`) aponta a skill para todos os provedores.
+  - O briefing ganhou o passo "Estilo visual".
+  - Conferido: a skill foi instalada em `~/.claude/skills/estilos-ui` no boot e a CLI do claude passou a listá-la.
+- [x] (05/12/2026) **Mockups na Prévia.**
+  - A aba mostra `.argus/mockups/*.html` num `iframe` com `srcdoc` e `sandbox="allow-scripts"`, que é uma origem opaca sem servidor.
+  - Alterna entre App e Mockups, e um mockup novo traz a aba para ele.
+  - Conferido pela ponte: a troca automática, o arquivo mais novo selecionado e o DOM do mockup inacessível.
+- [ ] Skill `estilos-ui`: ainda não foi exercitada por um agente de verdade num briefing ou redesign.
+- [ ] O superpowers não está instalado neste Linux; a skill só o usa quando existe.
+- [ ] Codex e Gemini: a skill não vai para a pasta deles. Eles recebem só o `DESIGN_NOTE`, que aponta o arquivo em `~/.claude/skills`.
+- [x] (05/12/2026) **`cd` negado no modo Auto.**
+  - Na trilha, os 3 casos eram o classificador da CLI do claude negando o que vinha depois do `cd` (`pkill -f`, heredoc gravando fora da pasta). O `cd` já está liberado em `INSPECT`.
+  - O `AUTO_NOTE` agora orienta o agente: não começar com `cd` para a pasta do projeto e rodar sozinha a ação que encerra processo ou grava fora dela.
+- [ ] O cartão de negação diz "Não está entre os comandos liberados ao agente" também quando quem negou foi o classificador do modo Auto. O motivo vem no `tool_result` ("denied by the Claude Code auto mode classifier. Reason: …") e poderia aparecer no cartão.
+- [x] (05/12/2026) **Prévia como aba e tela de celular.**
+  - A Prévia agora abre como aba pelo Ctrl+K (Abrir como aba › Prévia). Ela segue o projeto ativo e entrega o elemento apontado à conversa desse projeto.
+  - O seletor Livre · Celular (390×844) · Tablet (820×1180) vale para o app e para os mockups. A moldura encolhe por escala, e o recorte do Apontar considera o fator.
+  - O pedido diz "em tela de celular 390×844".
+  - Conferido pela ponte: o `iframe` tem 390×844 e a página vê `innerWidth` 390, com `(max-width: 767px)` verdadeiro. No Control, a interface de celular sai só da largura (classes `md:` do Tailwind, `BottomNav`), então os formulários de celular aparecem nesse modo.
+  - Não emula user agent, toque nem `pointer: coarse`, e as APIs do Tauri continuam ausentes na Prévia.
+- [ ] Apontar no Control em modo celular: conferir na tela, com o plugin `argus-apontar` ligado no `vite.config` do Control.
+- [x] (05/12/2026) **Dica de skill de design na caixa, sem token.**
+  - Quando o rascunho fala de redesign, visual, tema ou mockup, a caixa mostra `/estilos-ui` (e `/impeccable`, se estiver instalada) com um clique para usar.
+  - É uma regex em `src/views/chat/dicaDesign.ts`. Conferida com 15 frases e na janela pela ponte.
+- [ ] A `impeccable` não está instalada neste Linux (só há pastas `.impeccable` nos projetos), então a dica mostra só `/estilos-ui` aqui.
+- [x] (05/12/2026) **Skill `estilos-ui` em uso real.**
+  - Teste com a CLI do claude 2.1.335 (haiku), com as notas de sistema do Argus.
+  - Turno 1: carregou a skill, leu o projeto e perguntou o estilo num bloco `argus-ask`, com 3 estilos e a opção de mockup.
+  - Turno 2: gravou `.argus/mockups/tela-inicial-v2.html` com as variações A/B/C, sem recurso externo e com `prefers-reduced-motion`, e a Prévia trocou sozinha para ele.
+  - Custo total de US$ 0,044.
+  - Ajustes que saíram do teste:
+    - a Prévia também lê os mockups da cópia isolada (worktree) da conversa;
+    - a skill (v2) tem saída para o WebFetch negado, que fora do modo Auto pede aprovação;
+    - a skill diz como convive com a `impeccable`.
 - [ ] Fase G: validação — `npm run typecheck`, `npm run build`, `node scripts/telas-print.mjs`, `npm run teste:telas`
-- [ ] Ctrl+K: abrir qualquer tela como aba no workbench (pedido separado, aguardando definição)
+- [x] Ctrl+K: abrir qualquer tela como aba no workbench (pedido separado, aguardando definição) **05/12/2026:** feito, grupo "Abrir como aba" em `src/shell/CommandPalette.tsx`.
 - [x] Confirmar as premissas do plano: tema Bento como 5º tema padrão · microfone só visual — as duas confirmadas em 2026-11-23
 
 ---
@@ -212,8 +273,8 @@ vencido é descartado e a bolinha cai na fonte antiga.
 - [x] **Lateral de sessões (2026-12-04):** a sessão trabalhando mostra a esteira de "trabalhando" em miniatura no lugar do ponto (`.pj-belt`, mesmas keyframes `cv-belt`, movimento reduzido respeitado) e o título um tom acima; a barra do topo ganhou o botão que recolhe e expande a lateral (o mesmo `toggleLeft` do Ctrl+B). Conferido pela ponte com o cenário `conversas-ramos`: 2 sessões em andamento animadas, `animation-name: cv-belt`, e o botão recolheu e expandiu a lateral.
 - [x] **Chat geral com consultas negadas (2026-12-04).** O chat geral roda sempre em Planejar, e o Planejar só liberava git de leitura e a inspeção básica: `lsblk`, `flatpak list` e `grep /proc/mounts` foram negados 5 vezes numa conversa real (tarefa 10). Agora `plan_args` inclui `system_read_tools` (as consultas de `AUTO_READ` sem o `find`, mais as do Linux fora do Windows; nada de instalação nem web). O modo Restrito não mudou. Com teste. Compostos com `awk`, `for` e `command -v` continuam negados, de propósito.
 - [x] **Limite gratuito do OpenCode (2026-12-04).** O 429 `provider.free-limit` chegava em inglês e sem horário. Agora vira "Limite gratuito do OpenCode atingido" com o horário que o `retryAfterMs` sugere. Nos logs de 03 e 04/12 a sugestão variou de 6 a 12 h e sempre apontou para ~00:42 UTC (21:42 em Brasília): não é janela de 5 h. E não é promessa: o bloqueio de 09:08 de 04/12 já tinha liberado às 10:00 (conferido rodando o big-pickle).
-- [ ] **Testes gravam log na pasta real do usuário.** `~/.config/argus/logs/` tem centenas de `fake-1-*`, `um-1-*`, `hostfake-1-*`, `replay-1-*` dos testes do `cargo test`. Os testes deviam apontar a pasta de logs para um temporário.
-- [ ] **Título repetido na lista de sessões.** As tarefas 7 e 5 gravaram o título duas vezes emendado no banco ("Limpeza de TODOs falsos…Limpeza de TODOs falsos…"). A tela esconde com `semRepeticao`, mas a origem é o titulador.
+- [x] **Testes gravam log na pasta real do usuário.** `~/.config/argus/logs/` tem centenas de `fake-1-*`, `um-1-*`, `hostfake-1-*`, `replay-1-*` dos testes do `cargo test`. Os testes deviam apontar a pasta de logs para um temporário.
+- [x] **Título repetido na lista de sessões.** As tarefas 7 e 5 gravaram o título duas vezes emendado no banco ("Limpeza de TODOs falsos…Limpeza de TODOs falsos…"). A tela esconde com `semRepeticao`, mas a origem é o titulador.
 - [ ] **A conversa parava de acompanhar a saída do agente (2026-12-04).** O evento de rolagem gerado pela própria rolagem automática chega um quadro depois, quando a saída nova já aumentou a altura; a distância até o fim passava de 40 px e o `stick` desligava como se o usuário tivesse rolado para cima. Agora `Transcript.tsx` e `MessageView.tsx` guardam a última posição e só desligam o acompanhamento quando a posição sobe de fato. Typecheck e build passaram. Falta ver na janela com um turno longo.
 - [ ] Web app do celular: o envio com o agente trabalhando ainda não usa o steering (a rota `reply` de `remote.rs` só chama `Orchestrator::reply`). Decidir se ganha o mesmo comportamento do Enter do desktop. **2026-12-04:** decidido pelo mesmo comportamento do desktop. A rota `reply` de `remote.rs` tenta `Orchestrator::steer` quando o turno está rodando e responde 409 com o motivo quando o provedor não aceita (sem fila calada). No `app.js`, com o turno rodando a caixa continua editável: com texto o botão é Enviar (entrega ao turno, aviso "Entregue ao turno em andamento"), vazia continua Parar. `npm run teste:celular` e `node --check` passaram; falta ver no aparelho.
 - [x] **print-1 — aviso de sessão duplicada na pasta:** resolvido removendo o diálogo. Duas sessões diretas na mesma pasta não seguram mais o envio — o painel "Arquivos em uso" já conta quem está mexendo onde, e o aviso só atrapalhava quem queria mesmo as duas. Some com ele a questão do Enter.
@@ -228,7 +289,7 @@ vencido é descartado e a bolinha cai na fonte antiga.
 - [x] **Crase tripla no meio da frase virava bloco de código:** o parser fazia `src.split(/```/)` — partia em qualquer ocorrência, inclusive dentro de um trecho em `código`. Citar o nome de um bloco numa frase fazia todo o resto da resposta virar bloco com destaque de sintaxe. Agora a cerca só abre no começo da linha (até 3 espaços, como no CommonMark) e só fecha numa linha de crases sem rótulo; cerca sem fechamento continua indo até o fim, que é o que faz a resposta em andamento aparecer certa.
 - [x] **Resumir a resposta final (o "caveman"):** virou opção por conversa em Opções → Resposta do agente. É instrução no aviso de sistema (`BRIEF_NOTE`), não reescrita do texto pronto: não custa chamada, não atrasa, vale em qualquer provedor e não mexe em número, caminho nem comando. A nota entra no fim do aviso porque ele é texto fixo entre turnos — mudança no meio regravaria o cache da CLI; pelo mesmo motivo só vale do turno seguinte.
 - [x] **CPU/GPU estourando o cabeçalho em tela estreita:** `.srv-usage` era o único item de `.cv-head` sem `flex: none` nem `nowrap` — encolhia, quebrava em quatro linhas e escorria por cima da aba. Agora não quebra e some abaixo de 900px de painel, antes do custo do dia.
-- [ ] **Saída do subagente não volta para o agente principal:** o principal fica esperando. Investigado em 30/11/2026 e **não é do Argus**: quem entrega o resultado ao principal é a CLI do claude, por dentro. O Argus só lê o stream, e a leitura está certa — `StreamParser` fecha o subagente tanto pelo `tool_result` síncrono quanto pelo `task_notification` do assíncrono (`crates/core/src/agents/claude.rs:763` e `:893`), com fixture real. Se reaparecer, guardar o `.jsonl` do turno: só dá para distinguir "a CLI não mandou" de "o Argus perdeu" com a linha crua na mão.
+- [x] **Saída do subagente não volta para o agente principal:** o principal fica esperando. Investigado em 30/11/2026 e **não é do Argus**: quem entrega o resultado ao principal é a CLI do claude, por dentro. O Argus só lê o stream, e a leitura está certa — `StreamParser` fecha o subagente tanto pelo `tool_result` síncrono quanto pelo `task_notification` do assíncrono (`crates/core/src/agents/claude.rs:763` e `:893`), com fixture real. Se reaparecer, guardar o `.jsonl` do turno: só dá para distinguir "a CLI não mandou" de "o Argus perdeu" com a linha crua na mão. **05/12/2026:** o Argus passou a ler o `SubagentHandback` (`handback_report` em `crates/core/src/agents/claude.rs`, com teste); as notas abaixo são o histórico da investigação.
   - **01/12/2026, com o `.jsonl` na mão (`TK-77888-sessao-46baf350`): existe um terceiro canal que o Argus não lê.** O `tool_result` do `Agent` não traz o relatório — traz um ponteiro: *"This agent's report was delivered to you as a message from `<id>` (its SubagentHandback call). Read it there; it is not repeated here."* (linha 228 do transcript principal, `toolu_01Ek2mzPmzdBi1t56z7c2AA2`). `SubagentHandback` aparece **20 vezes** nesse transcript e **zero vezes em todo o código Rust** — nem em `claude.rs`, nem em `provider.rs`. Ou seja: a leitura do `tool_result` está certa, como se apurou em 30/11, mas ela lê o ponteiro, não o conteúdo. Falta modelar o `SubagentHandback` para o relatório chegar ao histórico.
   - Ressalva que desmonta a pista mais óbvia: dos 9 subagentes do zip, só `executor-erp-a8043bd4448260614` está sem `finished` no `.meta.json` — e **não foi perda de saída**. O `.jsonl` dele termina em `[Request interrupted by user for tool use]` às 12:06:02, com o `tool_result` anterior dizendo que o usuário rejeitou a ferramenta. Foi interrupção do usuário, não sumiço. Não usar esse subagente como evidência do canal perdido.
 
@@ -236,7 +297,7 @@ vencido é descartado e a bolinha cai na fonte antiga.
 
 - [x] **Log do turno escrito em dobro.** Num turno de 6,6 MB, metade era repetição: toda linha do stdout do host era gravada por quem lê o pipe (`spawn_host`) e de novo por quem consome o canal, as duas no mesmo arquivo. Medido: 5.977 linhas `out`, 2.853 pares consecutivos byte a byte iguais. Num turno com print colado, o mesmo bloco base64 de 115 KB duas vezes. Ficou a gravação de quem lê o pipe — é por onde toda linha passa, inclusive as que chegam sem ninguém consumindo.
 - [x] **Saída das ferramentas do opencode se perdia.** 10.480 chamadas para 3.111 saídas gravadas no banco; separando por provedor, claude 1.993/1.896 (95%) e opencode 8.558/1.286 (15%). O `state.output` só era lido quando a ferramenta era `task` (subagente); para `shell`, `read`, `edit`, `grep` e o resto era descartado, e a conversa ficava com chamadas sem resultado nenhum.
-- [ ] **Chamada repetida no opencode (suspeita, não confirmada).** Mesmo com a saída de volta, 8.558 chamadas ainda parece muito. A hipótese é que o opencode reemita a mesma ferramenta a cada mudança de estado (pendente → rodando → concluída) e o Argus conte cada uma como chamada nova — o parser não tem estado e não deduplica por id. Confirmar num log real antes de mexer; a correção pede um conjunto de ids já anunciados, como o `StreamParser` do claude faz.
+- [x] **Chamada repetida no opencode (suspeita, não confirmada).** Mesmo com a saída de volta, 8.558 chamadas ainda parece muito. A hipótese é que o opencode reemita a mesma ferramenta a cada mudança de estado (pendente → rodando → concluída) e o Argus conte cada uma como chamada nova — o parser não tem estado e não deduplica por id. Confirmar num log real antes de mexer; a correção pede um conjunto de ids já anunciados, como o `StreamParser` do claude faz. **05/12/2026: não confirmada, sem mudança no código.** Nos 8 maiores logs do opencode no Linux (`run --format json`), cada `tool_use` tem `partID` próprio (125/125, 88/88…). No banco local: 986 `ToolUse` do opencode, 979 com conteúdo distinto e 984 `ToolResult`, ou seja, uma chamada por resultado. Os 8.558 do Windows vieram de conversas longas, não de reemissão. O caminho ACP (`acp::update_events`) só gera `ToolUse` no `tool_call`, não no `tool_call_update`.
 - [ ] **Hook `Stop` falhando a cada turno.** Todo turno grava `Notice: "Stop hook error occurred"`, e o `SessionStart:resume` falha com código 127 (`impeccable: no engine binary for windows-x64 found`, procurando em `bin/windows-x64/impeccable.exe`). Não afeta a release; polui toda sessão retomada.
 
 ### 7.8 Trilha e tela de auditoria (01/12/2026)
@@ -250,8 +311,8 @@ SQLite do Argus, encadeamento de hash desde já, trilha e tela na mesma entrega.
 - [x] **Emissores.** Ciclo de vida da tarefa (`set_state`, cobrindo começo, fim, falha, cancelamento, aplicar e descartar worktree); ferramenta negada e comando executado (no `record()` do orquestrador, que é o funil dos quatro provedores); encerrar processo, reiniciar servidor e alterar os comandos liberados (`procs.rs`); ligar, desligar, parear, revogar e falha de autenticação do remoto (`remote.rs`).
 - [x] Comandos `audit_list`, `audit_facets`, `audit_verify` e `audit_export` (só leitura; `prune` não está exposto).
 - [x] Área **Auditoria** (`src/areas/audit/`): timeline com separador de dia, busca com atraso de 300 ms, filtros por período, origem, ator, ação, decisão, resultado e projeto, painel lateral de detalhe com metadados e cadeia, link para abrir a conversa, exportação com aviso de dados sensíveis e faixa de integridade. Ícone novo na barra; quatro cenários na galeria.
-- [ ] **Ler e editar arquivo não entram como "execução de ferramenta".** São milhares por conversa e afogariam a trilha; quem as guarda é a transcrição e o mural. Decidir se vale um nível de verbosidade por configuração. **2026-12-04:** decidido: só a leitura, e só quando importa. Evento `arquivo.lido` (sem conteúdo) quando a ferramenta de ler abre arquivo com cara de credencial (`.env`, chave, `.ssh`, `credentials`…) ou caminho absoluto fora do projeto, do worktree e da pasta raiz; no chat geral, só a credencial. Edição continua fora (a transcrição e o diff guardam). `leitura_que_importa` em `orchestrator.rs`, com teste.
-- [ ] **`harmful.rs` não emite evento.** `is_harmful` hoje só existe nos testes e como referência para a lista da CLI — não há ponto de execução em que o Argus barre o comando, então não há o que registrar. Quando houver (o caso 11 da 7.3), emitir `comando.bloqueado`.
+- [x] **Ler e editar arquivo não entram como "execução de ferramenta".** São milhares por conversa e afogariam a trilha; quem as guarda é a transcrição e o mural. Decidir se vale um nível de verbosidade por configuração. **2026-12-04:** decidido: só a leitura, e só quando importa. Evento `arquivo.lido` (sem conteúdo) quando a ferramenta de ler abre arquivo com cara de credencial (`.env`, chave, `.ssh`, `credentials`…) ou caminho absoluto fora do projeto, do worktree e da pasta raiz; no chat geral, só a credencial. Edição continua fora (a transcrição e o diff guardam). `leitura_que_importa` em `orchestrator.rs`, com teste. **05/12/2026:** decidido e feito: só a leitura que importa (`leitura_que_importa` no orquestrador, evento `arquivo.lido`).
+- [x] **`harmful.rs` não emite evento.** `is_harmful` hoje só existe nos testes e como referência para a lista da CLI — não há ponto de execução em que o Argus barre o comando, então não há o que registrar. Quando houver (o caso 11 da 7.3), emitir `comando.bloqueado`. **05/12/2026:** quem barra é a CLI, com a lista que o Argus passa a ela; o ponto de registro é a negação. `acao_da_negacao` no orquestrador: comando negado que casa com `is_harmful` vira `comando.bloqueado` com a `regra` nos detalhes (senão continua `ferramenta.negada`). Rótulo na Auditoria; teste `negacao_nociva_vira_comando_bloqueado`.
 - [ ] **Emissores que faltam do 7.2:** criação/retomada/troca de sessão e provedor, criação e aplicação de worktree/diff (hoje só o estado final), pendência mobile (depende da Fase 2) e instalação de APK.
 - [ ] **Retenção.** `Trail::prune` existe e corta por data, mas ninguém o chama e ele quebra a cadeia de propósito. Falta a rotina de limpeza, a configuração do prazo e o "exportar antes de descartar" do 7.5. **2026-12-04:** `Trail::prune` virou `Trail::retain`: corta o prefixo da cadeia até o último evento anterior ao prazo, **grava antes** em `auditoria/auditoria-<de>-<até>-<instante>.jsonl` ao lado do banco (com `sync_all`; sem arquivo não apaga) e guarda uma âncora (`audit_anchor`: primeiro `seq` que ficou e o hash do último que saiu). `verify` recomeça da âncora, então a cadeia continua verificável, e o `record` segue a numeração mesmo com a trilha vazia. Rotina `audit::reter` na abertura do app, evento `auditoria.retencao` na própria trilha (sucesso ou falha), prazo em `audit.retencao_dias` (padrão 0 = guardar tudo, teto 3650), página **Configurações › Auditoria** com o total já removido e o último arquivo. Dois testes (corte parcial e total). Falta ver na janela.
 - [ ] **Alerta de falhas repetidas** de autenticação e de integridade (8.6). Hoje a falha vira evento; nada avisa.
@@ -320,6 +381,11 @@ _Base: seção 4 do `ESPECIFICACAO_EVOLUCAO.md`, em especial o 4.7 e os testes d
 - [ ] **OpenCode no chat geral.** As regras de sessão agora gravam `external_directory * allow` em Planejar no chat geral (ver 7.14). Falta confirmar num turno real que a regra da sessão vence a do agente `plan` da CLI.
 - [x] **Chat geral no celular.** `POST /api/tasks` só aceita projetos conhecidos; o chat geral não aparece na web app.
 - [ ] **Disco além do sistema no Windows.** Só a unidade do sistema é liberada; arquivos em `D:\` ficam de fora.
+- [x] **Web no chat geral (05/12/2026).** No claude, o Planejar do chat geral soma `WebSearch` e `WebFetch` (`chat_geral::EXTRA_TOOLS`); projeto em Planejar continua sem web. O `chat_geral::NOTE` avisa que a web está liberada. Teste em `access_modes_args`.
+- [x] **Permissões no PC para o chat geral (05/12/2026).** No claude, o chat geral troca o Planejar comum por `chat_geral::claude_args`: além da leitura e da web, grava só pela regra `Edit(~/**)` (pasta pessoal), com `chat_geral::HOME_DENY` negando `.ssh`, `.gnupg`, configuração dos agentes (`.claude`, `.codex`, `.gemini`, `opencode`), inicialização do shell e da sessão e a pasta de dados do Argus; libera `xdg-open`, `gio open`, `gtk-launch`, `flatpak run`, `notify-send`, `kill`/`pkill`/`killall` e `systemctl --user` (no Windows: `Invoke-Item`, `explorer`, `Stop-Process` e `Start/Stop/Restart-Service`; `Start-Process` fica de fora). Nada de sudo. Textos da janela e o `chat_geral::NOTE` atualizados. Testes em `chat_geral` e `access_modes_args`.
+- [ ] Conferir num turno real do chat geral: criar um arquivo em `~/Downloads`, ver a escrita negada fora da home e em `~/.ssh`, abrir um arquivo com `xdg-open` e reiniciar um serviço `--user`. Confirmar também que a CLI aceita `~/` e `//c/...` nas regras no Windows.
+- [ ] Codex, Gemini e OpenCode seguem só leitura no chat geral (recebem `chat_geral::NOTE_LEITURA`; o claude recebe `NOTE`, por `note_for`). Decidir se cada um ganha regra própria para gravar na home; o `workspace-write` do codex liberaria shell genérico nela.
+- [ ] Conferir num turno real do chat geral uma pergunta que exija busca na web. Codex (`read-only`), Gemini (`plan`) e OpenCode (agente `plan`) não foram mexidos: a web neles depende da regra de cada CLI e não foi testada.
 
 ### 7.14 Modo Auto: `cd` fora da pasta negado no OpenCode (03/12/2026)
 
@@ -358,3 +424,8 @@ _Base: seção 4 do `ESPECIFICACAO_EVOLUCAO.md`, em especial o 4.7 e os testes d
 - [x] **Testes do core gravavam logs na pasta real (04/12/2026).** Os turnos falsos (`fake-…`, `hostfake-…`, `um-…`) deixaram mais de mil arquivos em `~/.config/argus/logs/`. Nos testes do core, `paths::data_dir` aponta para `<temp>/argus-testes`.
 - [x] **Inspetor esticava para a direita (03/12/2026).** Conteúdo largo (caminho, bloco de código, tabela) empurrava o painel direito. `.rp` agora tem `min-width: 0` e `overflow: hidden`, e `.rp-scroll` e `.rp-tabs` rolam com a barra invisível (`scrollbar-width: none`). Conferido pela ponte: o painel ficou em 340 px com 2.890 px de conteúdo, rolando por dentro.
 - [ ] **Renomear com IA as sessões que já existem.** Os títulos antigos continuam longos. Uma ação "Gerar nome curto" no menu da sessão reaproveitaria o titler.
+
+### 7.15 Reabrir a última pasta raiz (05/12/2026)
+
+- [x] **O Argus reabre a última pasta raiz escolhida.** A raiz aberta pela interface (`workspace_open_root`) fica gravada na tabela `settings`, chave `workspace.last_root` (`workspace::save_last_root`). No início, `ARGUS_ROOT` continua com prioridade; sem ela, `startup_root` reabre a pasta gravada se ela ainda existir. Raiz aberta por `ARGUS_ROOT` não é gravada, e pasta que sumiu abre sem raiz, sem erro e sem apagar o valor. Testes em `workspace`.
+- [ ] Conferir no app de verdade: escolher pasta, fechar, abrir de novo. No Windows, conferir caminho com acento e unidade de rede. O `argus-dev` usa outro banco, então lembra uma pasta própria.

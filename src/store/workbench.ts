@@ -30,7 +30,7 @@ export type TabKind =
   /** Telas que abrem como aba pelo rodapé da barra esquerda. */
   | { type: "page"; page: PageId };
 
-export type PageId = "deps" | "builds" | "connections" | "devices" | "metrics" | "remote" | "settings";
+export type PageId = "deps" | "builds" | "connections" | "devices" | "metrics" | "remote" | "settings" | "preview";
 
 /**
  * "providers" era uma aba própria; hoje é a seção Provedores de Configurações.
@@ -72,6 +72,7 @@ export const PAGES: { id: PageId; label: string; short: string; title: string }[
   { id: "metrics", label: "Métricas", short: "Métricas", title: "Métricas de tokens e custo equivalente em API" },
   { id: "remote", label: "Remoto", short: "Remoto", title: "Acesso remoto pelo celular" },
   { id: "settings", label: "Configurações", short: "Config.", title: "Configurações: tema, agentes, provedores e projetos" },
+  { id: "preview", label: "Prévia", short: "Prévia", title: "Prévia do app do projeto e dos mockups, com tela de celular" },
 ];
 
 export interface WbTab {

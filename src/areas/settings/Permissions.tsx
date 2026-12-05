@@ -4,7 +4,7 @@
  * git local/remoto, MCP do celular); o resto aparece desabilitado com "em breve".
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, errorMessage, samePath, type Path, type PermissionMode, type PermissionsInfo, type WorkMode, type WorkModeInfo } from "@/api";
+import { api, errorMessage, samePath, type AuditRecord, type Path, type PermissionMode, type PermissionsInfo, type WorkMode, type WorkModeInfo } from "@/api";
 import { useApp } from "@/store";
 import { Btn, Chip, POLICY_OPTIONS, Seg, type PolicyValue, type SegOption, AreaStatus } from "@/ui";
 import { AllowedCommands } from "@/views/servers";
@@ -203,6 +203,7 @@ export default function PermissionsPage() {
               {error}
             </div>
           )}
+          <div className="ui-card sa-tcard">
           <table className="ui-t sa-perm">
             <thead>
               <tr>
@@ -247,30 +248,38 @@ export default function PermissionsPage() {
               ))}
             </tbody>
           </table>
+          </div>
           {project && editCmds && (
             <div className="ui-card sa-card">
               <AllowedCommands key={project} project={project} />
             </div>
           )}
-          <div className="ui-card sa-card sa-modes">
-            <span className="ui-sm sa-grow">
-              Modos prontos:{" "}
-              {MODES.map((m, i) => (
-                <span key={m.id}>
-                  {i > 0 && " · "}
-                  <button type="button" className={activeMode === m.id ? "sa-mode on" : "sa-mode"} title={m.hint} onClick={() => applyMode(m)}>
-                    {m.label}
-                  </button>
-                </span>
-              ))}{" "}
-              preenchem a tabela de uma vez. Depois você ajusta linha por linha.
-            </span>
-            <Btn variant="ghost" small onClick={restore}>
-              {project ? "Seguir o global" : "Restaurar padrão"}
-            </Btn>
+          <div className="ui-card sa-card sa-presets">
+            <div className="sa-presets-h">
+              <span className="sa-group-h">Modos prontos</span>
+              <span className="ui-mut ui-sm sa-grow">Preenchem a tabela de uma vez. Depois você ajusta linha por linha.</span>
+              <Btn variant="ghost" small onClick={restore}>
+                {project ? "Seguir o global" : "Restaurar padrão"}
+              </Btn>
+            </div>
+            <div className="sa-presets-list" role="group" aria-label="Modos prontos">
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={activeMode === m.id}
+                  className={activeMode === m.id ? "sa-mode on" : "sa-mode"}
+                  title={m.hint}
+                  onClick={() => applyMode(m)}
+                >
+                  <b>{m.label}</b>
+                  <span>{m.hint}</span>
+                </button>
+              ))}
+            </div>
           </div>
           <div className="ui-card sa-card sa-modes">
-            <span className="ui-sm sa-grow">Modo de trabalho {project ? "deste projeto" : "padrão"}</span>
+            <span className="sa-group-h sa-grow">Modo de trabalho {project ? "deste projeto" : "padrão"}</span>
             <Select
               ariaLabel="Modo de trabalho"
               disabled={project != null && mode != null && !mode.is_git}
@@ -293,12 +302,53 @@ export default function PermissionsPage() {
       <aside className="sa-panel" aria-label="Últimas decisões">
         <div className="sa-panel-h">
           <b>Últimas decisões</b>
-          <div className="ui-mut ui-sm">audit.log</div>
+          <div className="ui-mut ui-sm">ferramentas negadas na trilha de auditoria</div>
         </div>
-        <div className="ui-empty ui-sm sa-panel-empty">
-          O Argus ainda não grava as decisões de permissão dos agentes. Quando o registro existir, elas aparecem aqui e um clique cria uma regra a partir delas.
-        </div>
+        <RecentDenials project={project} />
       </aside>
     </>
+  );
+}
+
+/**
+ * Últimas ferramentas negadas aos agentes (`ferramenta.negada` e
+ * `comando.bloqueado` da trilha), no projeto do escopo ou em todos. É o que
+ * ajuda a decidir o que liberar.
+ */
+const NEGACOES = new Set(["ferramenta.negada", "comando.bloqueado"]);
+function RecentDenials({ project }: { project: Path | null }) {
+  const [rows, setRows] = useState<AuditRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    api
+      .auditList({ decision: "denied", project_id: project, limit: 40 })
+      .then((p) => vivo && (setRows(p.rows.filter((r) => NEGACOES.has(r.action)).slice(0, 12)), setError(null)))
+      .catch((e) => vivo && setError(errorMessage(e)));
+    return () => {
+      vivo = false;
+    };
+  }, [project]);
+  if (error) return <div className="ui-empty ui-sm sa-panel-empty">Não foi possível ler a trilha: {error}</div>;
+  if (!rows) return <div className="ui-empty ui-sm sa-panel-empty">Carregando…</div>;
+  if (rows.length === 0)
+    return <div className="ui-empty ui-sm sa-panel-empty">Nenhuma ferramenta negada {project ? "neste projeto" : "até agora"}.</div>;
+  return (
+    <ul className="sa-denials">
+      {rows.map((r) => {
+        const comando = typeof r.details?.comando === "string" ? r.details.comando : null;
+        return (
+          <li key={r.event_id} title={comando ?? undefined}>
+            <div className="sa-denial-h">
+              <b>{r.action === "comando.bloqueado" ? "Nocivo" : (r.resource_id ?? "ferramenta")}</b>
+              <time className="ui-mut ui-sm" dateTime={new Date(r.occurred_at * 1000).toISOString()}>
+                {new Date(r.occurred_at * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+              </time>
+            </div>
+            {comando && <code className="sa-denial-cmd">{comando}</code>}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

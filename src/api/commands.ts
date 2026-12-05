@@ -16,6 +16,8 @@ import { ensurePtyListeners, forgetPty } from "./events";
  */
 const invoke = invokeDaGaleria(invokeReal);
 import type {
+  Mockup,
+  PreviewPlugin,
   AuditExportResult,
   AuditFacets,
   AuditFilter,
@@ -101,7 +103,7 @@ export const workspacePickRoot = (): Promise<Path | null> => invoke("workspace_p
 /** Abre `path` como pasta raiz: varre projetos, liga o watcher e dispara `project-changed` por projeto. */
 export const workspaceOpenRoot = (path: Path): Promise<RootInfo> => invoke("workspace_open_root", { path });
 
-/** Pasta raiz já aberta no backend (ex.: via ARGUS_ROOT), ou null. */
+/** Pasta raiz já aberta no backend no início (ARGUS_ROOT ou a última escolhida), ou null. */
 export const workspaceCurrent = (): Promise<RootInfo | null> => invoke("workspace_current");
 
 /** Só varre uma pasta em busca de projetos, sem mudar a raiz atual. */
@@ -215,7 +217,7 @@ export interface TaskCreateOptions {
   access?: AccessMode | null;
 }
 
-/** Pasta do chat geral: conversa fora de projeto, somente leitura, com o disco todo legível. */
+/** Pasta do chat geral: conversa fora de projeto, com o disco todo legível (no claude, grava só na pasta pessoal). */
 export const chatGeralDir = (): Promise<Path> => invoke("chat_geral_dir");
 
 /** Cria uma tarefa (isolada num worktree, ou direto na pasta) e devolve o id; o andamento chega em `onOrch`. */
@@ -638,6 +640,16 @@ export const systemOpenUrl = (url: string): Promise<void> => invoke("system_open
 
 /** Caixa nativa de confirmação Sim/Não; true = Sim. */
 /** `warn` = ícone de aviso (ações perigosas). */
+/** Estado do plugin Vite do "Apontar" na aba Prévia, neste projeto. */
+export const previewPluginStatus = (project: Path): Promise<PreviewPlugin> => invoke("preview_plugin_status", { project });
+
+/** Copia o plugin para `.argus/argus-apontar.mjs` do projeto (não edita o vite.config). */
+export const previewPluginInstall = (project: Path): Promise<PreviewPlugin> => invoke("preview_plugin_install", { project });
+/** Mockups gravados em `.argus/mockups/` do projeto, do mais recente ao mais antigo. */
+export const previewMockups = (project: Path): Promise<Mockup[]> => invoke("preview_mockups", { project });
+/** HTML de um mockup (só nome simples dentro de `.argus/mockups/`). */
+export const previewMockupRead = (project: Path, name: string): Promise<string> => invoke("preview_mockup_read", { project, name });
+
 /** Foto da janela do Argus em PNG (base64), para o recorte do "Apontar na tela". */
 export const windowSnapshot = (): Promise<string> => invoke("window_snapshot");
 

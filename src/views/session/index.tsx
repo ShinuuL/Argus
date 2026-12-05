@@ -564,7 +564,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     projects[0]?.path ??
     null;
   const project = task?.project ?? newProject;
-  /** Chat geral: fora de projeto, sempre somente leitura (o core força o acesso). */
+  /** Chat geral: fora de projeto, acesso fixo (o core força o Planejar e as regras do chat geral). */
   const isChatGeral = !!chatDir && samePath(project, chatDir);
   const modeInfo = useWorkModeInfo(taskId == null ? newProject : null, active);
   const isGit = modeInfo?.is_git ?? true;
@@ -1009,7 +1009,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         onMode={setModeChoice}
         access={isChatGeral ? "plan" : (task?.access ?? accessChoice)}
         onAccess={closed ? undefined : (a) => void changeAccess(a)}
-        accessLocked={isChatGeral ? "Chat geral: somente leitura. O agente lê qualquer arquivo do computador, mas não altera nada." : undefined}
+        accessLocked={isChatGeral ? "Chat geral: acesso fixo. O agente lê qualquer arquivo do computador e usa a web; no Claude, também grava na pasta pessoal, abre arquivos e para processos e serviços do usuário. Sem sudo." : undefined}
       />
     </>
   );

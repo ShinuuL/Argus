@@ -20,6 +20,7 @@ import {
 import BuildsView from "@/views/builds";
 import ConnectionsView from "@/views/connections";
 import DepsView from "@/views/deps";
+import { PreviewPage } from "@/views/preview";
 import DevicesView from "@/views/devices";
 import MetricsView from "@/views/metrics";
 import MirrorTab from "@/views/mirror";
@@ -69,6 +70,7 @@ const PAGE_ICONS: Record<PageId, IconName> = {
   metrics: "chart",
   remote: "phone",
   settings: "gear",
+  preview: "eye",
 };
 
 function TabIcon({ kind, task }: { kind: TabKind; task: Task | undefined }) {
@@ -247,6 +249,7 @@ function Page({ page: raw }: { page: PageId }) {
   const info = PAGES.find((p) => p.id === page);
   if (page === "metrics") return <MetricsView />;
   if (page === "devices") return <DevicesView />;
+  if (page === "preview") return <PreviewPage />;
   return (
     <div className="page scroll">
       <div className="page-col">

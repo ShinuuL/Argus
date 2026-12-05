@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
+import { useEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 
 export type Tone = "ok" | "warn" | "bad" | "info";
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -34,9 +34,41 @@ export function Chip({ tone, className, children, onClick, title }: { tone?: Ton
 }
 
 /** Faixa de abas (.tabs). Props: label? (acessível). Filhos: <Tab>. */
+/**
+ * Faixa de abas (.ui-tabs). Quando não cabe, rola na horizontal: a roda do
+ * mouse (vertical) vira rolagem lateral, e `data-mais-esq`/`data-mais-dir`
+ * dizem ao CSS de que lado há aba escondida, para esmaecer a borda.
+ */
 export function Tabs({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const marcar = () => {
+      const sobra = el.scrollWidth - el.clientWidth;
+      el.toggleAttribute("data-mais-esq", sobra > 1 && el.scrollLeft > 1);
+      el.toggleAttribute("data-mais-dir", sobra > 1 && el.scrollLeft < sobra - 1);
+    };
+    // Roda vertical → lateral, só quando há o que rolar e o gesto não já é lateral (trackpad).
+    const roda = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    marcar();
+    el.addEventListener("scroll", marcar, { passive: true });
+    el.addEventListener("wheel", roda, { passive: false });
+    const obs = new ResizeObserver(marcar);
+    obs.observe(el);
+    for (const filho of Array.from(el.children)) obs.observe(filho);
+    return () => {
+      el.removeEventListener("scroll", marcar);
+      el.removeEventListener("wheel", roda);
+      obs.disconnect();
+    };
+  }, []);
   return (
-    <div className={cx("ui-tabs", className)} role="tablist" aria-label={label}>
+    <div ref={ref} className={cx("ui-tabs", className)} role="tablist" aria-label={label}>
       {children}
     </div>
   );

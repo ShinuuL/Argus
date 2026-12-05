@@ -8,8 +8,9 @@
 //! - gemini: arquivo de política (`--admin-policy`) com regras `deny`;
 //! - opencode: `permission.bash` com `"<padrão>": "deny"`.
 //!
-//! `is_harmful` aplica a mesma lista a um comando (usado nos testes e como
-//! referência); cada segmento separado por `;`, `&&`, `||` e `|` é conferido.
+//! `is_harmful` aplica a mesma lista a um comando; cada segmento separado por
+//! `;`, `&&`, `||` e `|` é conferido. O orquestrador usa para a auditoria: um
+//! comando negado pela CLI que casa com a lista vira `comando.bloqueado`.
 
 /// Comandos (início do segmento) que nunca rodam no "Auto". Comparação sem
 /// diferenciar maiúsculas.

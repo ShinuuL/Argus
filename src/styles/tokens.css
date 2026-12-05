@@ -218,3 +218,58 @@
   /* Anel de contexto da spec; a Fase C usa var(--ring-ctx, var(--accent)). */
   --ring-ctx: #c2415c;
 }
+
+/* ---------- Vidro: glassmorphism + Spatial UI (visionOS), paleta jade e ouro ----------
+ * Referências: uistyleguide.com/style/glassmorphism e /style/spatial-ui-visionos.
+ * Das duas vem a forma: painéis translúcidos com desfoque e saturação sobre um
+ * fundo com luz colorida, borda clara de 1 px, sombra longa e raio grande. A cor
+ * é outra de propósito: as referências usam azul, violeta e rosa (e azul-marinho
+ * no visionOS); aqui o fundo é verde-petróleo profundo com luz jade e ouro, o
+ * acento é esmeralda. Esmeralda é próximo do --ok (#5fd38d), mas mais frio e
+ * mais saturado; o estado continua vindo do ícone e do texto, não só da cor.
+ *
+ * Superfícies (--surface, --surface-2, --bg) continuam opacas: menus, popovers
+ * e campos ficam legíveis sem depender de desfoque. O vidro é só das ilhas do
+ * shell e de alguns contêineres internos, em src/styles/vidro.css.
+ */
+[data-theme="vidro"] {
+  --bg: #0a1714;
+  --page: transparent;
+  --surface: #11221e;
+  --surface-2: #172d28;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #eef6f3;
+  /* Secundário neutro (R=G=B), como no Bento: o verde fica para o que se clica. */
+  --text-2: #a8a8a8;
+  --accent: #34d399;
+  --accent-hover: color-mix(in srgb, #34d399 70%, #eef6f3);
+  --on-accent: #04261c;
+  --accent-text: color-mix(in srgb, #34d399 62%, #eef6f3);
+  --selection: color-mix(in srgb, #34d399 22%, #172d28);
+  --focus: #6ee7b7;
+  --status-bg: rgba(6, 17, 15, 0.55);
+  --on-status: var(--text-2);
+  --bg-hover: rgba(255, 255, 255, 0.07);
+  --bg-tabs: transparent;
+  --ring-ctx: #e8b931;
+  --shadow: rgba(0, 0, 0, 0.5);
+
+  /* Só deste tema (vidro.css). */
+  --glass-canvas:
+    radial-gradient(circle at 14% 18%, rgba(16, 185, 129, 0.3), transparent 38%),
+    radial-gradient(circle at 86% 84%, rgba(232, 185, 49, 0.18), transparent 36%),
+    radial-gradient(circle at 72% 8%, rgba(45, 212, 191, 0.14), transparent 30%),
+    linear-gradient(135deg, #06120f 0%, #0a1d1a 52%, #0c1a20 100%);
+  --glass-fill: rgba(17, 34, 30, 0.52);
+  --glass-fill-soft: rgba(255, 255, 255, 0.045);
+  --glass-fill-strong: rgba(255, 255, 255, 0.08);
+  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 40%, transparent);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-border-focus: rgba(255, 255, 255, 0.32);
+  --glass-hilite: rgba(255, 255, 255, 0.1);
+  --glass-shadow: rgba(0, 0, 0, 0.32);
+  --glass-solid: rgba(10, 23, 20, 0.94);
+  --glass-blur: 28px;
+  --radius-panel: 20px;
+}

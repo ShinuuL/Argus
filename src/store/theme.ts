@@ -4,7 +4,7 @@
  */
 import { create } from "zustand";
 
-export type ThemeId = "bento" | "oceano" | "ciano" | "ambar" | "violeta";
+export type ThemeId = "bento" | "oceano" | "ciano" | "ambar" | "violeta" | "vidro";
 
 export const THEMES: { id: ThemeId; label: string; hint: string }[] = [
   { id: "bento", label: "Bento", hint: "cinza e violeta" },
@@ -12,6 +12,7 @@ export const THEMES: { id: ThemeId; label: string; hint: string }[] = [
   { id: "ciano", label: "Ardósia", hint: "ardósia e ciano" },
   { id: "ambar", label: "Grafite", hint: "grafite e âmbar" },
   { id: "violeta", label: "Noite", hint: "noite e violeta" },
+  { id: "vidro", label: "Vidro", hint: "vidro fosco, jade e ouro" },
 ];
 
 const STORAGE_KEY = "argus.tema";

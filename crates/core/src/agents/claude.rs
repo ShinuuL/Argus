@@ -154,6 +154,11 @@ impl ClaudeProvider {
             // modelo escolhido (haiku) pelo sonnet por conta própria (visto no 2.1.220,
             // 8 passos e US$ 0,81 para criar um arquivo). Aqui: modo padrão (no `-p`,
             // o que não está liberado é negado), só leitura liberada e escrita negada.
+            // O chat geral soma ao Planejar a web, gravar na pasta pessoal, abrir
+            // arquivos e mexer nos processos do usuário (`chat_geral::claude_args`).
+            AccessMode::Plan if crate::chat_geral::is(cwd) => {
+                c.arg("--permission-mode").arg("default").args(crate::chat_geral::claude_args())
+            }
             AccessMode::Plan => c.arg("--permission-mode").arg("default").args(crate::permissions::plan_args()),
             AccessMode::Bypass if flags.bypass => c.arg("--permission-mode").arg("bypassPermissions"),
             AccessMode::Bypass => c.arg("--dangerously-skip-permissions"),
@@ -1406,6 +1411,15 @@ mod tests {
         assert_eq!(mode(CliFlags::ALL, AccessMode::Plan), (Some("default".into()), false));
         let plan = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &TurnOptions { access: AccessMode::Plan, ..Default::default() });
         assert!(plan.args.iter().any(|a| a == "Write") && plan.args.iter().any(|a| a == "Bash(git status:*)"));
+        assert!(!plan.args.iter().any(|a| a == "WebFetch"), "projeto em Planejar não vai à web");
+        // Chat geral: Planejar com a web e a escrita só na pasta pessoal.
+        let chat = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", &crate::chat_geral::dir(), None, &TurnOptions { access: AccessMode::Plan, ..Default::default() });
+        let fim = chat.args.iter().position(|a| a == "--disallowedTools").unwrap();
+        for t in ["WebSearch", "WebFetch", "Edit(~/**)"] {
+            assert!(chat.args[..fim].iter().any(|a| a == t), "{t}");
+        }
+        assert!(chat.args[fim..].iter().any(|a| a == "Edit(~/.ssh/**)"));
+        assert!(!chat.args.iter().any(|a| a == "Write"));
         assert_eq!(mode(CliFlags::ALL, AccessMode::Bypass), (Some("bypassPermissions".into()), false));
         assert_eq!(mode(CliFlags::ALL, AccessMode::Normal), (Some("acceptEdits".into()), false));
         let old = CliFlags { plan: false, bypass: false, ..CliFlags::ALL };

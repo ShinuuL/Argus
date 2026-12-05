@@ -10,7 +10,7 @@ import { useActiveContext } from "@/shell/useActiveContext";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { AreaHeader, Btn, Card, Chip, Seg, StatusDot, AreaStatus } from "@/ui";
 import SegundoPlano from "./SegundoPlano";
-import Disponiveis from "./Disponiveis";
+import Elenco from "./Elenco";
 import { mapNodes, prettyCmd, shortDuration, subagentNumbers, type MapNode } from "@/views/agentmap/graph";
 import { taskTitle, subagentStatusLabel, subagentTree, unwrap, type SubagentStatus } from "@/views/session/events";
 import { useTaskEvents } from "@/views/session/useTaskEvents";
@@ -37,14 +37,15 @@ export default function AgentsArea() {
  *
  * "Linha do tempo" é a de sempre, montada dos eventos da conversa. "Segundo
  * plano" é o painel do núcleo, que sabe do que sobreviveu ao turno e do que o
- * próprio Argus disparou. "Disponíveis" é o que a CLI oferece de subagente.
+ * próprio Argus disparou. "Elenco" define os papéis do Enxame da conversa e
+ * mostra, abaixo, o que a CLI já oferece de subagente.
  */
-type Vista = "tempo" | "fundo" | "disponiveis";
+type Vista = "tempo" | "fundo" | "elenco";
 
 const VISTAS: { value: Vista; label: string }[] = [
   { value: "tempo", label: "Linha do tempo" },
   { value: "fundo", label: "Segundo plano" },
-  { value: "disponiveis", label: "Disponíveis" },
+  { value: "elenco", label: "Elenco" },
 ];
 
 function BackBtn() {
@@ -239,7 +240,7 @@ function AgentsFor({ taskId }: { taskId: TaskId }) {
         </AreaHeader>
 
         {vista === "fundo" ? <SegundoPlano taskId={taskId} /> : null}
-        {vista === "disponiveis" ? <Disponiveis project={task?.project} /> : null}
+        {vista === "elenco" ? <Elenco taskId={taskId} provider={task.provider} project={task.project} busy={busy} /> : null}
         {vista !== "tempo" ? null : <>
         <div className="ag-row ag-hd">
           <span>Agente</span>

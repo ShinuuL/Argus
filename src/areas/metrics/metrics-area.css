@@ -18,3 +18,12 @@
 .mxa-err { color: var(--err); margin: 0; }
 .mxa-warn { color: var(--warn); margin: 0; }
 .mxa-sb { flex: none; display: flex; gap: 8px; padding: 4px 12px; font-size: var(--fs-1); color: var(--text-2); border-top: 1px solid var(--border); background: var(--surface); }
+
+/*
+ * Bento: rótulo do cartão em versalete discreto, número grande com folga e
+ * o gráfico num cartão com o raio dos painéis.
+ */
+.mxa-cards > .ui-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.mxa-cards > .ui-card > .ui-mut.ui-sm:first-child { font-size: var(--fs-1); letter-spacing: 0.06em; text-transform: uppercase; }
+.mxa-big { font-size: calc(var(--fs-6) + 5px); letter-spacing: -0.02em; line-height: 1.15; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+.mxa-chart { border-radius: var(--radius-panel); padding: 16px 18px; }

@@ -5,9 +5,7 @@
  * só a CLI conhece, e sem perguntar a ela o elenco do Enxame parecia ser tudo
  * o que existe. É uma listagem local: nenhum token é gasto.
  *
- * Esta é a casa provisória da lista. Ela nasceu para o editor de elenco, que
- * ainda não existe — quando existir, é lá que ela deve aparecer ao lado dos
- * papéis que o Argus define.
+ * Aparece na vista "Elenco", abaixo dos papéis que o Argus define (`Elenco.tsx`).
  */
 import { useEffect, useState } from "react";
 import { api, type CliAgent } from "@/api";

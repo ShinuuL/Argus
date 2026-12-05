@@ -62,7 +62,7 @@ export function RightPanel({ ctx }: { ctx: ActiveContext }) {
         {tab === "changes" && <ChangesPanel taskId={ctx.taskId} project={ctx.project} />}
         {tab === "agents" && <AgentsPanel taskId={ctx.taskId} />}
         {tab === "servers" && <ServersView />}
-        {tab === "preview" && <PreviewPanel project={ctx.project} />}
+        {tab === "preview" && <PreviewPanel project={ctx.project} taskId={ctx.taskId} />}
         {tab === "checklist" && <ChecklistPanel taskId={ctx.taskId} project={ctx.project} />}
       </div>
     </aside>

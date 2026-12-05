@@ -534,7 +534,7 @@ export default function ProjectsView() {
                 role="treeitem"
                 aria-expanded={open}
                 tabIndex={0}
-                title={isChat ? "Conversas fora de projeto: somente leitura, com acesso aos arquivos do computador" : p.missing ? `${p.path}
+                title={isChat ? "Conversas fora de projeto: lê o computador inteiro e, no Claude, grava só na pasta pessoal" : p.missing ? `${p.path}
 (pasta ausente)` : p.path}
                 onClick={toggle}
                 onContextMenu={isChat ? undefined : (e) => projectMenu(e, p)}

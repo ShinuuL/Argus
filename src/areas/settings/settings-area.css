@@ -49,14 +49,15 @@
 .sa-card { margin: 2px 0 0; border-radius: var(--radius-xl); }
 .sa-modes { display: flex; gap: 10px; align-items: center; }
 .sa-grow { flex: 1; min-width: 0; }
-.sa-mode { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--text); cursor: pointer; }
-.sa-mode:hover { text-decoration: underline; }
-.sa-mode.on { color: var(--accent-text); }
 .sa-sb { position: sticky; bottom: 0; margin-top: auto; display: flex; gap: 10px; padding: 4px 22px; font-size: var(--fs-1); color: var(--text-2); border-top: 1px solid var(--border); background: var(--bg); }
 .sa-panel { width: 270px; flex: none; border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
 .sa-panel-h { padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .sa-panel-h b { font-weight: 600; }
 .sa-panel-empty { padding: 14px; }
+.sa-denials { list-style: none; margin: 0; padding: 6px 0; }
+.sa-denials li { padding: 8px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sa-denial-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.sa-denial-cmd { font: var(--font-mono); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sa-soon { display: flex; gap: 8px; align-items: center; }
 /* Aparência: as opções viram cartões em grade, preenchendo a coluna em vez de
    uma fila estreita com vazio do lado. O controle vai embaixo, alinhado. */
@@ -130,3 +131,85 @@
 .mcp-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); max-width: 640px; }
 .mcp-form label, .mcp-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-2); color: var(--text-2); }
 .mcp-form input, .mcp-form textarea { font-size: var(--fs-3); }
+
+/*
+ * Bento nas Configurações: hierarquia de texto e um só desenho de botão.
+ * As páginas misturavam o <button> cru do tema antigo (cinza, 5px 10px), o
+ * `.primary` e o `.ui-btn`, cada um com altura e fonte próprias, e as dicas
+ * em `.small` caíam para 11px. Aqui tudo passa a ter 30px de altura, 13px de
+ * texto e o mesmo raio; dica de opção vai a 12px, que é o piso de prosa.
+ */
+.sa .sa-h { font-size: calc(var(--fs-5) + 4px); letter-spacing: -0.01em; line-height: 1.25; }
+.sa .sa-lead { font-size: var(--fs-3); line-height: 1.5; margin-top: 4px; }
+.sa .sa-head { padding: 22px 24px 14px; }
+.sa .sa-body { padding: 0 24px 20px; gap: 16px; }
+.sa .sa-group-h { font-size: var(--fs-4); font-weight: 600; color: var(--text); margin: 0; }
+.sa .sa-main .small { font-size: var(--fs-2); line-height: 1.5; color: var(--text-2); }
+.sa .sa-main .ui-sm { font-size: var(--fs-3); }
+.sa .sa-main .ui-t { font-size: var(--fs-3); }
+.sa .sa-main .ui-t td { padding: 9px 12px; }
+.sa .sa-main .ui-t th { padding: 8px 12px; }
+.sa .sa-main .ui-t tr:last-child td { border-bottom: 0; }
+.sa .sa-main .ui-card { padding: 16px 18px; border-radius: var(--radius-xl); }
+.sa .sa-link { font-size: var(--fs-3); }
+
+.sa .sa-main button:not([class]):not(.ui-seg > button),
+.sa .sa-main button.primary,
+.sa .sa-main .ui-btn {
+  min-height: 30px; padding: 5px 14px; border-radius: var(--radius-md);
+  font: inherit; font-size: var(--fs-3); font-weight: 500; line-height: 1.2;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+}
+.sa .sa-main button:not([class]):not(.ui-seg > button) { background: transparent; color: var(--text); border: 1px solid var(--border-strong); }
+.sa .sa-main button:not([class]):not(.ui-seg > button):hover:not(:disabled) { background: var(--surface-2); }
+.sa .sa-main button.primary { background: var(--accent); border: 1px solid transparent; color: var(--on-accent); }
+.sa .sa-main button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.sa .sa-main button:not([class]):not(.ui-seg > button):disabled,
+.sa .sa-main button.primary:disabled { opacity: 1; cursor: default; color: var(--text-2); background: transparent; border: 1px dashed var(--border-strong); }
+.sa .sa-main .ui-btn.sm { min-height: 26px; padding: 3px 10px; font-size: var(--fs-2); }
+.sa .sa-main button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Campos: mesma altura dos botões, fundo levemente elevado e foco visível. */
+.sa .sa-main input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+.sa .sa-main select {
+  min-height: 32px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  background: var(--surface-2); color: var(--text); font-size: var(--fs-3);
+}
+.sa .sa-main textarea { padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-2); font-size: var(--fs-3); }
+.sa .sa-main input:focus, .sa .sa-main select:focus, .sa .sa-main textarea:focus { outline: 0; border-color: var(--focus); }
+.sa .sa-field > input, .sa .sa-field > textarea { font: 13px/1.5 var(--font-sans); }
+.sa .sa-field > textarea.ui-mono { font-family: var(--font-mono-family); font-size: var(--fs-2); }
+
+/* Tabela de regras dentro de cartão, sem margem própria. */
+.sa-tcard { padding: 0 !important; overflow-x: auto; }
+.sa-tcard .ui-t th { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
+
+/* Modos prontos: três escolhas lado a lado, cada uma com o que liga. */
+.sa-presets { display: flex; flex-direction: column; gap: 12px; }
+.sa-presets-h { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.sa-presets-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 8px; }
+.sa .sa-main button.sa-mode {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer;
+}
+.sa .sa-main button.sa-mode b { font-size: var(--fs-3); font-weight: 600; }
+.sa .sa-main button.sa-mode span { font-size: var(--fs-2); color: var(--text-2); }
+.sa .sa-main button.sa-mode:hover { border-color: var(--border-strong); }
+.sa .sa-main button.sa-mode.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
+.sa .sa-main button.sa-mode.on b { color: var(--accent-text); }
+
+/* Últimas decisões: painel flutuante do Bento, não coluna colada na borda. */
+.sa .sa-panel { margin: 12px 12px 12px 0; border: 1px solid var(--border); border-radius: var(--radius-panel); }
+.sa .sa-panel-h b { font-size: var(--fs-4); }
+.sa .sa-denials li { padding: 10px 14px; }
+.sa .sa-denials li:last-child { border-bottom: 0; }
+.sa .sa-denial-cmd { padding: 4px 8px; border-radius: var(--radius); background: var(--bg); }
+
+/* Busca e lista lateral um degrau acima: 13px, a mesma prosa das páginas. */
+.sa .sa-search { height: 32px; margin: 12px 10px 4px; }
+.sa .sa-search input { font-size: var(--fs-3); }
+/* Seletor de regra (Permitir · Perguntar · Bloquear) em Permissões, que não é
+   `.sa-page`: estava em 20 px e 12 px, menor que todo o resto da página. */
+.sa .sa-main .ui-seg { border-radius: var(--radius-md); }
+.sa .sa-main .ui-seg > button { min-height: 28px; padding: 4px 12px; font-size: var(--fs-3); }

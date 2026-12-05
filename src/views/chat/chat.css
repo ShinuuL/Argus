@@ -371,3 +371,12 @@ button.chat-pill:hover:not(:disabled), .chat-pill-select:hover { background: var
 /* Aviso de conversa cara (ContextAdvice). */
 .ctx-advice { align-items: center; }
 .ctx-advice-txt { flex: 1; line-height: 1.4; }
+
+/* Dica de skill de design (sem token): uma linha acima da caixa. */
+.chat-dica { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; padding: 6px 8px 6px 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); font-size: var(--fs-2); color: var(--text-2); }
+.chat-dica > .ic, .chat-dica > svg { color: var(--accent-text); flex: none; }
+.chat-dica-t { flex: 1 1 260px; min-width: 0; line-height: 1.45; }
+.chat-dica-b { flex: none; padding: 2px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-2); color: var(--accent-text); font: var(--font-mono); font-size: var(--fs-2); cursor: pointer; }
+.chat-dica-b:hover { border-color: var(--accent); }
+.chat-dica-x { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--text-2); cursor: pointer; }
+.chat-dica-x:hover { color: var(--text); background: var(--surface-2); }

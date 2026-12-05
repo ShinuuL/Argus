@@ -167,14 +167,25 @@ Comandos e subagentes em segundo plano (run_in_background) seguem vivos entre tu
 /// - `sleep` para esperar comando ou subagente (2);
 /// - executar antes do "sim" do usuário (5, todos bloqueios corretos);
 /// - abrir sessão/fork que o usuário tinha pedido (1 falso positivo, que some
-///   quando o agente diz no turno que o pedido veio do usuário).
+///   quando o agente diz no turno que o pedido veio do usuário);
+/// - `cd <pasta>; ...` negado inteiro (3 casos na trilha até 05/12/2026): o `cd`
+///   está liberado, mas o classificador julga a linha toda, e o que vinha
+///   depois era `pkill -f` ou heredoc gravando fora da pasta. Para o usuário,
+///   o cartão começava por `cd` e parecia que o `cd` é que fora recusado.
 ///
 /// Texto fixo, como o resto do aviso (cache).
 pub const AUTO_NOTE: &str = "Arquivo temporário vai na pasta de rascunho da sessão, que é limpa sozinha; nunca crie temporário ou backup na raiz de um disco. \
 Para apagar, use o caminho absoluto literal: comando de remoção com variável de ambiente ou curinga no alvo é bloqueado, porque não dá para conferir o que ele apagaria. \
 Para esperar um comando ou subagente use execução em segundo plano e a notificação de término, nunca sleep. \
 Antes de agir, junte numa pergunta só tudo o que depende de autorização do usuário; e no turno em que executar, cite o sim que recebeu. \
-Quando o próprio usuário pediu a ação no turno (abrir uma sessão nova, um fork), diga isso na mensagem antes de executar.";
+Quando o próprio usuário pediu a ação no turno (abrir uma sessão nova, um fork), diga isso na mensagem antes de executar. \
+O shell já abre na pasta do projeto: não comece o comando com cd para ela, e para outra pasta use o caminho absoluto no próprio comando. \
+Não junte na mesma linha leitura e ação que encerra processo ou grava fora da pasta (kill, pkill, heredoc para outro diretório): a linha é julgada inteira e cai junto; rode a ação sozinha.";
+/// Pedido de visual: a skill `estilos-ui` (`crate::estilos_ui`) tem o roteiro e
+/// o catálogo; o aviso garante que todo provedor saiba dela e da Prévia, mesmo
+/// os que não carregam skill do Claude Code. Texto fixo (cache).
+pub const DESIGN_NOTE: &str = "Em briefing com interface, tela nova, redesign ou tema: siga a skill estilos-ui (SKILL.md e catalogo.md em .claude/skills/estilos-ui na pasta do usuário), que pergunta o estilo de UI antes de desenhar. \
+Mockups vão em .argus/mockups/<tela>.html, arquivo único sem recurso externo, e a aba Prévia do Argus mostra ao usuário; implemente só depois que ele escolher.";
 pub const ASK_NOTE: &str = "Quando precisar que o usuário escolha entre opções antes de continuar, termine a resposta com um bloco de código de linguagem argus-ask contendo um objeto JSON com a chave questions: uma lista de perguntas, cada uma com header (rótulo curto), question (a pergunta completa), multiSelect (true ou false) e options (de 2 a 4, cada uma com label e description). Pare logo depois do bloco: a interface mostra as opções e a escolha volta como a próxima mensagem. Pergunta aberta vai em texto normal.";
 
 /// Comandos com `sudo`/administrador: o agente não roda (`sudo` está na lista de
@@ -215,6 +226,7 @@ pub fn compose_note(mode: WorkMode, project: &Path, memory: Option<&str>, brief:
     parts.push(SUDO_NOTE.to_string());
     parts.push(SHELL_NOTE.to_string());
     parts.push(AUTO_NOTE.to_string());
+    parts.push(DESIGN_NOTE.to_string());
     if brief {
         parts.push(BRIEF_NOTE.to_string());
     }
@@ -1397,9 +1409,9 @@ impl Orchestrator {
                     self.brief(t.id),
                 );
                 // O chat geral também roda em Planejar, mas não é plano de
-                // nada: o aviso dele diz que é só leitura e pede resposta.
+                // nada: o aviso dele diz o que o provedor pode fazer e pede resposta.
                 if crate::chat_geral::is(&t.project) {
-                    format!("{} {note}", crate::chat_geral::NOTE)
+                    format!("{} {note}", crate::chat_geral::note_for(&t.provider))
                 } else if t.access == crate::permissions::AccessMode::Plan {
                     format!("{PLAN_NOTE} {note}")
                 } else {
@@ -3709,6 +3721,15 @@ fn comando_de(input: &serde_json::Value) -> Option<String> {
     None
 }
 
+/// Ação da trilha para uma negação: `comando.bloqueado` quando o comando casa
+/// com a lista de `harmful.rs` (devolve também a regra), senão `ferramenta.negada`.
+fn acao_da_negacao(command: &str) -> (&'static str, Option<&'static str>) {
+    match (!command.is_empty()).then(|| crate::harmful::is_harmful(command)).flatten() {
+        Some(r) => ("comando.bloqueado", Some(r)),
+        None => ("ferramenta.negada", None),
+    }
+}
+
 /// Negação de permissão e execução de comando na trilha (7.2, itens 4 e 5).
 ///
 /// O `record` é o funil por onde passa todo evento de agente dos quatro
@@ -3735,12 +3756,19 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
     };
     match ev.inner() {
         AgentEvent::Denied { tool, command } => {
-            let mut e = base("ferramenta.negada")
+            // Quem barra é a CLI, mas com a lista de `harmful.rs` que o Argus
+            // passa a ela no modo Auto. Quando o comando casa com a lista, a
+            // trilha diz que foi a regra de comando nocivo, e qual.
+            let (acao, regra) = acao_da_negacao(command);
+            let mut e = base(acao)
                 .resource("ferramenta", if tool.is_empty() { "(sem nome)".into() } else { tool.clone() })
                 .decision(Decision::Denied)
                 .result(Outcome::Failure);
             if !command.is_empty() {
                 e = e.detail("comando", command.clone());
+            }
+            if let Some(r) = regra {
+                e = e.detail("regra", r.trim());
             }
             crate::audit::log(e);
         }
@@ -4172,6 +4200,15 @@ pub fn resolve_program(program: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn negacao_nociva_vira_comando_bloqueado() {
+        let (acao, regra) = super::acao_da_negacao("git push --force origin main");
+        assert_eq!(acao, "comando.bloqueado");
+        assert!(regra.is_some());
+        assert_eq!(super::acao_da_negacao("git status"), ("ferramenta.negada", None));
+        assert_eq!(super::acao_da_negacao(""), ("ferramenta.negada", None));
+    }
+
     use super::*;
 
     /// Leitura entra na trilha só quando importa: credencial ou fora da raiz.
@@ -6189,17 +6226,17 @@ mod tests {
         crate::memory::ensure(root).unwrap();
         let mem = crate::memory::note(root, &proj).unwrap();
         let iso = compose_note(WorkMode::Isolated, &proj, Some(&mem), false);
-        assert!(iso.starts_with(&isolation_note(&proj)) && iso.ends_with(AUTO_NOTE) && iso.contains(&mem), "{iso}");
+        assert!(iso.starts_with(&isolation_note(&proj)) && iso.ends_with(DESIGN_NOTE) && iso.contains(&mem), "{iso}");
         let direct = compose_note(WorkMode::Direct, &proj, Some(&mem), false);
-        assert_eq!(direct, format!("{mem} {ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
+        assert_eq!(direct, format!("{mem} {ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE}"));
         assert!(direct.contains("Preferencias.md") && direct.contains("Memoria.md"));
         assert!(!iso.contains('\n') && !iso.contains('"'));
         assert_eq!(compose_note(WorkMode::Isolated, &proj, Some(&mem), false), iso, "estável entre turnos");
-        assert_eq!(compose_note(WorkMode::Direct, &proj, None, false), format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE}"));
+        assert_eq!(compose_note(WorkMode::Direct, &proj, None, false), format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE}"));
         // "Resumir a resposta" entra no fim e nao mexe no resto: o aviso e texto
         // fixo entre turnos, e alteracao no meio regravaria o cache.
         let curto = compose_note(WorkMode::Direct, &proj, None, true);
-        assert_eq!(curto, format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {BRIEF_NOTE}"));
+        assert_eq!(curto, format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE} {BRIEF_NOTE}"));
         assert!(!curto.contains('\n') && !curto.contains('"'));
         // Orientação de economia de contexto (texto fixo: o aviso é o mesmo a cada turno).
         assert!(SHELL_NOTE.contains("git status -s") && SHELL_NOTE.contains("offset e limit"));

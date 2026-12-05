@@ -28,8 +28,10 @@ export interface ChatAttachment {
   pasted?: boolean;
   /** URL da miniatura (imagens). */
   previewUrl?: string;
-  /** Elemento apontado na janela do Argus (`apontar.ts`): o texto é a descrição dele. */
+  /** Elemento apontado (`apontar.ts`): o texto é a descrição dele. */
   pointed?: boolean;
+  /** Onde foi apontado; ausente = na janela do Argus. */
+  pointedWhere?: string;
 }
 
 /** Anexo já enviado, como aparece na mensagem. */
@@ -207,7 +209,7 @@ export function buildPrompt(text: string, attachments: ChatAttachment[]): string
   let out = text.trim();
   for (const a of inline) {
     out += a.pointed
-      ? `\n\nElemento apontado na janela do Argus (${a.name}):\n${a.text}`
+      ? `\n\nElemento apontado ${a.pointedWhere ?? "na janela do Argus"} (${a.name}):\n${a.text}`
       : `\n\nConteúdo de ${a.name}:\n\`\`\`\n${a.text}\n\`\`\``;
   }
   if (byPath.length) {

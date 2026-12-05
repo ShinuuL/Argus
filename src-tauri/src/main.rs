@@ -73,6 +73,17 @@ fn main() {
             app.manage(ctx);
             // Publicação do Tailscale que uma execução anterior deixou ligada (crash).
             std::thread::spawn(argus_core::tailscale::cleanup_stale);
+            // Skill `estilos-ui` (catálogo de estilos e mockups na Prévia) nas
+            // pastas de skills das CLIs que existem; só regrava a versão do Argus.
+            std::thread::spawn(|| {
+                for (dir, r) in argus_core::estilos_ui::instalar() {
+                    match r {
+                        Ok(argus_core::estilos_ui::Instalacao::EmDia) => {}
+                        Ok(estado) => eprintln!("skill estilos-ui em {}: {estado:?}", dir.display()),
+                        Err(e) => eprintln!("skill estilos-ui em {}: {e}", dir.display()),
+                    }
+                }
+            });
             events::start_orchestrator_forwarder(&handle);
             events::start_servers_forwarder(&handle);
             commands::runs::start_watcher(&handle);
@@ -92,10 +103,11 @@ fn main() {
             }
             // Ponte de validação (ARGUS_PONTE): deixa um script operar a janela.
             ponte::start(&handle);
-            // ARGUS_ROOT: abre a pasta raiz automaticamente (útil para testes).
-            if let Some(dir) = std::env::var_os("ARGUS_ROOT").map(std::path::PathBuf::from).filter(|d| d.is_dir()) {
+            // Pasta raiz do início: ARGUS_ROOT (útil para testes) ou a última
+            // escolhida pelo usuário, se ainda existir.
+            if let Some((dir, origem)) = workspace::startup_root(&handle) {
                 if let Err(e) = workspace::open_root(&handle, dir) {
-                    eprintln!("ARGUS_ROOT: {e}");
+                    eprintln!("{origem}: {e}");
                 }
             }
             Ok(())
@@ -325,6 +337,10 @@ fn main() {
             memory::memory_open_obsidian,
             system::system_confirm,
             system::window_snapshot,
+            system::preview_plugin_status,
+            system::preview_plugin_install,
+            system::preview_mockups,
+            system::preview_mockup_read,
             system::app_info,
             // ponte de validação
             ponte::ponte_ligada,

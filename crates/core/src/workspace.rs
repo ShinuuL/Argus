@@ -106,6 +106,26 @@ pub fn with_session_projects(root: &Path, mut projects: Vec<Project>, with_sessi
     projects
 }
 
+/// Chave em `settings` da última pasta raiz escolhida pelo usuário.
+pub const LAST_ROOT_KEY: &str = "workspace.last_root";
+
+/// Grava `dir` como a última pasta raiz escolhida (reaberta no próximo início).
+pub fn save_last_root(db: &crate::db::Db, dir: &Path) -> rusqlite::Result<()> {
+    db.set_setting(LAST_ROOT_KEY, Some(&dir.to_string_lossy()))
+}
+
+/// Última pasta raiz gravada, se ainda existir como pasta. None quando nunca
+/// foi gravada, quando o valor está vazio ou quando a pasta sumiu: nesses
+/// casos o app abre sem raiz, como antes.
+pub fn last_root(db: &crate::db::Db) -> Option<PathBuf> {
+    let v = db.get_setting(LAST_ROOT_KEY).ok().flatten()?;
+    let v = v.trim();
+    if v.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(v)).filter(|d| d.is_dir())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +169,32 @@ mod tests {
         );
         let names: Vec<(&str, bool)> = p.iter().map(|p| (p.name.as_str(), p.missing)).collect();
         assert_eq!(names, [("apagado", true), ("web", false)]);
+    }
+
+    #[test]
+    fn last_root_round_trip() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        assert_eq!(last_root(&db), None);
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        save_last_root(&db, a.path()).unwrap();
+        assert_eq!(last_root(&db).as_deref(), Some(a.path()));
+        // Trocar de raiz substitui a gravada.
+        save_last_root(&db, b.path()).unwrap();
+        assert_eq!(last_root(&db).as_deref(), Some(b.path()));
+    }
+
+    #[test]
+    fn last_root_ignores_missing_folder() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        save_last_root(&db, &path).unwrap();
+        drop(dir);
+        assert!(!path.exists());
+        assert_eq!(last_root(&db), None);
+        // Valor vazio (ou só espaços) também não vira raiz.
+        db.set_setting(LAST_ROOT_KEY, Some("  ")).unwrap();
+        assert_eq!(last_root(&db), None);
     }
 }

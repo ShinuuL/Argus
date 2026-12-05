@@ -102,3 +102,30 @@ button.ag-row:hover { background: color-mix(in srgb, var(--selection) 50%, trans
   color: var(--text-2);
   padding-block: 2px;
 }
+
+/* Editor do elenco do Enxame (Elenco.tsx). */
+.el { display: flex; flex-direction: column; gap: var(--space-3); }
+/* Elenco (Bento): cada papel é um cartão com número e menção no topo; os
+   campos ficam em duas colunas e voltam a uma em painel estreito. */
+.el-nota { margin: 0 0 var(--space-3); max-width: 72ch; font-size: var(--fs-3) !important; line-height: 1.55; }
+.el-aviso { margin: 0 0 var(--space-3); padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); color: var(--text); font-size: var(--fs-3) !important; }
+.el-papel { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface-2); padding: var(--space-3) var(--space-4) var(--space-4); margin: 0 0 var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.el-papel:focus-within { border-color: var(--border-strong); }
+.el-papel-h { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.el-num { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text); font-size: var(--fs-1); font-weight: 600; font-variant-numeric: tabular-nums; }
+.el-mencao { flex: 1; min-width: 0; font: var(--font-mono); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.el-mencao.vazio { font-family: var(--font-sans); font-weight: 500; color: var(--text-2); }
+.el-linha { display: grid; grid-template-columns: minmax(10rem, 13rem) 1fr; gap: var(--space-3); align-items: start; }
+.el-linha + .el-linha { grid-template-columns: 1fr 1fr; }
+.el-campo { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.el-campo > span:first-child { font-size: var(--fs-2); font-weight: 500; color: var(--text); }
+.el-campo > input, .el-campo > textarea { font: inherit; font-size: var(--fs-3); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 6px 10px; min-height: 32px; }
+.el-campo > textarea { resize: vertical; line-height: 1.5; }
+.el-campo > textarea.ui-mono { font-family: var(--font-mono-family); font-size: var(--fs-2); }
+.el-campo > input:focus, .el-campo > textarea:focus { outline: 0; border-color: var(--focus); }
+.el-rodape { display: flex; gap: var(--space-2); align-items: center; }
+.el-add { flex: 1; min-height: 34px; border-style: dashed !important; color: var(--text-2) !important; }
+.el-add:hover { color: var(--text) !important; }
+.el-problemas { margin: var(--space-3) 0 0; padding: 8px 12px 8px 28px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); color: var(--warn); }
+.el { container-type: inline-size; }
+@container (max-width: 560px) { .el-linha, .el-linha + .el-linha { grid-template-columns: 1fr; } }

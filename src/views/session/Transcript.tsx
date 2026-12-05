@@ -96,46 +96,69 @@ function DeniedLine({
       setError(errorMessage(e));
     }
   };
+  // Comando grande (heredoc, script colado) não pode virar uma parede no meio
+  // da conversa: mostra as primeiras linhas e abre o resto sob pedido.
+  const long = command.length > 180 || command.split("\n").length > 3;
+  const [open, setOpen] = useState(false);
+  const why =
+    state === "done"
+      ? retried
+        ? "Liberado neste projeto; o agente foi avisado para rodar de novo."
+        : "Liberado neste projeto. Vale a partir do próximo turno: peça de novo."
+      : shell
+        ? "Não está entre os comandos liberados ao agente."
+        : "O agente não tem permissão para isso nesta pasta.";
   return (
     <TimelineItem dot={<Dot status="warn" />}>
-    <div className="cv-denied" role="status">
-      <Icon name="shield" size={14} />
-      <span className="cv-denied-text">
-        <b>{shell ? "Comando negado" : `Ferramenta negada: ${tool}`}</b>
-        {command && <code>{command}</code>}
-        <span className="cv-denied-why">
-          {state === "done"
-            ? retried
-              ? "Liberado neste projeto; o agente foi avisado para rodar de novo."
-              : "Liberado neste projeto. Vale a partir do próximo turno: peça de novo."
-            : shell
-              ? "Não está entre os comandos liberados ao agente."
-              : "O agente não tem permissão para isso nesta pasta."}
+      <div className={`cv-denied${state === "done" ? " done" : ""}`} role="status">
+        <div className="cv-denied-h">
+          <span className="cv-denied-ic">
+            <Icon name="shield" size={13} />
+          </span>
+          <span className="cv-denied-t">
+            <b>{shell ? "Comando negado" : "Ferramenta negada"}</b>
+            {!shell && <span className="cv-denied-tool">{tool}</span>}
+          </span>
+          {canAllow && state !== "done" && (
+            <span className="cv-denied-acts">
+              <button
+                type="button"
+                className="ui-btn g sm"
+                disabled={state === "saving"}
+                title="Acrescenta este comando exato aos comandos permitidos do projeto (aba Configurações)"
+                onClick={() => void allow()}
+              >
+                {state === "saving" ? "Liberando…" : "Liberar no projeto"}
+              </button>
+              {onRetry && (
+                <button
+                  type="button"
+                  className="ui-btn sm"
+                  disabled={state === "saving"}
+                  title="Libera este comando no projeto e pede ao agente que rode de novo"
+                  onClick={() => void allowRetry()}
+                >
+                  Liberar e repetir
+                </button>
+              )}
+            </span>
+          )}
+        </div>
+        {command && (
+          <div className={`cv-denied-cmd${long && !open ? " fechado" : ""}`}>
+            <pre>{command}</pre>
+            {long && (
+              <button type="button" className="cv-denied-mais" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+                {open ? "Recolher" : `Ver tudo (${command.split("\n").length > 1 ? `${command.split("\n").length} linhas` : `${command.length} caracteres`})`}
+              </button>
+            )}
+          </div>
+        )}
+        <p className="cv-denied-why">
+          {why}
           {error && <span className="err"> {error}</span>}
-        </span>
-      </span>
-      {canAllow && state !== "done" && (
-        <button
-          type="button"
-          disabled={state === "saving"}
-          title="Acrescenta este comando exato aos comandos permitidos do projeto (aba Configurações)"
-          onClick={() => void allow()}
-        >
-          {state === "saving" ? "Liberando…" : "Liberar este comando neste projeto"}
-        </button>
-      )}
-      {canAllow && onRetry && state !== "done" && (
-        <button
-          type="button"
-          className="primary"
-          disabled={state === "saving"}
-          title="Libera este comando no projeto e pede ao agente que rode de novo"
-          onClick={() => void allowRetry()}
-        >
-          Liberar e repetir
-        </button>
-      )}
-    </div>
+        </p>
+      </div>
     </TimelineItem>
   );
 }

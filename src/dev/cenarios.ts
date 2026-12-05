@@ -326,6 +326,15 @@ const HISTORICO: unknown[] = [
   { ToolResult: { ok: true, output: "1 alteração aplicada" } },
   { ToolUse: { name: "Bash", input: { command: "cargo test -p fiscal" } } },
   { ToolResult: { ok: false, output: "test st_com_reducao ... FAILED\nesperado 42.18, veio 42.17" } },
+  // Negação com comando longo: o cartão recolhe depois de três linhas.
+  {
+    Denied: {
+      tool: "Bash",
+      command:
+        "cat > scripts/conferir-st.sh <<'EOF'\n#!/usr/bin/env bash\nset -euo pipefail\nfor nota in fixtures/notas/*.xml; do\n  cargo run -q -p fiscal -- conferir \"$nota\" --st --reducao\ndone\nEOF\nchmod +x scripts/conferir-st.sh && ./scripts/conferir-st.sh",
+    },
+  },
+  { Denied: { tool: "Write", command: "" } },
   { Notice: { level: "warn", text: "O teste compara centavos com igualdade exata." } },
   { ToolUse: { name: "Bash", input: { command: "cargo test -p fiscal" } } },
   { ToolResult: { ok: true, output: "test result: ok. 34 passed; 0 failed" } },
@@ -493,6 +502,19 @@ const CONVERSA: Record<string, Resposta> = {
   task_idle_secs: { valor: null },
 };
 
+/** Área Agentes com um elenco de dois papéis; gravar o elenco só responde ok. */
+const ELENCO: Record<string, Resposta> = {
+  ...CONVERSA,
+  task_elenco: {
+    valor: [
+      { nome: "mural-core", descricao: "Mexe no mural e nos recados. Use quando a mudança tocar o mural.", arquivos: ["crates/core/src/mural.rs"], criterio: "Testes do mural passam." },
+      { nome: "tela-agentes", descricao: "Cuida da área Agentes da interface.", arquivos: ["src/areas/agents/**"], criterio: "" },
+    ],
+  },
+  task_set_elenco: { valor: null },
+  claude_agents_list: { valor: [{ nome: "general-purpose", descricao: "Agente de uso geral.", de_arquivo: false }] },
+};
+
 /**
  * O agente escreveu uma pergunta com opções e errou o JSON (foi o que aconteceu
  * de verdade em 2026-11-21: faltou a chave final). Antes, o bloco inteiro saía
@@ -563,6 +585,7 @@ export const CENARIOS: Cenario[] = lista([
    * tentou rodar. Se a linha negada perder o destaque, o texto some junto.
    */
   { id: "auditoria-cheio", rotulo: "Auditoria · timeline", area: "audit", respostas: CHEIO, esperar: ["6 eventos no filtro", "Ferramenta negada", "git push origin main", "privilegiada", "negado"] },
+  { id: "agentes-elenco", rotulo: "Agentes · elenco do Enxame", area: "agents", sessao: 31, respostas: ELENCO, esperar: ["Elenco"] },
   { id: "conversas-cheio", rotulo: "Conversas · com histórico", area: "chat", sessao: 31, respostas: CONVERSA, esperar: ["Corrigir o cálculo de ICMS ST", "Os 34 testes do módulo fiscal passam"] },
   /*
    * A barra esquerda com ramos aninhados. `esperar` cobra as três linhas da

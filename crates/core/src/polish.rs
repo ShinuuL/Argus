@@ -267,15 +267,19 @@ pub fn briefing_prompt(project: &str) -> String {
          nada não entra.\n\
          - Pare quando não sobrar pergunta que mude alguma decisão, mesmo que seja na segunda \
          rodada. Entrevista longa não é entrevista boa.\n\
-         - Não escreva código nem altere arquivo nenhum durante a entrevista.\n\
+         - Não escreva código nem altere arquivo nenhum durante a entrevista. A única exceção são \
+         os mockups de `.argus/mockups/` da parte visual.\n\
          \n\
          Cubra o que ainda estiver em aberto, na ordem que fizer sentido: problema e quem usa; \
          escopo da primeira entrega e o que fica de fora; restrições (linguagem, plataforma, \
          dependências proibidas, onde roda, dados sensíveis); o que já existe e não pode quebrar; \
-         critério de pronto e como testar; riscos.\n\
+         critério de pronto e como testar; riscos; e, se houver interface, o estilo visual: siga a \
+         skill `estilos-ui` (ofereça 3 estilos do catálogo que combinem com o produto e mostre \
+         mockups na aba Prévia quando a escolha não estiver clara).\n\
          \n\
          No fim, grave `{BRIEFING_FILE}` na raiz do projeto com: Problema, Usuários, Escopo da \
-         primeira entrega, Fora do escopo, Restrições, Critério de pronto, Riscos e Em aberto — \
+         primeira entrega, Fora do escopo, Restrições, Estilo visual (se houver interface), Critério de \
+         pronto, Riscos e Em aberto — \
          só com o que eu confirmei, marcando como \"em aberto\" o que ficou sem resposta e \
          dizendo **o que você decidiu sozinho** quando eu pulei uma pergunta. Nenhuma credencial, \
          token ou senha no arquivo. Depois me mostre o resumo em 10 linhas e os próximos passos \
@@ -336,6 +340,8 @@ mod tests {
         // O briefing para no documento: não emenda na implementação.
         assert!(p.contains(BRIEFING_FILE));
         assert!(p.contains("espere eu aprovar"));
+        // Interface: o estilo visual sai da skill, com mockup na Prévia.
+        assert!(p.contains("estilos-ui") && p.contains("Estilo visual"));
     }
 
     #[test]

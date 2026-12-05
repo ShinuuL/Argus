@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -36,7 +37,9 @@ import {
   type ChatAgent,
   type PolishMode,
 } from "./backend";
-import { apontar, recortar, textoDoApontado } from "./apontar";
+import { apontar, recortar, textoDoApontado, type Apontado } from "./apontar";
+import { ouvirApontados } from "./apontarBus";
+import { pedeDesign, skillsDeDesign } from "./dicaDesign";
 import { DropZone } from "./DropZone";
 import { atCursor, isSafeRelative, replaceAt, score, type AtToken } from "./mentions";
 import { QueueStrip } from "./QueueStrip";
@@ -193,6 +196,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const setText = useCallback((value: string) => useChat.getState().setDraft(key, value), [key]);
 
+  // Dica das skills de design (sem token): aparece quando o rascunho pede
+  // visual e some se o usuário fechar, até a caixa trocar de conversa.
+  const [dicaFechada, setDicaFechada] = useState(false);
+  useEffect(() => setDicaFechada(false), [key]);
+  const skillsDesign = useMemo(
+    () => skillsDeDesign([...(skills ?? []).filter((x) => !x.shadowed).map((x) => x.name), ...cliCommands]),
+    [skills, cliCommands],
+  );
+  const dicaDesign = !dicaFechada && skillsDesign.length > 0 && pedeDesign(text) ? skillsDesign : null;
+  const usarSkill = (nome: string) => {
+    setText(`/${nome} ${text.trimStart()}`);
+    setDicaFechada(true);
+    input.current?.focus();
+  };
+
   useEffect(() => {
     chatAttachmentsCleanup();
   }, []);
@@ -326,35 +344,47 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const pararApontar = useRef<(() => void) | null>(null);
   const semFoto = useRef(false);
   useEffect(() => () => pararApontar.current?.(), []);
+  /** Um elemento apontado vira anexo: a foto (se houver) e o texto com arquivo e linha. */
+  const addPointed = (a: Apontado, foto: Blob | null, onde?: string) => {
+    const store = useChat.getState();
+    const n = (store.attachments[key] ?? []).filter((x) => x.pointed).length + 1;
+    const text = textoDoApontado(a) + (onde && a.endereco ? `\nPágina: ${a.endereco}` : "");
+    if (foto) addFiles([new File([foto], `tela-${n}.png`, { type: "image/png" })]);
+    store.addAttachment(key, {
+      id: newId(),
+      kind: "text",
+      name: `tela ${n}${a.comp ? ` · ${a.comp}` : ` · <${a.tag}>`}`,
+      size: text.length,
+      path: null,
+      status: "ready",
+      text,
+      pointed: true,
+      pointedWhere: onde,
+    });
+  };
+  const addPointedRef = useRef(addPointed);
+  addPointedRef.current = addPointed;
+  // Elementos apontados na aba Prévia (app do projeto) chegam por aqui.
+  useEffect(() => {
+    if (taskId == null) return;
+    return ouvirApontados(taskId, ({ a, onde, foto }) => addPointedRef.current(a, foto, onde));
+  }, [taskId]);
   const startPointing = () => {
     if (disabled || pararApontar.current) return;
     pararApontar.current = apontar({
       onPick: async (a) => {
-        const store = useChat.getState();
-        const n = (store.attachments[key] ?? []).filter((x) => x.pointed).length + 1;
-        const text = textoDoApontado(a);
         // A imagem do elemento vai junto, como anexo comum. Sem ferramenta de
         // captura no sistema o texto basta: avisa uma vez e segue sem foto.
+        let foto: Blob | null = null;
         if (!semFoto.current) {
           try {
-            const png = await api.windowSnapshot();
-            const blob = await recortar(png, a.caixa);
-            addFiles([new File([blob], `tela-${n}.png`, { type: "image/png" })]);
+            foto = await recortar(await api.windowSnapshot(), a.caixa);
           } catch (e) {
             semFoto.current = true;
             setNotice({ tone: "info", text: `Sem a imagem do elemento: ${errorMessage(e)}. O texto com arquivo e linha vai igual.` });
           }
         }
-        store.addAttachment(key, {
-          id: newId(),
-          kind: "text",
-          name: `tela ${n}${a.comp ? ` · ${a.comp}` : ` · <${a.tag}>`}`,
-          size: text.length,
-          path: null,
-          status: "ready",
-          text,
-          pointed: true,
-        });
+        addPointed(a, foto);
       },
       onEnd: () => {
         pararApontar.current = null;
@@ -774,6 +804,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           )}
           <button type="button" title="Fechar" aria-label="Fechar aviso" onClick={() => setNotice(null)}>
             <Icon name="close" size={13} />
+          </button>
+        </div>
+      )}
+      {dicaDesign && (
+        <div className="chat-dica" role="status">
+          <Icon name="palette" size={13} />
+          <span className="chat-dica-t">
+            Pedido de visual: {dicaDesign.length > 1 ? "há skills" : "há uma skill"} de design nesta máquina, que {dicaDesign.length > 1 ? "perguntam" : "pergunta"} o estilo e
+            {dicaDesign.length > 1 ? " mostram" : " mostra"} mockup na Prévia antes de mexer no código.
+          </span>
+          {dicaDesign.map((n) => (
+            <button key={n} type="button" className="chat-dica-b" title={`Começa o pedido com /${n}`} onClick={() => usarSkill(n)}>
+              /{n}
+            </button>
+          ))}
+          <button type="button" className="chat-dica-x" title="Fechar a dica" aria-label="Fechar a dica" onClick={() => setDicaFechada(true)}>
+            <Icon name="close" size={12} />
           </button>
         </div>
       )}

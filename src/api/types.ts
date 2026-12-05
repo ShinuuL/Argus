@@ -1268,3 +1268,23 @@ export interface Papel {
   /** Como se sabe que terminou. Texto livre. */
   criterio: string;
 }
+
+/** Plugin Vite do "Apontar" na Prévia (`argus_core::previa::EstadoPlugin`). */
+/** Mockup em `.argus/mockups/` (ver `argus_core::previa::Mockup`). */
+export interface Mockup {
+  nome: string;
+  /** Milissegundos desde 1970. */
+  alterado: number;
+  bytes: number;
+}
+
+export interface PreviewPlugin {
+  instalado: boolean;
+  atualizado: boolean;
+  /** vite.config encontrado, relativo ao projeto. */
+  config: string | null;
+  /** O vite.config menciona o plugin. */
+  ligado: boolean;
+  /** Linhas a acrescentar no vite.config. */
+  trecho: string;
+}

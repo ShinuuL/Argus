@@ -131,6 +131,38 @@ mod tests {
     }
 }
 
+/// Estado do plugin do "Apontar" na Prévia neste projeto (ver `argus_core::previa`).
+#[tauri::command]
+pub async fn preview_plugin_status(project: PathBuf) -> Result<argus_core::previa::EstadoPlugin, String> {
+    blocking(move || Ok(argus_core::previa::estado(&project))).await
+}
+
+/// Copia o plugin para `.argus/argus-apontar.mjs` do projeto. Só em pasta com
+/// `package.json`: é um plugin de Vite, e o caminho vem da interface.
+#[tauri::command]
+pub async fn preview_plugin_install(project: PathBuf) -> Result<argus_core::previa::EstadoPlugin, String> {
+    blocking(move || {
+        if !project.join("package.json").is_file() {
+            return Err("a pasta não tem package.json; o plugin é para projetos com Vite".into());
+        }
+        argus_core::previa::instalar(&project).map_err(err)?;
+        Ok(argus_core::previa::estado(&project))
+    })
+    .await
+}
+
+/// Mockups gravados em `.argus/mockups/` do projeto (ver `argus_core::previa`).
+#[tauri::command]
+pub async fn preview_mockups(project: PathBuf) -> Result<Vec<argus_core::previa::Mockup>, String> {
+    blocking(move || Ok(argus_core::previa::mockups(&project))).await
+}
+
+/// Conteúdo de um mockup, para o `iframe` com `srcdoc` da Prévia.
+#[tauri::command]
+pub async fn preview_mockup_read(project: PathBuf, name: String) -> Result<String, String> {
+    blocking(move || argus_core::previa::ler_mockup(&project, &name)).await
+}
+
 /// Foto da janela do Argus, em PNG (base64), para o "Apontar na tela" mandar o
 /// recorte do elemento junto do pedido. O recorte é feito na interface, que
 /// sabe onde o elemento está; aqui só sai a janela inteira.

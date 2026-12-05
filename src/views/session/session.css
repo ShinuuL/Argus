@@ -178,12 +178,23 @@
 .cv-handoff { padding: 0 4px; }
 
 /* Ferramenta negada por falta de permissão. */
-.cv-denied { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-left: 2px solid var(--warn); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-3); }
-.cv-denied > .ic { flex: none; margin-top: 2px; color: var(--warn); }
-.cv-denied-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.cv-denied code { font: var(--font-mono); font-size: var(--fs-2); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border); overflow-wrap: anywhere; }
-.cv-denied-why { flex-basis: 100%; color: var(--text-2); font-size: var(--fs-2); }
-.cv-denied > button { flex: none; align-self: center; padding: 3px 10px; font-size: var(--fs-2); }
+/* Negação no chat (Bento): cartão arredondado, cabeçalho numa linha com as
+   ações à direita e o comando num bloco de código que recolhe quando é longo. */
+.cv-denied { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 28%, var(--border)); border-radius: var(--radius-xl); background: color-mix(in srgb, var(--warn) 5%, var(--surface)); font-size: var(--fs-3); min-width: 0; }
+.cv-denied.done { border-color: var(--border); background: var(--surface); }
+.cv-denied-h { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.cv-denied-ic { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--radius-md); background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.cv-denied.done .cv-denied-ic { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.cv-denied-t { flex: 1; min-width: 0; display: inline-flex; align-items: baseline; gap: 8px; }
+.cv-denied-t b { font-weight: 600; color: var(--text); }
+.cv-denied-tool { font: var(--font-mono); color: var(--text-2); }
+.cv-denied-acts { display: inline-flex; gap: 6px; flex: none; }
+.cv-denied-cmd { position: relative; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); overflow: hidden; }
+.cv-denied-cmd pre { margin: 0; padding: 8px 10px; font: var(--font-mono); line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+.cv-denied-cmd.fechado pre { max-height: calc(3 * 1.5em + 16px); overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.cv-denied-mais { display: block; width: 100%; padding: 4px 10px; border: 0; border-top: 1px solid var(--border); background: var(--surface); color: var(--accent-text); font: inherit; font-size: var(--fs-2); text-align: left; cursor: pointer; }
+.cv-denied-mais:hover { background: var(--surface-2); }
+.cv-denied-why { margin: 0; color: var(--text-2); font-size: var(--fs-2); }
 
 /* Aviso que segura o envio (modo isolado sem o que o pedido precisa; segunda sessão direta). */
 .cv-hold { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius-xl); background: var(--surface); font-size: var(--fs-3); }
@@ -412,7 +423,7 @@
 .tl-text .chat-msg.agent { padding: 0; }
 .tl-plain > .tl-mark { padding-top: 0; }
 .tl-text .chat-msg-actions { height: 20px; margin-top: 0; }
-@container (max-width: 520px) { .cv-denied { flex-wrap: wrap; } .cv-denied > button { flex-basis: 100%; } }
+@container (max-width: 520px) { .cv-denied-acts { flex-basis: 100%; } .cv-denied-acts > .ui-btn { flex: 1; } }
 
 /* ---------- Painel de diff (aba "Alterações #n" no workbench) ---------- */
 .tl-diff.numbered .tl-diff-line { grid-template-columns: 52px 22px minmax(0, 1fr); }

@@ -672,13 +672,21 @@ fn system_read_tools_for(windows: bool) -> Vec<String> {
 /// inspeção) e as ferramentas de escrita negadas.
 pub fn plan_args() -> Vec<String> {
     let mut v = vec!["--allowedTools".to_string()];
+    v.extend(plan_allowed());
+    v.push("--disallowedTools".into());
+    v.extend(["Write", "Edit", "MultiEdit", "NotebookEdit"].map(String::from));
+    v
+}
+
+/// O que o Planejar libera no claude, sem as flags: git de leitura, inspeção
+/// e consultas do sistema. O chat geral parte disto (`chat_geral::claude_args`).
+pub fn plan_allowed() -> Vec<String> {
+    let mut v = Vec::new();
     for tool in ["Bash", "PowerShell"] {
         v.extend(GIT_READ.iter().chain(INSPECT).map(|p| format!("{tool}({p})")));
     }
     v.extend(INSPECT_POWERSHELL.iter().map(|p| format!("PowerShell({p})")));
     v.extend(system_read_tools());
-    v.push("--disallowedTools".into());
-    v.extend(["Write", "Edit", "MultiEdit", "NotebookEdit"].map(String::from));
     v
 }
 
