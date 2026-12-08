@@ -254,7 +254,7 @@ export type AgentEvent =
   | { Compacting: { reason: string } }
   | { RateLimit: RateLimitInfo }
   /** A CLI negou uma ferramenta por falta de permissão (`command` vazio se não for de shell). */
-  | { Denied: { tool: string; command: string } }
+  | { Denied: { tool: string; command: string; reason?: string | null } }
   /** Ocupação da janela de contexto (último pedido do agente principal). Não vai para o histórico. */
   | { Context: ContextUsage }
   /** Usuário respondeu a uma pergunta ACP. Fecha só o cartão com esse `request`. */
@@ -351,6 +351,8 @@ export interface Task {
   fork_of?: number | null;
   /** Título próprio da sessão; null/ausente = usar a primeira linha do pedido. */
   title?: string | null;
+  /** O título veio do titler (é reavaliado quando o assunto muda); false no posto à mão. */
+  title_auto?: boolean;
 }
 
 /** Modo de acesso por conversa: "plan" só lê e propõe; "bypass" roda sem pedir aprovação. */
@@ -698,6 +700,26 @@ export interface SystemMedia {
   /** Identificador do app que está tocando. */
   app: string;
   playing: boolean;
+  /** Posição e duração da faixa em ms; null quando o player não informa. */
+  position_ms?: number | null;
+  duration_ms?: number | null;
+}
+
+/** Monitor visto pela ilha (pixels físicos). */
+export interface IlhaMonitor {
+  name: string | null;
+  scale: number;
+  position: [number, number];
+  size: [number, number];
+  work_position: [number, number];
+  work_size: [number, number];
+}
+
+export interface IlhaGeometria {
+  x: number;
+  y: number;
+  largura: number;
+  altura: number;
 }
 
 export type MediaCmd = "PlayPause" | "Next" | "Previous";
@@ -1117,6 +1139,15 @@ export interface AuditAnchor {
   removed: number;
   /** Arquivo JSONL da última retenção. */
   archive: string;
+}
+
+/** Espelho de `audit::Alerta`: falhas repetidas ainda não dispensadas. */
+export interface AuditAlert {
+  tipo: "autenticacao" | "gravacao" | "integridade";
+  mensagem: string;
+  total: number;
+  desde: number;
+  ultimo: number;
 }
 
 export interface AuditIntegrity {

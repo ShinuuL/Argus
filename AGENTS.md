@@ -55,7 +55,9 @@ npm run tauri build -- --debug --no-bundle
 
 Variáveis úteis: `ARGUS_ROOT` (abre uma pasta raiz), `ARGUS_DB` (outro SQLite),
 `ARGUS_ALLOWED_TOOLS` (outro arquivo de comandos permitidos),
-`ARGUS_OPENCODE_MODEL` (modelo inicial das conversas novas do OpenCode).
+`ARGUS_OPENCODE_MODEL` (modelo inicial das conversas novas do OpenCode),
+`ARGUS_WAYLAND=1` (no Linux, não trocar a sessão Wayland pelo XWayland; a ilha
+flutuante perde posição e "sempre no topo").
 
 Para validar na interface sem mouse: `ARGUS_PONTE=1 npm run app:dev` e
 `node scripts/ui.mjs <ação>`. A ponte escuta só em `127.0.0.1:8787`, existe só

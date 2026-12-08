@@ -1,0 +1,695 @@
+/*
+ * Ilha flutuante. A janela é transparente e do tamanho exato da ilha; o
+ * desfoque do CSS não alcança o que está atrás da janela (outros apps), então
+ * o preenchimento é quase opaco e o "vidro" vem do tingimento, da borda de luz
+ * e da camada de brilho. Cores só por token (tokens.css).
+ */
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden;
+}
+
+body {
+  font: var(--font-ui);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.ilha {
+  --ilha-raio: 30px;
+  /* Opaco: na janela transparente o que fica atrás é outro app, e o texto dele vazava. */
+  --ilha-fundo:
+    var(--glass-sheen),
+    linear-gradient(160deg, color-mix(in srgb, var(--vidro-tint) 16%, transparent), transparent 60%),
+    var(--bg);
+  --ilha-mod: color-mix(in srgb, var(--text) 6%, transparent);
+  --ilha-borda: var(--ilha-luz);
+  --ilha-txt: var(--text);
+  --ilha-txt-2: color-mix(in srgb, var(--text-2) 70%, var(--text));
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ilha-raio);
+  background: var(--ilha-fundo);
+  border: 1px solid var(--ilha-borda);
+  color: var(--ilha-txt);
+  overflow: hidden;
+  cursor: grab;
+  transition: border-color var(--dur-base) var(--ease-out);
+}
+
+/* Escondida: só uma faixa fina encostada na borda, onde o mouse para. */
+.ilha--oculta {
+  border-radius: 999px;
+  border-color: transparent;
+  cursor: default;
+}
+
+.ilha-faixa-oculta {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: color-mix(in srgb, var(--vidro-tint) 55%, var(--bg));
+}
+
+.ilha--oled .ilha-faixa-oculta {
+  background: var(--ilha-oled-text-2);
+}
+
+.ilha--compacta.ilha--horizontal {
+  border-radius: 999px;
+}
+
+.ilha--compacta.ilha--vertical {
+  border-radius: 32px;
+}
+
+.ilha--oled {
+  --ilha-raio: 24px;
+  --ilha-fundo: var(--ilha-oled-bg);
+  --ilha-mod: var(--ilha-oled-mod);
+  --ilha-borda: var(--ilha-oled-border);
+  --ilha-txt: var(--ilha-oled-text);
+  --ilha-txt-2: var(--ilha-oled-text-2);
+}
+
+.ilha--aviso-ok {
+  border-color: color-mix(in srgb, var(--ok) 60%, transparent);
+}
+.ilha--aviso-falhou {
+  border-color: color-mix(in srgb, var(--err) 65%, transparent);
+}
+.ilha--aviso-parou,
+.ilha--pedido {
+  border-color: color-mix(in srgb, var(--warn) 65%, transparent);
+}
+
+.ilha button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ilha button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ilha small {
+  font-size: var(--fs-1);
+  color: var(--ilha-txt-2);
+}
+
+.ilha-tab {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- compacta ---------- */
+
+.ilha-compacta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 100%;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  box-sizing: border-box;
+}
+
+.ilha--vertical .ilha-compacta {
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+
+.ilha-faixa {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.2;
+}
+
+.ilha-faixa b,
+.ilha-faixa small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ilha-faixa b {
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.ilha-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--ilha-borda);
+  flex: none;
+}
+
+.ilha--vertical .ilha-sep {
+  width: 22px;
+  height: 1px;
+}
+
+.ilha-num {
+  font-size: var(--fs-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ilha-num--fraco {
+  color: var(--ilha-txt-2);
+  font-weight: 500;
+}
+
+.ilha-conv {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  color: var(--ilha-txt-2);
+}
+
+.ilha-ponto {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ilha-txt-2);
+}
+
+.ilha-conv--ativa {
+  color: var(--ilha-txt);
+}
+
+.ilha-conv--ativa .ilha-ponto {
+  background: var(--warn);
+  animation: ilha-pulso 1.6s var(--ease-out) infinite;
+}
+
+@keyframes ilha-pulso {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.ilha-selo {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: var(--fs-1);
+  font-weight: 700;
+  background: var(--ilha-mod);
+  color: var(--ilha-txt);
+}
+
+.ilha-selo--ok {
+  background: var(--ok);
+  color: var(--on-accent);
+}
+.ilha-selo--falhou {
+  background: var(--err);
+  color: var(--on-accent);
+}
+.ilha-selo--parou {
+  background: var(--warn);
+  color: var(--on-accent);
+}
+
+/* ---------- capa e botões ---------- */
+
+.ilha-capa {
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--ilha-mod);
+  color: var(--ilha-txt-2);
+}
+
+.ilha-capa img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ilha-capa--p {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+.ilha-capa--g {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  box-shadow: 0 8px 22px var(--ilha-sombra);
+}
+
+.ilha-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.ilha-btn:hover:not(:disabled) {
+  background: var(--ilha-mod);
+}
+
+.ilha-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ilha-btn--play {
+  background: var(--ilha-mod);
+}
+
+.ilha-link {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  font-size: var(--fs-1) !important;
+  color: var(--accent-text) !important;
+  white-space: nowrap;
+}
+
+.ilha--oled .ilha-link {
+  color: var(--ilha-oled-text) !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ilha-link:hover {
+  text-decoration: underline;
+}
+
+/* ---------- expandida ---------- */
+
+.ilha-corpo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* Altura do conteúdo (a janela acompanha, ver Ilha.tsx); rola só no teto. */
+  max-height: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ilha-topo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-1);
+  min-height: 24px;
+}
+
+.ilha-alca {
+  width: 28px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ilha-borda);
+}
+
+.ilha-topo-txt {
+  flex: 1;
+  font-size: var(--fs-1);
+  color: var(--ilha-txt-2);
+}
+
+.ilha-mod {
+  background: var(--ilha-mod);
+  border: 1px solid color-mix(in srgb, var(--ilha-borda) 60%, transparent);
+  border-radius: 18px;
+  padding: var(--space-3);
+  cursor: default;
+}
+
+.ilha--oled .ilha-mod {
+  border-radius: 14px;
+}
+
+.ilha--spatial .ilha-mod {
+  box-shadow:
+    inset 0 1px 0 var(--glass-hilite),
+    0 10px 24px color-mix(in srgb, var(--ilha-sombra) 50%, transparent);
+}
+
+.ilha-erro {
+  margin: 0;
+  font-size: var(--fs-1);
+  color: var(--err);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* mídia */
+.ilha-midia {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.ilha-midia-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ilha-midia-info b {
+  font-size: var(--fs-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ilha-midia-info > small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ilha-midia-ctl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ilha-prog {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 4px;
+}
+
+.ilha-prog-barra {
+  flex: 1;
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ilha-txt) 14%, transparent);
+  overflow: hidden;
+}
+
+.ilha-prog-barra > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.ilha--oled .ilha-prog-barra > span {
+  background: var(--ilha-oled-text);
+}
+
+.ilha-prog-barra > span.medio {
+  background: var(--warn);
+}
+
+.ilha-prog-barra > span.alto {
+  background: var(--err);
+}
+
+/* uso */
+.ilha-uso {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: var(--space-3);
+}
+
+.ilha-uso > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ilha-uso b {
+  font-size: var(--fs-4);
+}
+
+.ilha-uso-5h .ilha-prog-barra {
+  flex: none;
+  margin: 6px 0 2px;
+}
+
+/* conversas */
+.ilha-convs ul {
+  list-style: none;
+  margin: 0 0 var(--space-1);
+  padding: 0;
+}
+
+.ilha-convs li > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 8px 1fr auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-1);
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+}
+
+.ilha-convs li > button:hover {
+  background: color-mix(in srgb, var(--ilha-txt) 7%, transparent);
+}
+
+.ilha-conv-tit {
+  font-size: var(--fs-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ilha-est {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ilha-txt-2);
+}
+
+.ilha-est--ok {
+  background: var(--ok);
+}
+.ilha-est--warn {
+  background: var(--warn);
+}
+.ilha-est--err {
+  background: var(--err);
+}
+
+.ilha .ilha-tom--ok {
+  color: var(--ok);
+}
+.ilha .ilha-tom--warn {
+  color: var(--warn);
+}
+.ilha .ilha-tom--err {
+  color: var(--err);
+}
+
+.ilha-vazio {
+  font-size: var(--fs-2);
+  color: var(--ilha-txt-2);
+  padding: var(--space-1);
+  margin: 0;
+}
+
+/* aviso */
+.ilha-aviso {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ilha-aviso-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.ilha-aviso--ok .ilha-aviso-ico {
+  background: color-mix(in srgb, var(--ok) 22%, transparent);
+  color: var(--ok);
+}
+.ilha-aviso--falhou .ilha-aviso-ico {
+  background: color-mix(in srgb, var(--err) 22%, transparent);
+  color: var(--err);
+}
+.ilha-aviso--parou .ilha-aviso-ico {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  color: var(--warn);
+}
+
+.ilha-aviso-txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+}
+
+.ilha-aviso-txt b {
+  font-size: var(--fs-2);
+}
+
+.ilha-aviso-txt small {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* pergunta e permissão */
+.ilha-pedido {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+}
+
+.ilha-cmd {
+  display: block;
+  font: var(--font-mono);
+  padding: var(--space-2);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ilha-oled-bg) 45%, transparent);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 96px;
+  overflow: auto;
+  user-select: text;
+}
+
+.ilha-perg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ilha-perg b {
+  font-size: var(--fs-2);
+}
+
+.ilha-opcoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ilha-opcao {
+  border: 1px solid var(--ilha-borda);
+  background: transparent;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: var(--fs-2) !important;
+}
+
+.ilha-opcao.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent) !important;
+}
+
+.ilha-opcao.on small {
+  color: inherit;
+}
+
+.ilha--oled .ilha-opcao.on {
+  background: var(--ilha-oled-text);
+  border-color: var(--ilha-oled-text);
+  color: var(--ilha-oled-bg) !important;
+}
+
+.ilha-acoes {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.ilha-acoes .ilha-link {
+  margin-right: auto;
+}
+
+.ilha-acao {
+  border: 1px solid var(--ilha-borda);
+  background: transparent;
+  border-radius: 999px;
+  padding: 6px 16px;
+  font-size: var(--fs-2) !important;
+  font-weight: 600;
+}
+
+.ilha-acao--pri {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent) !important;
+}
+
+.ilha--oled .ilha-acao--pri {
+  background: var(--ilha-oled-text);
+  border-color: var(--ilha-oled-text);
+  color: var(--ilha-oled-bg) !important;
+}
+
+.ilha-acao:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ilha-pedido-de {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ilha,
+  .ilha * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ilha--spatial {
+    --ilha-fundo: var(--bg);
+  }
+}

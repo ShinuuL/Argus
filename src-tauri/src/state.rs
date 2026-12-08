@@ -101,6 +101,12 @@ impl AppCtx {
             if let (Some(db), Some(dir)) = (db.as_ref(), p.parent()) {
                 argus_core::audit::reter(db, &dir.join("auditoria"));
             }
+            // Confere a cadeia fora da subida: quebrada, vira alerta (8.6).
+            std::thread::spawn(|| {
+                if let Err(e) = argus_core::audit::verificar() {
+                    eprintln!("auditoria: verificação na abertura falhou: {e}");
+                }
+            });
         }
         let orch = Orchestrator::with_db(providers.clone(), db);
         let autowork = AutoWork::start(orch.clone());

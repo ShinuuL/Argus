@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Permissões das janelas do Argus (janela principal e janelas auxiliares abertas pela interface). Trazer à frente e redimensionar servem à ponte de validação, que precisa da janela desobstruída e sempre do mesmo tamanho para fotografar.",
-  "windows": ["main", "aux-*"],
+  "windows": ["main", "ilha", "aux-*"],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",

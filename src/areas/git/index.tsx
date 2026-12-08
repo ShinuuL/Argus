@@ -531,7 +531,7 @@ export default function GitArea() {
           </div>
         ) : (
           <div className="gt-body">
-            {tab === "repos" && <DataTable columns={repoCols} rows={gitProjects} rowKey={(p) => p} />}
+            {tab === "repos" && <DataTable columns={repoCols} rows={gitProjects} rowKey={(p) => p} filterText={(p) => p} filterLabel="Filtrar repositórios" />}
 
             {tab === "prs" && (
               <>
@@ -539,6 +539,8 @@ export default function GitArea() {
                   columns={prCols}
                   rows={prs}
                   rowKey={(r) => r.key}
+                  filterText={(r) => `#${r.number} ${r.title} ${r.repo.name_with_owner}`}
+                  filterLabel="Filtrar PRs"
                   selected={selPr}
                   onRowClick={(r) => setSelPr(r.key)}
                   empty={
@@ -575,6 +577,8 @@ export default function GitArea() {
                   columns={idleCols}
                   rows={inatividade}
                   rowKey={(r) => r.path}
+                  filterText={(r) => r.path}
+                  filterLabel="Filtrar repositórios"
                   empty={
                     <Empty icon={<Icon name="history" size={20} />} title="Nenhum repositório para medir">
                       A idade vem do último commit de cada projeto da pasta raiz.

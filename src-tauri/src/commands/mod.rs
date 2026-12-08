@@ -11,6 +11,7 @@ pub mod devices;
 pub mod extra_agents;
 pub mod extra_chat;
 pub mod fs;
+pub mod ilha;
 pub mod imagem;
 pub mod media;
 pub mod memory;

@@ -19,6 +19,7 @@ import {
 import { useWorkbench } from "@/store";
 import { AreaHeader, AreaStatus, Btn, Chip, Empty, Seg, StatusDot, type Tone } from "@/ui";
 import Registro from "./Registro";
+import { useAuditAlerts } from "./alertas";
 import { ACTION_LABELS, actorLabel, decisionLabel, originLabel, resultLabel } from "./rotulos";
 import "./audit.css";
 
@@ -112,6 +113,8 @@ export default function AuditArea() {
   const [integridade, setIntegridade] = useState<AuditIntegrity | null>(null);
   const [conferindo, setConferindo] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+  const alertas = useAuditAlerts((s) => s.lista);
+  const dispensarAlertas = useAuditAlerts((s) => s.dispensar);
 
   // A busca livre vai para o banco com atraso: cada tecla seria uma varredura
   // com LIKE nos dois lados em cima da trilha inteira.
@@ -293,6 +296,20 @@ export default function AuditArea() {
           )}
         </div>
 
+        {alertas.length > 0 && (
+          <div className="ad-alertas" role="alert">
+            <ul>
+              {alertas.map((a) => (
+                <li key={a.tipo}>
+                  <ShieldAlert size={14} aria-hidden="true" /> {a.mensagem}
+                </li>
+              ))}
+            </ul>
+            <Btn variant="ghost" small onClick={() => void dispensarAlertas().catch((e) => setErro(errorMessage(e)))}>
+              Dispensar
+            </Btn>
+          </div>
+        )}
         {erro && <p className="ad-err">{erro}</p>}
         {aviso && (
           <p className="ad-aviso" role="status">

@@ -3,6 +3,9 @@
  * `styles/tokens.css`. A escolha fica no localStorage.
  */
 import { create } from "zustand";
+import { applyVidro, storedVidro, VIDRO_KEY } from "./vidro";
+
+export { VIDRO_PADRAO, vidroVars } from "./vidro";
 
 export type ThemeId = "bento" | "oceano" | "ciano" | "ambar" | "violeta" | "vidro";
 
@@ -112,6 +115,9 @@ export interface ThemeState {
   /** Acento escolhido no Bento; null é o violeta aprovado no mockup. */
   accentColor: string | null;
   setAccentColor(hex: string | null): void;
+  /** Cor do fundo do Vidro (tema e ilha); null é o jade do tokens.css. */
+  vidroColor: string | null;
+  setVidroColor(hex: string | null): void;
   uiScale: UiScale;
   setUiScale(v: UiScale): void;
   codeFont: CodeFont;
@@ -121,9 +127,22 @@ export interface ThemeState {
 export const useTheme = create<ThemeState>()((set, get) => ({
   theme: stored(),
   accentColor: storedAccent(),
+  vidroColor: storedVidro(),
+  setVidroColor: (hex) => {
+    const valid = hex && HEX.test(hex) ? hex.toLowerCase() : null;
+    applyVidro(get().theme, valid);
+    try {
+      if (valid) localStorage.setItem(VIDRO_KEY, valid);
+      else localStorage.removeItem(VIDRO_KEY);
+    } catch {
+      // sem armazenamento: a cor vale só nesta abertura
+    }
+    set({ vidroColor: valid });
+  },
   setTheme: (theme) => {
     apply(theme);
     applyAccent(theme, get().accentColor);
+    applyVidro(theme, get().vidroColor);
     try {
       localStorage.setItem(STORAGE_KEY, theme);
     } catch {
@@ -158,6 +177,7 @@ export const useTheme = create<ThemeState>()((set, get) => ({
 // Aplica antes da primeira renderização.
 apply(useTheme.getState().theme);
 applyAccent(useTheme.getState().theme, useTheme.getState().accentColor);
+applyVidro(useTheme.getState().theme, useTheme.getState().vidroColor);
 applyScale(useTheme.getState().uiScale);
 
 let probe: HTMLSpanElement | null = null;

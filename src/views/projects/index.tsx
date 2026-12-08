@@ -378,6 +378,13 @@ export default function ProjectsView() {
         },
         { label: "Cancelar o turno", disabled: !active, separator: true, onSelect: () => void cancelTask(task.id).catch(fail) },
         {
+          label: "Gerar nome curto",
+          disabled: active,
+          onSelect: () => {
+            void api.taskRetitle(task.id).catch(fail);
+          },
+        },
+        {
           label: "Descartar alterações…",
           danger: true,
           disabled: active || closed,

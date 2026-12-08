@@ -20,6 +20,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "comando.executou": "Comando executado",
   "arquivo.lido": "Arquivo lido (credencial ou fora do projeto)",
   "auditoria.retencao": "Retenção da trilha",
+  "auditoria.alerta": "Alerta de falhas repetidas",
   "processo.encerrou": "Processo encerrado",
   "servidor.reiniciou": "Servidor reiniciado",
   "permissao.comandos_alterou": "Comandos liberados alterados",

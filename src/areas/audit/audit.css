@@ -62,6 +62,19 @@
 .ad-integra.ok { color: var(--text-2); background: var(--ok-bg); }
 .ad-integra.bad { color: var(--err); background: var(--err-bg); }
 .ad-integra svg { flex: none; align-self: center; }
+.ad-alertas {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 22px;
+  color: var(--err);
+  background: var(--err-bg);
+  font-size: var(--fs-3);
+  line-height: 1.5;
+}
+.ad-alertas ul { margin: 0; padding: 0; list-style: none; flex: 1; min-width: 0; }
+.ad-alertas li { display: flex; gap: 7px; align-items: baseline; }
+.ad-alertas svg { flex: none; align-self: center; }
 
 /* ------------------------------------------------------------ timeline */
 

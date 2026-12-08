@@ -649,7 +649,7 @@ function chatEntries(events, owner) {
     } else if ("Result" in event) out.push({ type: "result", ok: !!event.Result.ok, summary: String(event.Result.summary || "") });
     else if ("Usage" in event) out.push({ type: "usage", usage: event.Usage });
     else if ("Raw" in event) pushNotice(out, event.Raw);
-    else if ("Denied" in event) out.push({ type: "denied", tool: String(event.Denied.tool), command: String(event.Denied.command || "") });
+    else if ("Denied" in event) out.push({ type: "denied", tool: String(event.Denied.tool), command: String(event.Denied.command || ""), reason: event.Denied.reason ? String(event.Denied.reason) : "" });
     else if ("ProviderSwitch" in event) {
       // Trocas seguidas sem mensagem no meio viram uma divisória só.
       const last = out[out.length - 1];
@@ -1692,7 +1692,7 @@ function entryNode(entry, key, ctx) {
       // Dá para liberar daqui o que o computador também libera com um toque:
       // comando de shell de uma linha, num projeto que a IDE conhece.
       const liberavel = shell && !!entry.command && !entry.command.includes("\n") && !!ctx.project;
-      const porque = h("span", { class: "denied-why", text: "Não está entre os comandos liberados ao agente." });
+      const porque = h("span", { class: "denied-why", text: entry.reason || "Não está entre os comandos liberados ao agente." });
       const box = h(
         "div",
         { class: "denied", role: "status" },

@@ -22,6 +22,7 @@ import type {
   AuditFacets,
   AuditFilter,
   AuditAnchor,
+  AuditAlert,
   AuditIntegrity,
   AuditPage,
   AuditRecording,
@@ -81,6 +82,8 @@ import type {
   RunInfo,
   SubagentInfo,
   SystemMedia,
+  IlhaMonitor,
+  IlhaGeometria,
   SystemUsage,
   Task,
   TaskId,
@@ -309,6 +312,9 @@ export const taskSetModel = (id: TaskId, model: string | null): Promise<void> =>
 /** Renomeia a sessão; `null` ou vazio volta ao título tirado do primeiro pedido. */
 export const taskSetTitle = (id: TaskId, title: string | null): Promise<void> =>
   invoke("task_set_title", { id, title: title?.trim() || null });
+
+/** Gera um nome curto para a sessão com o titler (sobrescreve o título atual). */
+export const taskRetitle = (id: TaskId): Promise<void> => invoke("task_retitle", { id });
 
 /** Troca o modo de acesso da conversa (Planejar / normal / Bypass); vale a partir do próximo turno. */
 /** Pedidos da tarefa com ponto de retorno (1 = o primeiro pedido). */
@@ -606,6 +612,9 @@ export const remoteHosts = (): Promise<LanAddr[]> => invoke("remote_hosts");
 export const mediaSystemCurrent = (): Promise<SystemMedia | null> => invoke("media_system_current");
 
 /** Capa do álbum da mídia do sistema, como data URL (null quando o app não publica a imagem). */
+/** Mídia para a ilha: a do sistema e, sem ela, a faixa do player local (`app` = "Argus"). */
+export const mediaIlhaCurrent = (): Promise<SystemMedia | null> => invoke("media_ilha_current");
+
 export const mediaSystemArt = (): Promise<string | null> => invoke("media_system_art");
 
 /** Envia tocar/pausar, próxima ou anterior à mídia do sistema; devolve o estado novo. */
@@ -783,6 +792,8 @@ export const auditFacets = (): Promise<AuditFacets> => invoke("audit_facets");
 
 /** Refaz a cadeia de hash do começo ao fim. */
 export const auditVerify = (): Promise<AuditIntegrity> => invoke("audit_verify");
+export const auditAlerts = (): Promise<AuditAlert[]> => invoke("audit_alerts");
+export const auditAlertsDismiss = (): Promise<void> => invoke("audit_alerts_dismiss");
 /** Prazo de retenção da trilha em dias; 0 guarda tudo. */
 export const auditRetentionGet = (): Promise<number> => invoke("audit_retention_get");
 export const auditRetentionSet = (days: number): Promise<number> => invoke("audit_retention_set", { days });
@@ -845,3 +856,22 @@ export const taskSetElenco = (id: TaskId, papeis: Papel[]): Promise<void> =>
 
 /** O elenco da conversa, como está agora. */
 export const taskElenco = (id: TaskId): Promise<Papel[]> => invoke("task_elenco", { id });
+
+// ---------------------------------------------------------------- ilha flutuante
+
+/** Monitor da janela principal (ou o primário), em pixels físicos. */
+export const ilhaMonitor = (): Promise<IlhaMonitor> => invoke("ilha_monitor");
+/** Todos os monitores, para encaixar a ilha depois de arrastar. */
+export const ilhaMonitores = (): Promise<IlhaMonitor[]> => invoke("ilha_monitores");
+/** Posição e tamanho atuais da ilha, em pixels físicos. */
+export const ilhaGeometria = (): Promise<IlhaGeometria> => invoke("ilha_geometria");
+/** Foco das duas janelas: o som do aviso só toca com as duas sem foco. */
+export const ilhaFocus = (): Promise<{ main: boolean; ilha: boolean }> => invoke("ilha_focus");
+/** Traz o Argus à frente e abre a conversa ou a área. */
+export const ilhaNav = (task: TaskId | null, area: string | null = null): Promise<void> =>
+  invoke("ilha_nav", { task, area });
+/** Devolve a ilha à posição padrão. */
+export const ilhaReposicionar = (): Promise<void> => invoke("ilha_reposicionar");
+export const ilhaManterNoTopo = (): Promise<void> => invoke("ilha_manter_no_topo");
+export const ilhaAplicarGeometria = (g: IlhaGeometria): Promise<void> =>
+  invoke("ilha_aplicar_geometria", { x: g.x, y: g.y, largura: g.largura, altura: g.altura });

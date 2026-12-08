@@ -12,7 +12,7 @@ use crate::events::MEDIA_LOCAL;
 use crate::state::AppCtx;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
@@ -26,6 +26,10 @@ pub struct SystemMedia {
     /// Identificador do app que está tocando.
     pub app: String,
     pub playing: bool,
+    /// Posição da faixa em milissegundos; `None` quando o player não informa.
+    pub position_ms: Option<i64>,
+    /// Duração da faixa em milissegundos; `None` quando o player não informa.
+    pub duration_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -39,7 +43,7 @@ pub enum MediaCmd {
 const MAX_ART_BYTES: u64 = 4 * 1024 * 1024;
 
 #[cfg(windows)]
-mod smtc {
+mod sistema {
     use super::{MediaCmd, SystemMedia, MAX_ART_BYTES};
     use base64::Engine;
     use windows::Media::Control::{
@@ -72,6 +76,20 @@ mod smtc {
             .and_then(|i| i.PlaybackStatus())
             .map(|st| st == Status::Playing)
             .unwrap_or(false);
+        // O SMTC informa tempos em unidades de 100 ns; a interface usa ms.
+        if let Ok(t) = s.GetTimelineProperties() {
+            let ms = |v: windows::Foundation::TimeSpan| v.Duration / 10_000;
+            if let Ok(end) = t.EndTime() {
+                if end.Duration > 0 {
+                    out.duration_ms = Some(ms(end));
+                }
+            }
+            if let Ok(pos) = t.Position() {
+                if pos.Duration >= 0 {
+                    out.position_ms = Some(ms(pos));
+                }
+            }
+        }
         Ok(Some(out))
     }
 
@@ -116,17 +134,171 @@ mod smtc {
     }
 }
 
-#[cfg(not(windows))]
-mod smtc {
+#[cfg(target_os = "linux")]
+mod sistema {
+    //! MPRIS, o padrão de mídia do Linux (Spotify, navegadores, VLC...).
+    //!
+    //! A consulta é bloqueante e roda em `spawn_blocking` pelo chamador. Cada
+    //! player expõe `Metadata`, `PlaybackStatus` e `Position`; a capa vem de
+    //! `mpris:artUrl`, e só é lida quando é arquivo local — URL remota não
+    //! entra, porque o Argus é offline.
+    use super::{MediaCmd, SystemMedia, MAX_ART_BYTES};
+    use base64::Engine;
+    use dbus::arg;
+    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+    use dbus::blocking::Connection;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    const BUS: &str = "org.freedesktop.DBus";
+    const PREFIXO: &str = "org.mpris.MediaPlayer2.";
+    const CAMINHO: &str = "/org/mpris/MediaPlayer2";
+    const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+    const ESPERA: Duration = Duration::from_millis(1500);
+
+    fn conexao() -> Result<Connection, String> {
+        Connection::new_session().map_err(|e| format!("sessão D-Bus indisponível: {e}"))
+    }
+
+    fn players(c: &Connection) -> Result<Vec<String>, String> {
+        let p = c.with_proxy(BUS, "/org/freedesktop/DBus", ESPERA);
+        let (nomes,): (Vec<String>,) = p.method_call(BUS, "ListNames", ()).map_err(|e| e.to_string())?;
+        Ok(nomes.into_iter().filter(|n| n.starts_with(PREFIXO)).collect())
+    }
+
+    fn status(c: &Connection, dono: &str) -> Option<String> {
+        c.with_proxy(dono, CAMINHO, ESPERA).get::<String>(PLAYER, "PlaybackStatus").ok()
+    }
+
+    /// Player preferido: o que está tocando; senão o primeiro que responde.
+    fn preferido(c: &Connection, nomes: &[String]) -> Option<String> {
+        let mut pausado = None;
+        for nome in nomes {
+            match status(c, nome).as_deref() {
+                Some("Playing") => return Some(nome.clone()),
+                Some("Paused") if pausado.is_none() => pausado = Some(nome.clone()),
+                Some(_) if pausado.is_none() => pausado = Some(nome.clone()),
+                _ => {}
+            }
+        }
+        pausado
+    }
+
+    pub fn current() -> Result<Option<SystemMedia>, String> {
+        let c = conexao()?;
+        let nomes = players(&c)?;
+        let Some(dono) = preferido(&c, &nomes) else { return Ok(None) };
+        let p = c.with_proxy(dono.as_str(), CAMINHO, ESPERA);
+        let meta: Option<arg::PropMap> = p.get(PLAYER, "Metadata").ok();
+        let title = meta
+            .as_ref()
+            .and_then(|m| arg::prop_cast::<String>(m, "xesam:title"))
+            .cloned()
+            .unwrap_or_default();
+        let artist = meta
+            .as_ref()
+            .and_then(|m| arg::prop_cast::<Vec<String>>(m, "xesam:artist"))
+            .map(|v| v.join(", "))
+            .unwrap_or_default();
+        let duracao_us = meta
+            .as_ref()
+            .and_then(|m| arg::prop_cast::<i64>(m, "mpris:length"))
+            .copied();
+        let posicao_us: Option<i64> = p.get(PLAYER, "Position").ok();
+        Ok(Some(SystemMedia {
+            title,
+            artist,
+            app: dono.trim_start_matches(PREFIXO).to_string(),
+            playing: status(&c, &dono).as_deref() == Some("Playing"),
+            position_ms: posicao_us.map(|us| (us / 1000).max(0)),
+            duration_ms: duracao_us.map(|us| (us / 1000).max(0)),
+        }))
+    }
+
+    /// `/caminho/da/capa` a partir de um `file://` (com %XX); `None` para o resto.
+    fn caminho_da_capa(url: &str) -> Option<PathBuf> {
+        let resto = url.strip_prefix("file://")?;
+        let mut bytes = Vec::with_capacity(resto.len());
+        let mut it = resto.as_bytes().iter().copied();
+        while let Some(b) = it.next() {
+            if b == b'%' {
+                let hi = it.next()?;
+                let lo = it.next()?;
+                let hex = |c: u8| match c {
+                    b'0'..=b'9' => Some(c - b'0'),
+                    b'a'..=b'f' => Some(c - b'a' + 10),
+                    b'A'..=b'F' => Some(c - b'A' + 10),
+                    _ => None,
+                };
+                bytes.push(hex(hi)? * 16 + hex(lo)?);
+            } else {
+                bytes.push(b);
+            }
+        }
+        let texto = String::from_utf8(bytes).ok()?;
+        Some(PathBuf::from(texto))
+    }
+
+    fn mime_de(caminho: &std::path::Path) -> &'static str {
+        match caminho.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+            Some("png") => "image/png",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            Some("bmp") => "image/bmp",
+            _ => "image/jpeg",
+        }
+    }
+
+    pub fn art() -> Result<Option<String>, String> {
+        let c = conexao()?;
+        let nomes = players(&c)?;
+        let Some(dono) = preferido(&c, &nomes) else { return Ok(None) };
+        let p = c.with_proxy(dono.as_str(), CAMINHO, ESPERA);
+        let meta: Option<arg::PropMap> = p.get(PLAYER, "Metadata").ok();
+        let Some(url) = meta.as_ref().and_then(|m| arg::prop_cast::<String>(m, "mpris:artUrl")) else {
+            return Ok(None);
+        };
+        if let Some(data) = url.strip_prefix("data:image/") {
+            if data.len() <= MAX_ART_BYTES as usize {
+                return Ok(Some(url.clone()));
+            }
+            return Ok(None);
+        }
+        let Some(caminho) = caminho_da_capa(url) else { return Ok(None) };
+        let Ok(meta_dados) = std::fs::metadata(&caminho) else { return Ok(None) };
+        if meta_dados.len() == 0 || meta_dados.len() > MAX_ART_BYTES {
+            return Ok(None);
+        }
+        let Ok(bytes) = std::fs::read(&caminho) else { return Ok(None) };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(Some(format!("data:{};base64,{b64}", mime_de(&caminho))))
+    }
+
+    pub fn send(cmd: MediaCmd) -> Result<(), String> {
+        let c = conexao()?;
+        let nomes = players(&c)?;
+        let dono = preferido(&c, &nomes).ok_or_else(|| "nenhuma mídia tocando".to_string())?;
+        let p = c.with_proxy(dono.as_str(), CAMINHO, ESPERA);
+        let metodo = match cmd {
+            MediaCmd::PlayPause => "PlayPause",
+            MediaCmd::Next => "Next",
+            MediaCmd::Previous => "Previous",
+        };
+        p.method_call::<(), _, _, _>(PLAYER, metodo, ()).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+mod sistema {
     use super::{MediaCmd, SystemMedia};
     pub fn current() -> Result<Option<SystemMedia>, String> {
-        Err("controle de mídia do sistema só no Windows".into())
+        Err("controle de mídia do sistema não disponível nesta plataforma".into())
     }
     pub fn art() -> Result<Option<String>, String> {
         Ok(None)
     }
     pub fn send(_: MediaCmd) -> Result<(), String> {
-        current().map(|_| ())
+        Err("controle de mídia do sistema não disponível nesta plataforma".into())
     }
 }
 
@@ -168,30 +340,56 @@ pub enum LocalEvent {
     Finished,
 }
 
+/// O que o player local está tocando agora. A playlist vive na interface da
+/// janela principal; aqui só fica o suficiente para a ilha mostrar a faixa.
+#[derive(Clone, Debug)]
+struct LocalStatus {
+    path: PathBuf,
+    paused: bool,
+}
+
 /// Handle para a thread de áudio. `OutputStream` não é `Send`, por isso tudo vive lá.
 pub struct LocalAudio {
     tx: mpsc::Sender<LocalCmd>,
+    status: Arc<Mutex<Option<LocalStatus>>>,
 }
 
 impl LocalAudio {
     fn spawn(app: AppHandle) -> Self {
         let (tx, rx) = mpsc::channel::<LocalCmd>();
+        let status = Arc::new(Mutex::new(None));
+        let visto = Arc::clone(&status);
         std::thread::Builder::new()
             .name("argus-audio".into())
             .spawn(move || {
                 audio_thread(rx, move |ev| {
                     let _ = app.emit(MEDIA_LOCAL, ev);
-                })
+                }, visto)
             })
             .ok();
-        Self { tx }
+        Self { tx, status }
     }
     fn send(&self, c: LocalCmd) {
         let _ = self.tx.send(c);
     }
+    /// Faixa local em reprodução, no mesmo formato da mídia do sistema.
+    pub fn status(&self) -> Option<SystemMedia> {
+        let s = self.status.lock().ok()?;
+        let v = s.as_ref()?;
+        let nome = v.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let titulo = nome.rsplit_once('.').map(|(n, _)| n).unwrap_or(&nome).to_string();
+        Some(SystemMedia {
+            title: titulo,
+            artist: "Pasta local".into(),
+            app: "Argus".into(),
+            playing: !v.paused,
+            position_ms: None,
+            duration_ms: None,
+        })
+    }
 }
 
-fn audio_thread(rx: mpsc::Receiver<LocalCmd>, emit: impl Fn(LocalEvent)) {
+fn audio_thread(rx: mpsc::Receiver<LocalCmd>, emit: impl Fn(LocalEvent), status: Arc<Mutex<Option<LocalStatus>>>) {
     use rodio::{Decoder, OutputStream, Sink};
     let (_stream, handle) = match OutputStream::try_default() {
         Ok(v) => v,
@@ -229,9 +427,15 @@ fn audio_thread(rx: mpsc::Receiver<LocalCmd>, emit: impl Fn(LocalEvent)) {
                     Ok(s) => {
                         sink = Some(s);
                         active = true;
+                        if let Ok(mut st) = status.lock() {
+                            *st = Some(LocalStatus { path, paused: false });
+                        }
                     }
                     Err(e) => {
                         active = false;
+                        if let Ok(mut st) = status.lock() {
+                            *st = None;
+                        }
                         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         emit(LocalEvent::Error { message: format!("não foi possível tocar {name}: {e}") });
                     }
@@ -239,10 +443,16 @@ fn audio_thread(rx: mpsc::Receiver<LocalCmd>, emit: impl Fn(LocalEvent)) {
             }
             Ok(LocalCmd::Toggle) => {
                 if let Some(s) = &sink {
-                    if s.is_paused() {
-                        s.play()
-                    } else {
+                    let pausado = !s.is_paused();
+                    if pausado {
                         s.pause()
+                    } else {
+                        s.play()
+                    }
+                    if let Ok(mut st) = status.lock() {
+                        if let Some(v) = st.as_mut() {
+                            v.paused = pausado;
+                        }
                     }
                 }
             }
@@ -251,6 +461,9 @@ fn audio_thread(rx: mpsc::Receiver<LocalCmd>, emit: impl Fn(LocalEvent)) {
                     s.stop();
                 }
                 active = false;
+                if let Ok(mut st) = status.lock() {
+                    *st = None;
+                }
             }
             Ok(LocalCmd::Volume(v)) => {
                 volume = v.clamp(0.0, 1.0);
@@ -284,21 +497,32 @@ pub struct MusicFolder {
 /// Mídia que está tocando no sistema (None se nada estiver tocando).
 #[tauri::command]
 pub async fn media_system_current() -> Result<Option<SystemMedia>, String> {
-    blocking(smtc::current).await
+    blocking(sistema::current).await
+}
+
+/// O que a ilha mostra: a mídia do sistema e, sem ela, a faixa do player local
+/// (`app` = "Argus"). Não liga a thread de áudio só para perguntar.
+#[tauri::command]
+pub async fn media_ilha_current(ctx: State<'_, AppCtx>) -> Result<Option<SystemMedia>, String> {
+    let sistema = blocking(sistema::current).await.unwrap_or(None);
+    if sistema.is_some() {
+        return Ok(sistema);
+    }
+    Ok(ctx.audio.get().and_then(LocalAudio::status))
 }
 
 /// Capa do álbum da mídia do sistema, como data URL (None quando o app não publica a imagem).
 #[tauri::command]
 pub async fn media_system_art() -> Result<Option<String>, String> {
-    blocking(smtc::art).await
+    blocking(sistema::art).await
 }
 
 /// Envia tocar/pausar, próxima ou anterior para a mídia do sistema. Devolve o estado novo.
 #[tauri::command]
 pub async fn media_system_command(cmd: MediaCmd) -> Result<Option<SystemMedia>, String> {
-    blocking(move || smtc::send(cmd)).await?;
+    blocking(move || sistema::send(cmd)).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    blocking(smtc::current).await
+    blocking(sistema::current).await
 }
 
 /// Abre o seletor de pasta de músicas e lista os áudios dela (None se cancelar).

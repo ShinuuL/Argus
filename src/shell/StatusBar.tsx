@@ -1,5 +1,5 @@
 import { BypassBadge } from "@/views/session/pills";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { isTaskActive } from "@/api";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { useActiveContext } from "./useActiveContext";
@@ -10,6 +10,7 @@ import { ServersStatusButton } from "@/views/servers";
 import { taskTitle } from "@/views/session/events";
 import { Icon } from "./icons";
 import { AREA_STATUS_SLOT } from "@/ui/AreaStatus";
+import { iniciarAlertas, useAuditAlerts } from "@/areas/audit/alertas";
 
 /** "N agentes rodando": clicar foca a sessão (várias: cada clique vai para a próxima). */
 function AgentsRunning() {
@@ -66,6 +67,24 @@ function FocusInfo() {
   );
 }
 
+/** Falhas repetidas na auditoria (8.6): some quando o usuário dispensa na área Auditoria. */
+function AuditAlertButton() {
+  const lista = useAuditAlerts((s) => s.lista);
+  useEffect(() => iniciarAlertas(), []);
+  if (lista.length === 0) return null;
+  const texto = lista.length === 1 ? "1 alerta de auditoria" : `${lista.length} alertas de auditoria`;
+  return (
+    <button
+      className="wb-sbtn sb-item sb-alerta"
+      title={lista.map((a) => a.mensagem).join("\n")}
+      onClick={() => useLayout.getState().setArea("audit")}
+    >
+      <Icon name="shield" size={12} />
+      {texto}
+    </button>
+  );
+}
+
 /** Atalhos à direita, como no mockup. */
 function Hints() {
   const area = useLayout((s) => s.area);
@@ -85,6 +104,7 @@ export function StatusBar() {
       <div className="wb-status-l">
         {area === "chat" || area === "terminal" ? <FocusInfo /> : null}
         <div id={AREA_STATUS_SLOT} className="sb-area" />
+        <AuditAlertButton />
         <AgentsRunning />
         <ServersStatusButton />
         <BuildsStatusButton />

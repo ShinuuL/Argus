@@ -1,6 +1,6 @@
 /* Lista de sessões agrupada por projeto (.side do mockup, telas 02/03). */
 .pj { width: 230px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--border); font-size: var(--fs-3); }
-.pj-ibtn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; flex: none; background: none; border: 0; border-radius: var(--radius); color: var(--text-2); }
+.pj-ibtn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; flex: none; background: none; border: 0; border-radius: var(--radius); color: var(--text-2); }
 .pj-ibtn:hover { background: var(--selection); color: var(--text); }
 .pj-ibtn[aria-pressed="true"] { color: var(--accent-text); }
 .pj-ibtn:disabled { opacity: .5; cursor: default; }
@@ -31,7 +31,7 @@
 
 /* Sessão: linha .it do mockup (ponto de status + título). */
 .pj-sessions { display: flex; flex-direction: column; gap: 1px; }
-.pj-session { display: flex; align-items: center; gap: 8px; margin: 0 6px; padding: 5px 8px; border-radius: var(--radius-lg); cursor: pointer; min-width: 0; color: var(--text-2); }
+.pj-session { display: flex; align-items: center; gap: 8px; margin: 0 6px; padding: 5px 8px; min-height: 28px; border-radius: var(--radius-lg); cursor: pointer; min-width: 0; color: var(--text-2); }
 .pj-session:hover { color: var(--text); background: color-mix(in srgb, var(--selection) 50%, transparent); }
 .pj-session.sel { background: color-mix(in srgb, var(--selection) 72%, transparent); color: var(--text); }
 .pj-session.unread { color: var(--text); font-weight: 600; }

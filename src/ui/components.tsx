@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
+import { Search } from "lucide-react";
 
 export type Tone = "ok" | "warn" | "bad" | "info";
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -147,6 +148,11 @@ export interface Column<R> {
  * dela inteira. Sete rótulos em versalete anunciando zero linhas é a tabela
  * fingindo que tem conteúdo — e empurrava o estado vazio para dentro de uma
  * célula, onde ele não cabe. Passe um <Empty> aqui e ele ocupa o espaço todo.
+ *
+ * **Filtro** (opcional): `filterText` devolve o texto pesquisável de cada linha
+ * e liga um campo acima da tabela, sem diferenciar maiúsculas nem acentos. O
+ * campo só aparece quando há linhas; filtro sem resultado mantém o campo e
+ * mostra o que limpar, em vez do `empty` (que fala da lista sem filtro).
  */
 export function DataTable<R>({
   columns,
@@ -155,6 +161,8 @@ export function DataTable<R>({
   selected,
   onRowClick,
   empty = "Nada para mostrar.",
+  filterText,
+  filterLabel = "Filtrar",
 }: {
   columns: Column<R>[];
   rows: R[];
@@ -162,9 +170,52 @@ export function DataTable<R>({
   selected?: string | number | null;
   onRowClick?: (r: R) => void;
   empty?: ReactNode;
+  filterText?: (r: R) => string;
+  filterLabel?: string;
 }) {
+  const [q, setQ] = useState("");
+  const termo = semAcento(q.trim());
+  const visiveis = useMemo(
+    () => (filterText && termo ? rows.filter((r) => semAcento(filterText(r)).includes(termo)) : rows),
+    [rows, filterText, termo],
+  );
   if (rows.length === 0) return <>{empty}</>;
+  const campo = filterText && (
+    <div className="ui-t-filtro">
+      <input
+        type="search"
+        className="ui-t-q"
+        value={q}
+        placeholder={filterLabel}
+        aria-label={filterLabel}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && q) {
+            e.stopPropagation();
+            setQ("");
+          }
+        }}
+      />
+      {termo && (
+        <span className="ui-t-conta" role="status">
+          {visiveis.length} de {rows.length}
+        </span>
+      )}
+    </div>
+  );
+  if (visiveis.length === 0) {
+    return (
+      <>
+        {campo}
+        <Empty icon={<Search size={20} aria-hidden="true" />} title={`Nada com “${q.trim()}”`} action={<Btn variant="ghost" onClick={() => setQ("")}>Limpar filtro</Btn>}>
+          O filtro procura em todas as colunas da lista.
+        </Empty>
+      </>
+    );
+  }
   return (
+    <>
+    {campo}
     <table className="ui-t">
       <thead>
         <tr>
@@ -177,10 +228,18 @@ export function DataTable<R>({
       </thead>
       <tbody>
         {
-          rows.map((r) => {
+          visiveis.map((r) => {
             const k = rowKey(r);
+            const clickable = !!onRowClick;
             return (
-              <tr key={k} className={cx(onRowClick && "click", selected === k && "sel") || undefined} onClick={onRowClick ? () => onRowClick(r) : undefined}>
+              <tr
+                key={k}
+                className={cx(clickable && "click", selected === k && "sel") || undefined}
+                onClick={clickable ? () => onRowClick(r) : undefined}
+                onKeyDown={clickable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowClick(r); } } : undefined}
+                tabIndex={clickable ? 0 : undefined}
+                aria-selected={clickable ? selected === k : undefined}
+              >
                 {columns.map((c) => (
                   <td key={c.key} className={c.right ? "r" : undefined}>
                     {c.render(r)}
@@ -192,7 +251,13 @@ export function DataTable<R>({
         }
       </tbody>
     </table>
+    </>
   );
+}
+
+/** Minúsculas e sem acento, para o filtro achar "acao" em "Ação". */
+function semAcento(t: string): string {
+  return t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
 /**

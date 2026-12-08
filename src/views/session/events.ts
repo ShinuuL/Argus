@@ -76,7 +76,7 @@ export type ChatEntry =
   /** Linha divisória "Agente trocado: X → Y" (ids de provedor). */
   | { type: "switch"; from: string; to: string }
   /** Ferramenta negada por falta de permissão. */
-  | { type: "denied"; tool: string; command: string }
+  | { type: "denied"; tool: string; command: string; reason?: string | null }
   /** Aviso da CLI: nova tentativa na API, hook com falha, notificação. */
   | { type: "alert"; level: "info" | "warn" | "err"; text: string }
   | { type: "unknown"; kind: string };

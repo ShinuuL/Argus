@@ -547,7 +547,7 @@ const DISPOSITIVOS: Record<string, Resposta> = {
 export const CENARIOS: Cenario[] = lista([
   // ---- vazio (o que os prints de 2026-11-21 já mostraram, agora reproduzível)
   { id: "conversas-vazio", rotulo: "Conversas · sem pasta raiz", area: "chat", respostas: VAZIO, esperar: ["Comece abrindo seus projetos", "Abrir pasta raiz"] },
-  { id: "dispositivos-vazio", rotulo: "Dispositivos · sidecar parado", area: "devices", respostas: { ...VAZIO, devices_status: { valor: { ...MIRROR_NO_AR, url: null, pid: null } } }, esperar: ["Nenhum celular conectado por ADB", "Screen-Mirror"] },
+  { id: "dispositivos-vazio", rotulo: "Dispositivos · sidecar parado", area: "devices", respostas: { ...VAZIO, devices_status: { valor: { ...MIRROR_NO_AR, url: null, pid: null } } }, esperar: ["Sidecar parado", "Screen-Mirror"] },
   { id: "git-vazio", rotulo: "Git · vazio", area: "git", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum projeto com git na pasta raiz"] },
   /*
    * A foto abre em Repositórios (a aba padrão), e é de lá que ela prova a
@@ -556,7 +556,7 @@ export const CENARIOS: Cenario[] = lista([
    * sobe das fixtures (`app-mobile` 98 dias e `scripts` 420) é o que dá para
    * cobrir sem inventar um clique no runner.
    */
-  { id: "git-cheio", rotulo: "Git · repositórios e inatividade", area: "git", respostas: CHEIO_GIT, esperar: ["6 repositórios", "Inatividade", "2 parados há 30+ dias", "em dia"] },
+  { id: "git-cheio", rotulo: "Git · repositórios e inatividade", area: "git", respostas: CHEIO_GIT, esperar: ["6 repositórios", "Inatividade", "3 parados há 30+ dias", "em dia"] },
   { id: "servidores-vazio", rotulo: "Servidores · vazio", area: "servers", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum servidor em execução"] },
   { id: "agendadas-vazio", rotulo: "Agendadas · vazio", area: "tasks", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhuma rotina"] },
   { id: "auditoria-vazio", rotulo: "Auditoria · trilha vazia", area: "audit", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "A trilha está vazia"] },
@@ -578,7 +578,7 @@ export const CENARIOS: Cenario[] = lista([
   // ---- cheio
   { id: "servidores-cheio", rotulo: "Servidores · cheio", area: "servers", respostas: CHEIO, esperar: ["5 em execução", "loja-api"] },
   { id: "agendadas-cheio", rotulo: "Agendadas · cheio", area: "tasks", respostas: CHEIO, esperar: ["Testes da manhã", "Varredura de dependências"] },
-  { id: "metricas-cheio", rotulo: "Métricas · 14 dias", area: "metrics", respostas: CHEIO, esperar: ["Tokens por dia", "66%"] },
+  { id: "metricas-cheio", rotulo: "Métricas · 14 dias", area: "metrics", respostas: CHEIO, esperar: ["Tokens por dia", "82%"] },
   /*
    * A foto cobra as três marcações que separam esta tela de uma lista comum: o
    * selo de ação privilegiada, a pílula "negado" e o comando que o agente

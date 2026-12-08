@@ -299,6 +299,13 @@ pub async fn task_set_title(ctx: State<'_, AppCtx>, id: TaskId, title: Option<St
     ctx.orch.set_title(id, title.as_deref()).map_err(err)
 }
 
+/// Gera um nome curto para a sessão com o titler (mesmo do primeiro turno).
+/// Sobrescreve o título atual; útil para sessões antigas.
+#[tauri::command]
+pub async fn task_retitle(ctx: State<'_, AppCtx>, id: TaskId) -> Result<(), String> {
+    ctx.orch.retitle(id).await.map_err(err)
+}
+
 /// Define o elenco do Enxame da conversa: quem existe, com que nome e sobre
 /// que terreno (ver `argus_core::agents::elenco`).
 ///

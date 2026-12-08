@@ -597,6 +597,26 @@ fn probe_models() -> Result<Vec<ModelInfo>, String> {
     }
 }
 
+/// Motivo legível de um `system/permission_denied`. A negação pela lista de
+/// comandos liberados (`rule`) não ganha motivo: o cartão já explica esse caso.
+fn denial_reason(v: &Value) -> Option<String> {
+    let kind = v.get("decision_reason_type").and_then(Value::as_str).unwrap_or_default();
+    let raw = v
+        .get("decision_reason")
+        .and_then(Value::as_str)
+        .or_else(|| v.get("message").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    let text = match (kind, raw) {
+        ("rule", _) => return None,
+        ("classifier", Some(r)) => format!("Negado pelo classificador do modo Auto: {r}"),
+        ("classifier", None) => "Negado pelo classificador do modo Auto.".to_string(),
+        (_, Some(r)) => r.to_string(),
+        (_, None) => return None,
+    };
+    Some(truncate_chars(&text, 400))
+}
+
 fn ev_is_empty_denial(ev: &AgentEvent) -> bool {
     matches!(ev, AgentEvent::Denied { tool, .. } if tool.is_empty())
 }
@@ -726,6 +746,9 @@ pub struct StreamParser {
     /// Subagentes soltos que o `task_updated` já deu por terminados e que
     /// ainda esperam o `task_notification`: id -> (ok, sessão).
     finished: HashMap<String, (bool, String)>,
+    /// Motivo de cada negação informado pelo `system/permission_denied`, por
+    /// `tool_use_id`: completa o `Denied` que só sai no `result`.
+    denial_reasons: HashMap<String, String>,
 }
 
 /// Janela informada pela CLI para `model`: o nome exato ou, como a chave do
@@ -1005,6 +1028,7 @@ impl StreamParser {
                         let ev = AgentEvent::Denied {
                             tool: s(d, "tool_name").to_string(),
                             command: d.pointer("/tool_input/command").and_then(Value::as_str).unwrap_or_default().to_string(),
+                            reason: self.denial_reasons.remove(s(d, "tool_use_id")),
                         };
                         if !ev_is_empty_denial(&ev) && !evs.contains(&ev) {
                             evs.push(ev);
@@ -1036,6 +1060,15 @@ impl StreamParser {
             }
             Some("system") => match (v.get("subtype").and_then(Value::as_str), v.get("session_id").and_then(Value::as_str)) {
                 (Some("init"), Some(sid)) => vec![AgentEvent::Session(sid.to_string())],
+                // Motivo da negação (conferido no 2.1.335): guarda até o `result`,
+                // que é quem lista as negações do turno.
+                (Some("permission_denied"), _) => {
+                    let id = s(&v, "tool_use_id");
+                    if let Some(r) = denial_reason(&v).filter(|_| !id.is_empty()) {
+                        self.denial_reasons.insert(id.to_string(), r);
+                    }
+                    vec![]
+                }
                 // Fim de um subagente lançado em segundo plano.
                 (Some("task_notification"), _) => {
                     let id = s(&v, "tool_use_id");
@@ -1502,6 +1535,37 @@ mod tests {
         assert!(p.parse_line(start).is_empty());
     }
 
+    /// Linhas reais (claude 2.1.335, encurtadas): o `system/permission_denied`
+    /// chega antes do `result` e o motivo dele vai para o `Denied`.
+    #[test]
+    fn denied_carries_reason_from_permission_denied() {
+        let mut p = StreamParser::new();
+        let cls = r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_A","decision_reason_type":"classifier","decision_reason":"[Destructive or Unwanted Actions]","message":"Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive or Unwanted Actions]. If you have other tasks...","session_id":"s1"}"#;
+        let rule = r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_B","decision_reason_type":"rule","decision_reason":"x","session_id":"s1"}"#;
+        let other = r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_C","decision_reason_type":"other","decision_reason":"A variable in this command can't be checked before it runs","session_id":"s1"}"#;
+        assert!(p.parse(cls).is_empty());
+        assert!(p.parse(rule).is_empty());
+        assert!(p.parse(other).is_empty());
+        let res = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"ok","total_cost_usd":0.1,"modelUsage":{},"permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_A","tool_input":{"command":"rm -rf x"}},{"tool_name":"Bash","tool_use_id":"toolu_B","tool_input":{"command":"git push"}},{"tool_name":"Bash","tool_use_id":"toolu_C","tool_input":{"command":"echo $X"}}]}"#;
+        let denied: Vec<AgentEvent> = p.parse(res).into_iter().filter(|e| matches!(e, AgentEvent::Denied { .. })).collect();
+        assert_eq!(
+            denied,
+            vec![
+                AgentEvent::Denied {
+                    tool: "Bash".into(),
+                    command: "rm -rf x".into(),
+                    reason: Some("Negado pelo classificador do modo Auto: [Destructive or Unwanted Actions]".into()),
+                },
+                AgentEvent::Denied { tool: "Bash".into(), command: "git push".into(), reason: None },
+                AgentEvent::Denied {
+                    tool: "Bash".into(),
+                    command: "echo $X".into(),
+                    reason: Some("A variable in this command can't be checked before it runs".into()),
+                },
+            ]
+        );
+    }
+
     /// Linha real (claude 2.1.220, encurtada): `git push` negado com o padrão.
     #[test]
     fn denied_tools_become_events() {
@@ -1509,8 +1573,8 @@ mod tests {
         let evs = parse_stream_json(line);
         let denied: Vec<&AgentEvent> = evs.iter().filter(|e| matches!(e, AgentEvent::Denied { .. })).collect();
         assert_eq!(denied.len(), 2, "o mesmo comando negado duas vezes aparece uma vez: {evs:?}");
-        assert_eq!(denied[0], &AgentEvent::Denied { tool: "PowerShell".into(), command: "git push .".into() });
-        assert_eq!(denied[1], &AgentEvent::Denied { tool: "Read".into(), command: String::new() });
+        assert_eq!(denied[0], &AgentEvent::Denied { tool: "PowerShell".into(), command: "git push .".into(), reason: None });
+        assert_eq!(denied[1], &AgentEvent::Denied { tool: "Read".into(), command: String::new(), reason: None });
         assert!(matches!(evs.last(), Some(AgentEvent::Result { ok: true, .. })));
     }
 

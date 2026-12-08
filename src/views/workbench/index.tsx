@@ -469,11 +469,19 @@ function EditorGroup({
               <span
                 className="wb-x"
                 role="button"
+                tabIndex={0}
                 aria-label={`Fechar ${title}`}
                 title={modified ? "Modificado (fechar)" : "Fechar (Ctrl+W)"}
                 onClick={(e) => {
                   e.stopPropagation();
                   void wb().requestCloseTab(gid, t.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void wb().requestCloseTab(gid, t.id);
+                  }
                 }}
                 onDoubleClick={(e) => e.stopPropagation()}
               >

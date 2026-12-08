@@ -1656,7 +1656,7 @@ mod tests {
                 }
                 if let Some(r) = l.strip_prefix("NEGADO ") {
                     let (tool, command) = r.split_once('|').unwrap_or((r, ""));
-                    return vec![AgentEvent::Denied { tool: tool.into(), command: command.into() }];
+                    return vec![AgentEvent::Denied { tool: tool.into(), command: command.into(), reason: None }];
                 }
                 if l == "CONTEXTO" {
                     return vec![AgentEvent::Context(crate::agents::context::ContextUsage {

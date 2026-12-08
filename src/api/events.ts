@@ -49,6 +49,8 @@ export const EVENTS = {
   runsChanged: "runs-changed",
   runFinished: "run-finished",
   schedulesChanged: "schedules-changed",
+  ilhaNav: "ilha-nav",
+  ilhaReposicionar: "ilha-reposicionar",
 } as const;
 
 function on<T>(event: string, cb: (payload: T) => void): Promise<Unlisten> {
@@ -204,3 +206,10 @@ export const onRunFinished = (cb: (run: RunInfo) => void): Promise<Unlisten> => 
 
 /** A lista de tarefas agendadas mudou (disparo, término, edição). */
 export const onSchedulesChanged = (cb: () => void): Promise<Unlisten> => on(EVENTS.schedulesChanged, () => cb());
+
+/** A ilha pediu para abrir uma conversa ou uma área na janela principal. */
+export const onIlhaNav = (cb: (nav: { task: TaskId | null; area: string | null }) => void): Promise<Unlisten> =>
+  on(EVENTS.ilhaNav, cb);
+
+/** Configurações pediram para devolver a ilha à posição padrão. */
+export const onIlhaReposicionar = (cb: () => void): Promise<Unlisten> => on(EVENTS.ilhaReposicionar, () => cb());

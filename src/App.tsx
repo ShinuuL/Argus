@@ -6,12 +6,22 @@ import { useTheme } from "./store/theme";
 import { startPonte } from "./dev/ponte";
 import { cenarioAtivo, montarCenario } from "./dev/galeria";
 import { ReminderAlerts, startReminders } from "./views/reminders";
+import { onIlhaNav } from "./api/events";
+import type { Area } from "./store/layout";
 
 /** Raiz da interface: liga o estado global aos eventos do backend e monta o layout. */
 export default function App() {
   const ready = useApp((s) => s.ready);
   useEffect(() => startApp(), []);
   useEffect(() => startReminders(), []);
+  // A ilha flutuante pede para abrir uma conversa ou uma área (o Rust já trouxe a janela à frente).
+  useEffect(() => {
+    const off = onIlhaNav(({ task, area }) => {
+      if (task != null) useWorkbench.getState().openSession(task);
+      else if (area) useLayout.getState().setArea(area as Area);
+    });
+    return () => void off.then((f) => f());
+  }, []);
   // Só faz algo quando o Argus subiu com ARGUS_PONTE (ver src/dev/ponte.ts).
   useEffect(() => startPonte(), []);
   // Idem: sem cenário escolhido pela ponte, não há o que montar.

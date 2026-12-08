@@ -513,6 +513,8 @@ export default function TasksArea() {
               columns={columns}
               rows={list ?? []}
               rowKey={(s) => s.id}
+              filterText={(s) => `${s.name} ${s.prompt} ${s.provider} ${s.project ?? ""}`}
+              filterLabel="Filtrar rotinas"
               selected={editing?.id ?? null}
               onRowClick={(s) => setEditing(s)}
               empty={

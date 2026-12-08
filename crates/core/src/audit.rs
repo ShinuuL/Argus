@@ -981,16 +981,203 @@ pub fn global() -> Option<&'static Trail> {
 /// auditoria nunca pode derrubar a ação que estava sendo auditada — mas sai no
 /// stderr, porque trilha que some calada é pior que trilha que não existe.
 pub fn log(e: Event) {
+    let auth = e.action == "remoto.auth_falhou";
     if let Some(t) = global() {
         if let Err(err) = t.record(e) {
             eprintln!("auditoria não gravou: {err}");
+            alertar(vigia().lock().unwrap_or_else(|p| p.into_inner()).gravacao_falhou(crate::db::now(), &err.to_string()));
         }
     }
+    if auth {
+        alertar(vigia().lock().unwrap_or_else(|p| p.into_inner()).auth_falhou(crate::db::now()));
+    }
+}
+
+/// Confere a trilha global e avisa quando a cadeia não bate. É o que a
+/// verificação pedida na tela e a da subida do app usam.
+pub fn verificar() -> rusqlite::Result<Integrity> {
+    let Some(t) = global() else {
+        return Ok(Integrity { checked: 0, broken_at: None, problem: None });
+    };
+    let r = t.verify()?;
+    if !r.ok() {
+        alertar(vigia().lock().unwrap_or_else(|p| p.into_inner()).integridade_quebrada(crate::db::now(), &r));
+    }
+    Ok(r)
+}
+
+// ---- Alerta de falhas repetidas (8.6) ----
+
+/// Janela em que as falhas são contadas, em segundos.
+pub const ALERTA_JANELA_S: i64 = 10 * 60;
+/// Falhas de autenticação do acesso remoto dentro da janela que disparam o alerta.
+pub const ALERTA_AUTH_MIN: usize = 5;
+/// Falhas ao gravar na trilha dentro da janela que disparam o alerta.
+pub const ALERTA_GRAVACAO_MIN: usize = 3;
+
+/// Aviso para a interface. Fica ativo até o usuário dispensar; a mesma causa
+/// atualiza o aviso em vez de abrir outro.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Alerta {
+    /// "autenticacao" | "gravacao" | "integridade".
+    pub tipo: &'static str,
+    /// Texto pronto para a tela.
+    pub mensagem: String,
+    /// Falhas contadas desde que o aviso abriu.
+    pub total: usize,
+    pub desde: i64,
+    pub ultimo: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct Vigia {
+    auth: Vec<i64>,
+    gravacao: Vec<i64>,
+    ativos: Vec<Alerta>,
+}
+
+impl Vigia {
+    fn janela(v: &mut Vec<i64>, agora: i64) -> usize {
+        v.push(agora);
+        v.retain(|t| agora - *t < ALERTA_JANELA_S);
+        v.len()
+    }
+
+    /// Abre ou atualiza o aviso do tipo. Devolve `Some` só quando o aviso é
+    /// novo: é esse que vai para a trilha.
+    fn abrir(&mut self, tipo: &'static str, mensagem: String, agora: i64) -> Option<Alerta> {
+        if let Some(a) = self.ativos.iter_mut().find(|a| a.tipo == tipo) {
+            a.total += 1;
+            a.ultimo = agora;
+            a.mensagem = mensagem;
+            return None;
+        }
+        let a = Alerta { tipo, mensagem, total: 1, desde: agora, ultimo: agora };
+        self.ativos.push(a.clone());
+        Some(a)
+    }
+
+    pub fn auth_falhou(&mut self, agora: i64) -> Option<Alerta> {
+        let n = Self::janela(&mut self.auth, agora);
+        let ativo = self.ativos.iter().any(|a| a.tipo == "autenticacao");
+        if n < ALERTA_AUTH_MIN && !ativo {
+            return None;
+        }
+        let msg = format!(
+            "{n} falhas de autenticação no acesso remoto nos últimos {} minutos. Se não foi você, troque o token em Configurações › Remoto.",
+            ALERTA_JANELA_S / 60
+        );
+        self.abrir("autenticacao", msg, agora)
+    }
+
+    pub fn gravacao_falhou(&mut self, agora: i64, erro: &str) -> Option<Alerta> {
+        let n = Self::janela(&mut self.gravacao, agora);
+        let ativo = self.ativos.iter().any(|a| a.tipo == "gravacao");
+        if n < ALERTA_GRAVACAO_MIN && !ativo {
+            return None;
+        }
+        let msg = format!("A auditoria falhou {n} vezes ao gravar nos últimos {} minutos ({erro}).", ALERTA_JANELA_S / 60);
+        self.abrir("gravacao", msg, agora)
+    }
+
+    /// Cadeia quebrada não espera repetição: uma vez já é grave.
+    pub fn integridade_quebrada(&mut self, agora: i64, r: &Integrity) -> Option<Alerta> {
+        let msg = format!(
+            "A trilha de auditoria não bate a partir do evento {}: {}",
+            r.broken_at.unwrap_or_default(),
+            r.problem.as_deref().unwrap_or("cadeia alterada")
+        );
+        self.abrir("integridade", msg, agora)
+    }
+
+    pub fn ativos(&self) -> Vec<Alerta> {
+        self.ativos.clone()
+    }
+
+    /// Dispensa os avisos e zera as contagens: o próximo precisa de falhas novas.
+    pub fn dispensar(&mut self) {
+        self.ativos.clear();
+        self.auth.clear();
+        self.gravacao.clear();
+    }
+}
+
+fn vigia() -> &'static Mutex<Vigia> {
+    static V: OnceLock<Mutex<Vigia>> = OnceLock::new();
+    V.get_or_init(Default::default)
+}
+
+/// Aviso novo vai para a trilha. Gravação falhando não tenta gravar de novo.
+fn alertar(novo: Option<Alerta>) {
+    let Some(a) = novo else { return };
+    eprintln!("auditoria: alerta de {}: {}", a.tipo, a.mensagem);
+    if a.tipo == "gravacao" {
+        return;
+    }
+    if let Some(t) = global() {
+        let e = Event::new(ActorType::System, Origin::Module, "auditoria.alerta")
+            .resource("alerta", a.tipo)
+            .result(Outcome::Failure)
+            .detail("mensagem", a.mensagem.clone());
+        if let Err(err) = t.record(e) {
+            eprintln!("auditoria não gravou o alerta: {err}");
+        }
+    }
+}
+
+/// Avisos ativos, do mais antigo para o mais novo.
+pub fn alertas() -> Vec<Alerta> {
+    vigia().lock().unwrap_or_else(|p| p.into_inner()).ativos()
+}
+
+pub fn dispensar_alertas() {
+    vigia().lock().unwrap_or_else(|p| p.into_inner()).dispensar();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alerta_de_auth_so_a_partir_do_limite_e_dentro_da_janela() {
+        let mut v = Vigia::default();
+        for i in 0..ALERTA_AUTH_MIN - 1 {
+            assert!(v.auth_falhou(1_000 + i as i64).is_none());
+        }
+        // Falhas antigas saem da janela: não somam.
+        assert!(v.auth_falhou(1_000 + ALERTA_JANELA_S + 10).is_none());
+        let mut v = Vigia::default();
+        for i in 0..ALERTA_AUTH_MIN - 1 {
+            v.auth_falhou(1_000 + i as i64);
+        }
+        let a = v.auth_falhou(1_100).expect("quinta falha abre o aviso");
+        assert_eq!(a.tipo, "autenticacao");
+        // Repetição atualiza o mesmo aviso, sem abrir outro.
+        assert!(v.auth_falhou(1_101).is_none());
+        assert_eq!(v.ativos().len(), 1);
+        assert_eq!(v.ativos()[0].total, 2);
+        assert_eq!(v.ativos()[0].ultimo, 1_101);
+        v.dispensar();
+        assert!(v.ativos().is_empty());
+        assert!(v.auth_falhou(1_102).is_none(), "depois de dispensar, conta do zero");
+    }
+
+    #[test]
+    fn integridade_quebrada_avisa_na_primeira() {
+        let mut v = Vigia::default();
+        let r = Integrity { checked: 10, broken_at: Some(4), problem: Some("hash não bate".into()) };
+        let a = v.integridade_quebrada(5, &r).unwrap();
+        assert!(a.mensagem.contains("evento 4") && a.mensagem.contains("hash não bate"), "{}", a.mensagem);
+        assert!(v.integridade_quebrada(6, &r).is_none());
+    }
+
+    #[test]
+    fn gravacao_avisa_na_terceira_falha() {
+        let mut v = Vigia::default();
+        assert!(v.gravacao_falhou(1, "disco cheio").is_none());
+        assert!(v.gravacao_falhou(2, "disco cheio").is_none());
+        assert!(v.gravacao_falhou(3, "disco cheio").is_some());
+    }
 
     fn evento_em(t: &Trail, quando: i64, acao: &str) -> Record {
         let mut e = Event::new(ActorType::System, Origin::Module, acao);

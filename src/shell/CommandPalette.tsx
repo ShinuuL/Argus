@@ -259,15 +259,22 @@ function Palette() {
   };
 
   let i = -1;
+  const activeId = flat[sel] ? `pal-opt-${flat[sel].id}` : undefined;
   return (
     <div className="pal-scrim" onMouseDown={close}>
-      <div className="pal" role="dialog" aria-label="Paleta de comandos" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="pal" role="dialog" aria-modal="true" aria-label="Paleta de comandos" onMouseDown={(e) => e.stopPropagation()}>
         <div className="pal-top">
           {filter && <span className="ui-chip info">{filter}</span>}
           <input
             ref={input}
             className="pal-input"
             placeholder="Buscar ou executar…"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-label="Buscar comando"
+            aria-controls="pal-listbox"
+            aria-activedescendant={activeId}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -280,7 +287,7 @@ function Palette() {
             }}
           />
         </div>
-        <div className="pal-list" role="listbox" ref={listRef}>
+        <div className="pal-list" id="pal-listbox" role="listbox" aria-label="Comandos" ref={listRef}>
           {flat.length === 0 && <div className="ui-empty">Nada encontrado.</div>}
           {groups.map(({ g, items }) => (
             <div key={g} role="group" aria-label={g}>
@@ -288,8 +295,9 @@ function Palette() {
               {items.map((c) => {
                 i += 1;
                 const n = i;
+                const id = `pal-opt-${c.id}`;
                 return (
-                  <button key={c.id} role="option" aria-selected={n === sel} className={n === sel ? "pal-it on" : "pal-it"} onMouseMove={() => n !== sel && setSel(n)} onClick={() => run(c)}>
+                  <button key={c.id} id={id} role="option" aria-selected={n === sel} className={n === sel ? "pal-it on" : "pal-it"} onMouseMove={() => n !== sel && setSel(n)} onClick={() => run(c)}>
                     {c.lead ?? <Icon name={GROUP_ICON[c.group] ?? "chevronRight"} size={14} className="pal-ic" />}
                     <span className="grow">{c.label}</span>
                     {n === sel && !c.meta ? <span className="kbd">Enter</span> : c.meta}

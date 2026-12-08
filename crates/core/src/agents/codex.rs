@@ -200,7 +200,7 @@ fn parse_item(item: &Value, completed: bool) -> Vec<AgentEvent> {
             vec![AgentEvent::ToolUse { name: "shell".into(), input: serde_json::json!({ "command": st("command") }) }]
         }
         (Some("command_execution"), true) if st("status") == "declined" => {
-            vec![AgentEvent::Denied { tool: "shell".into(), command: st("command") }]
+            vec![AgentEvent::Denied { tool: "shell".into(), command: st("command"), reason: None }]
         }
         // Alterações de arquivo só chegam concluídas.
         (Some("file_change"), true) => vec![AgentEvent::ToolUse {
@@ -337,7 +337,7 @@ mod tests {
         assert!(matches!(&e[0], AgentEvent::Usage(u) if u.input_tokens == 315 && u.cache_read == 24448 && u.output_tokens == 122));
         assert!(matches!(&e[1], AgentEvent::Result { ok: true, .. }));
         assert!(matches!(parse_json_event(FILE).as_slice(), [AgentEvent::ToolUse { name, .. }] if name == "file_change"));
-        assert_eq!(parse_json_event(DECLINED), vec![AgentEvent::Denied { tool: "shell".into(), command: "curl x".into() }]);
+        assert_eq!(parse_json_event(DECLINED), vec![AgentEvent::Denied { tool: "shell".into(), command: "curl x".into(), reason: None }]);
         assert!(matches!(parse_json_event(FAILED).as_slice(), [AgentEvent::Result { ok: false, summary, .. }] if summary == "stream disconnected"));
         assert_eq!(parse_json_event("aviso solto"), vec![AgentEvent::Raw("aviso solto".into())]);
     }

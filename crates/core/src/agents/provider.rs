@@ -148,8 +148,15 @@ pub enum AgentEvent {
     ProviderSwitch { from: String, to: String },
     /// A CLI negou uma ferramenta por falta de permissão. `tool` é o nome da
     /// ferramenta ("Bash", "PowerShell"...) e `command` o comando pedido (vazio
-    /// quando a ferramenta não é de shell).
-    Denied { tool: String, command: String },
+    /// quando a ferramenta não é de shell). `reason` é o motivo que a CLI deu
+    /// quando não foi a lista de comandos liberados (claude: classificador do
+    /// modo Auto ou verificação do próprio comando); ausente nos eventos antigos.
+    Denied {
+        tool: String,
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Ocupação da janela de contexto: tokens do último pedido do agente
     /// principal ao modelo. Não vai para o histórico: o último valor fica na tarefa.
     Context(crate::agents::context::ContextUsage),

@@ -58,11 +58,14 @@ function UsageLine({ usage, pricing }: { usage: TokenUsage; pricing: Pricing | n
 function DeniedLine({
   tool,
   command,
+  reason,
   project,
   onRetry,
 }: {
   tool: string;
   command: string;
+  /** Motivo dado pela CLI quando não foi a lista de comandos liberados. */
+  reason?: string | null;
   project: Path | null;
   onRetry?: (text: string) => Promise<void>;
 }) {
@@ -105,7 +108,9 @@ function DeniedLine({
       ? retried
         ? "Liberado neste projeto; o agente foi avisado para rodar de novo."
         : "Liberado neste projeto. Vale a partir do próximo turno: peça de novo."
-      : shell
+      : reason
+        ? reason
+        : shell
         ? "Não está entre os comandos liberados ao agente."
         : "O agente não tem permissão para isso nesta pasta.";
   return (
@@ -562,7 +567,7 @@ export function Transcript(props: TranscriptProps) {
       }
       case "denied":
         if (props.hideDenied) return null;
-        return <DeniedLine key={key} tool={entry.tool} command={entry.command} project={props.project ?? null} onRetry={props.onRetry} />;
+        return <DeniedLine key={key} tool={entry.tool} command={entry.command} reason={entry.reason} project={props.project ?? null} onRetry={props.onRetry} />;
       case "compacted":
         return (
           <div

@@ -594,9 +594,28 @@ impl ScreenMirror {
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
         // O adb antigo devolve 0 mesmo com "Failure [...]".
         if !out.status.success() || text.contains("Failure") {
+            crate::audit::log(
+                crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "apk.instalou")
+                    .project(project.to_string_lossy().into_owned())
+                    .resource("apk", apk.to_string_lossy().into_owned())
+                    .decision(crate::audit::Decision::Allowed)
+                    .result(crate::audit::Outcome::Failure)
+                    .detail("serial", serial.to_string())
+                    .detail("erro", last_lines(&text, 4)),
+            );
             anyhow::bail!("{}", last_lines(&text, 4));
         }
-        Ok(last_lines(&text, 2))
+        let resumo = last_lines(&text, 2);
+        crate::audit::log(
+            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "apk.instalou")
+                .project(project.to_string_lossy().into_owned())
+                .resource("apk", apk.to_string_lossy().into_owned())
+                .decision(crate::audit::Decision::Allowed)
+                .result(crate::audit::Outcome::Success)
+                .detail("serial", serial.to_string())
+                .detail("saida", resumo.clone()),
+        );
+        Ok(resumo)
     }
 }
 

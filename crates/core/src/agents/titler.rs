@@ -4,7 +4,9 @@
 //! conversa: o pedido do usuário e o começo da resposta entram, uma linha de
 //! texto sai. É um processo de CLI a mais por conversa, no modelo mais barato
 //! do provedor ([`AgentProvider::cheap_model`]), e **só** acontece em conversa
-//! que ainda não tem título próprio.
+//! que ainda não tem título próprio. Depois, no 4º, 8º, 16º… turno, o título
+//! automático é conferido contra a troca mais recente ([`prompt_reavaliar`]);
+//! o título posto à mão nunca entra nessa conta.
 //!
 //! Por que não reaproveitar `run_turn`: aquele caminho grava ponto de retorno,
 //! recado do mural, consumo e eventos na conversa. Nada disso vale para uma
@@ -51,6 +53,34 @@ PEDIDO DO USUÁRIO:\n{}\n\nRESPOSTA DO AGENTE:\n{}",
         trecho(pedido, MAX_TRECHO),
         trecho(resposta, MAX_TRECHO)
     )
+}
+
+/// Resposta da reavaliação quando o assunto não mudou.
+pub const MANTER: &str = "MANTER";
+
+/// A pergunta da reavaliação: o nome atual e a troca mais recente. O modelo
+/// devolve [`MANTER`] ou um nome novo, com as mesmas regras de [`prompt`].
+/// Pende para manter: mudança pequena de rumo dentro do mesmo assunto não
+/// deve trocar o nome da aba que o usuário já reconhece.
+pub fn prompt_reavaliar(atual: &str, pedido: &str, resposta: &str) -> String {
+    format!(
+        "Uma conversa tem o nome abaixo. Veja o pedido e a resposta mais recentes e diga se o nome ainda serve. \
+Se a conversa continua no mesmo assunto, ou só avançou dentro dele, responda apenas {MANTER}. \
+Se o assunto mudou de verdade, responda com um nome novo, em português do Brasil, para caber numa aba: \
+sem aspas, sem markdown, sem ponto final, sem explicação, de 2 a 5 palavras e no máximo {} caracteres, sem artigo no começo.\n\n\
+NOME ATUAL:\n{}\n\nPEDIDO MAIS RECENTE:\n{}\n\nRESPOSTA MAIS RECENTE:\n{}",
+        AUTO_MAX,
+        trecho(atual, 200),
+        trecho(pedido, MAX_TRECHO),
+        trecho(resposta, MAX_TRECHO)
+    )
+}
+
+/// A reavaliação manda ficar com o nome: [`MANTER`] ou o próprio nome atual
+/// de volta (sem diferença de caixa).
+pub fn mantem(novo: &str, atual: &str) -> bool {
+    let n = novo.trim();
+    n.eq_ignore_ascii_case(MANTER) || n.to_lowercase() == atual.trim().to_lowercase()
 }
 
 /// Transforma a resposta crua no título, ou `None` quando não dá para usar.
@@ -192,6 +222,18 @@ mod tests {
         let longo = "ção ".repeat(30);
         let t = clean(&longo).unwrap();
         assert_eq!(t.chars().count(), super::super::orchestrator::TITLE_MAX);
+    }
+
+    /// "MANTER" ou o nome atual de volta não trocam o título.
+    #[test]
+    fn reavaliacao_reconhece_manter() {
+        assert!(mantem("MANTER", "Cálculo do ICMS"));
+        assert!(mantem("manter", "Cálculo do ICMS"));
+        assert!(mantem("cálculo do icms", "Cálculo do ICMS"));
+        assert!(!mantem("Login do app celular", "Cálculo do ICMS"));
+        let p = prompt_reavaliar("Cálculo do ICMS", &"a".repeat(5000), "b");
+        assert!(p.contains("NOME ATUAL:\nCálculo do ICMS") && p.contains(MANTER));
+        assert!(p.chars().count() < 2 * MAX_TRECHO + 800);
     }
 
     /// A pergunta não vaza o histórico inteiro nem perde o assunto.

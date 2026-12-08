@@ -203,6 +203,7 @@ function DirNode({ entry, depth }: { entry: DirEntry; depth: number }) {
         className={touched ? "vsc-row folder touched" : "vsc-row folder"}
         role="treeitem"
         aria-expanded={open}
+        aria-label={entry.name}
         tabIndex={0}
         title={entry.path}
         onClick={toggle}
@@ -236,6 +237,7 @@ function FileNode({ entry, depth }: { entry: DirEntry; depth: number }) {
     <div
       className={cls}
       role="treeitem"
+      aria-label={mark ? `${entry.name}, ${mark.title}` : entry.name}
       tabIndex={0}
       draggable
       onDragStart={(e) => {

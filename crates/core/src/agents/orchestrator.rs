@@ -139,6 +139,10 @@ pub struct Task {
     /// primeira linha do primeiro pedido, como sempre fez.
     #[serde(default)]
     pub title: Option<String>,
+    /// O título veio do titler. Só esse é reavaliado quando o assunto muda;
+    /// o posto à mão nunca é trocado sozinho.
+    #[serde(default)]
+    pub title_auto: bool,
     /// Elenco do Enxame desta conversa. Vazio = conversa comum, e nada muda:
     /// o `--agents` não é passado e a CLI fica com os subagentes dela.
     #[serde(default)]
@@ -788,6 +792,7 @@ impl Orchestrator {
                                 archived: r.archived,
                                 fork_of: r.fork_of.map(|v| v as u64),
                                 title: r.title.clone(),
+                                title_auto: r.title_auto,
                                 // O elenco vive enquanto o app está aberto: um
                                 // brief retomado depois de reiniciar seguraria
                                 // terreno de subagente que não existe mais.
@@ -1040,6 +1045,7 @@ impl Orchestrator {
             fork_of: None,
             others: HashMap::new(),
             title: None,
+            title_auto: false,
             elenco: Vec::new(),
         };
         if let Some(db) = &self.inner.db {
@@ -1061,6 +1067,17 @@ impl Orchestrator {
         }
         self.inner.tasks.lock().unwrap().insert(id, task.clone());
         let cancel = self.new_cancel(id);
+        crate::audit::log(
+            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "tarefa.criou")
+                .task(id as i64)
+                .project(task.project.to_string_lossy().into_owned())
+                .resource("tarefa", id.to_string())
+                .decision(crate::audit::Decision::NotApplicable)
+                .result(crate::audit::Outcome::Success)
+                .detail("provedor", task.provider.clone())
+                .detail("modo", task.mode.as_str())
+                .detail("acesso", task.access.as_str()),
+        );
         self.emit_state(id, TaskState::Queued);
 
         let this = self.clone();
@@ -1178,6 +1195,15 @@ impl Orchestrator {
             },
         );
         let cancel = self.new_cancel(id);
+        crate::audit::log(
+            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "tarefa.retomou")
+                .task(id as i64)
+                .project(t.project.to_string_lossy().into_owned())
+                .resource("tarefa", id.to_string())
+                .decision(crate::audit::Decision::NotApplicable)
+                .result(crate::audit::Outcome::Success)
+                .detail("provedor", t.provider.clone()),
+        );
         self.set_state(id, TaskState::Queued);
 
         let this = self.clone();
@@ -1252,7 +1278,15 @@ impl Orchestrator {
                 }
                 Err(e) => TaskState::Failed(e.to_string()),
             };
+            let completou = st == TaskState::Completed;
             this.finish(id, &cancel, st);
+            // Como no primeiro turno: depois de `finish`, e só em turno que
+            // completou. A conta de turnos decide se vale a chamada.
+            if completou && this.task(id).is_some_and(|x| x.title_auto && deve_reavaliar_titulo(x.turns)) {
+                if let Ok(prov) = this.provider(&t.provider) {
+                    this.reavaliar_titulo(id, prov).await;
+                }
+            }
         });
         Ok(())
     }
@@ -1282,6 +1316,12 @@ impl Orchestrator {
     /// O título é cortado em [`TITLE_MAX`] caracteres — contados como
     /// caracteres, não bytes, senão um acento no limite partiria o UTF-8.
     pub fn set_title(&self, id: TaskId, title: Option<&str>) -> Result<(), OrchestratorError> {
+        self.grava_titulo(id, title, false)
+    }
+
+    /// Grava o título e de onde ele veio. `auto` = gerado pelo titler.
+    fn grava_titulo(&self, id: TaskId, title: Option<&str>, auto: bool) -> Result<(), OrchestratorError> {
+        let auto = auto && title.is_some_and(|t| !t.trim().is_empty());
         let title = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| {
             let chars: Vec<char> = t.chars().collect();
             if chars.len() > TITLE_MAX { chars[..TITLE_MAX].iter().collect() } else { t.to_string() }
@@ -1290,9 +1330,10 @@ impl Orchestrator {
             let mut tasks = self.inner.tasks.lock().unwrap();
             let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
             t.title = title.clone();
+            t.title_auto = auto;
         }
         if let Some(db) = &self.inner.db {
-            db.set_task_title(id as i64, title.as_deref())?;
+            db.set_task_title(id as i64, title.as_deref(), auto)?;
         }
         Ok(())
     }
@@ -1351,7 +1392,17 @@ impl Orchestrator {
                 true,
             )?;
         }
-        self.record(id, &task, 0, AgentEvent::ProviderSwitch { from, to: provider.to_string() });
+        self.record(id, &task, 0, AgentEvent::ProviderSwitch { from: from.clone(), to: provider.to_string() });
+        crate::audit::log(
+            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "tarefa.trocou_provedor")
+                .task(id as i64)
+                .project(task.project.to_string_lossy().into_owned())
+                .resource("tarefa", id.to_string())
+                .decision(crate::audit::Decision::NotApplicable)
+                .result(crate::audit::Outcome::Success)
+                .detail("de", from)
+                .detail("para", provider.to_string()),
+        );
         Ok(())
     }
 
@@ -1785,7 +1836,19 @@ impl Orchestrator {
     async fn first_turn(&self, task: &Task, prov: Arc<dyn AgentProvider>, cancel: &Notify) -> Result<TaskState, OrchestratorError> {
         let id = task.id;
         let workdir = match task.mode {
-            WorkMode::Isolated => create_worktree(&task.project, id).await?,
+            WorkMode::Isolated => {
+                let wt = create_worktree(&task.project, id).await?;
+                crate::audit::log(
+                    crate::audit::Event::new(crate::audit::ActorType::System, crate::audit::Origin::Module, "worktree.criou")
+                        .task(id as i64)
+                        .project(task.project.to_string_lossy().into_owned())
+                        .resource("worktree", wt.to_string_lossy().into_owned())
+                        .decision(crate::audit::Decision::NotApplicable)
+                        .result(crate::audit::Outcome::Success)
+                        .detail("branch", branch_name(id)),
+                );
+                wt
+            }
             WorkMode::Direct => task.project.clone(),
         };
         if let Some(t) = self.inner.tasks.lock().unwrap().get_mut(&id) {
@@ -1810,10 +1873,24 @@ impl Orchestrator {
     /// Permissão `Restricted` de propósito: titular é ler duas strings e
     /// escrever uma frase. Nenhuma ferramenta precisa rodar sem ser pedida.
     async fn autotitle(&self, id: TaskId, prov: Arc<dyn AgentProvider>) {
-        let Some(model) = prov.cheap_model() else { return };
-        let Some(t) = self.task(id) else { return };
-        if t.title.is_some() {
-            return;
+        let _ = self.retitle_inner(id, prov, false).await;
+    }
+
+    /// Gera um nome curto para a sessão, reaproveitando o titler. `force`
+    /// sobrescreve título existente (usado pelo menu "Gerar nome curto").
+    pub async fn retitle(&self, id: TaskId) -> Result<(), OrchestratorError> {
+        let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
+        let prov = self.provider(&t.provider)?;
+        self.retitle_inner(id, prov, true).await
+    }
+
+    async fn retitle_inner(&self, id: TaskId, prov: Arc<dyn AgentProvider>, force: bool) -> Result<(), OrchestratorError> {
+        let Some(model) = prov.cheap_model() else {
+            return if force { Err(OrchestratorError::InvalidModel("este agente não tem modelo barato configurado para titular".into())) } else { Ok(()) };
+        };
+        let Some(t) = self.task(id) else { return Ok(()); };
+        if !force && t.title.is_some() {
+            return Ok(());
         }
         // A primeira fala do agente é o que diz do que a conversa trata; os
         // eventos de ferramenta não ajudariam a nomear nada.
@@ -1821,7 +1898,7 @@ impl Orchestrator {
             AgentEvent::Text(t) if !t.trim().is_empty() => Some(t),
             _ => None,
         }) else {
-            return;
+            return if force { Err(OrchestratorError::NoSession) } else { Ok(()) };
         };
         let cwd = t.workdir.clone().unwrap_or_else(|| t.project.clone());
         let opts = TurnOptions { model: Some(model), ..Default::default() };
@@ -1832,14 +1909,59 @@ impl Orchestrator {
             crate::permissions::PermissionMode::Restricted,
             crate::permissions::AccessMode::Normal,
         );
-        let Some(titulo) = super::titler::run(spec, prov).await else { return };
-        if self.set_title(id, Some(&titulo)).is_ok() {
+        let Some(titulo) = super::titler::run(spec, prov).await else {
+            return if force { Err(OrchestratorError::Io(std::io::Error::other("não foi possível gerar o título"))) } else { Ok(()) };
+        };
+        // A chamada leva segundos: se o usuário renomeou nesse meio-tempo, o
+        // nome dele vale. Só o automático cede o lugar.
+        if !force && self.task(id).is_some_and(|x| x.title.is_some()) {
+            return Ok(());
+        }
+        self.publica_titulo(id, &titulo);
+        Ok(())
+    }
+
+    /// Grava um título gerado e avisa a interface.
+    fn publica_titulo(&self, id: TaskId, titulo: &str) {
+        if self.grava_titulo(id, Some(titulo), true).is_ok() {
             // A lista de sessões se atualiza no `StateChanged`; sem reemitir, o
             // título só apareceria no próximo evento da tarefa.
             if let Some(t) = self.task(id) {
                 self.emit_state(id, t.state);
             }
         }
+    }
+
+    /// Confere se o título automático ainda diz do que a conversa trata, a
+    /// partir do pedido e da resposta mais recentes. O modelo responde
+    /// [`super::titler::MANTER`] quando o assunto é o mesmo, e aí nada muda.
+    ///
+    /// Silencioso como o [`Self::autotitle`]: qualquer falha mantém o nome.
+    /// Título posto à mão (antes ou durante a chamada) nunca é trocado.
+    pub(crate) async fn reavaliar_titulo(&self, id: TaskId, prov: Arc<dyn AgentProvider>) {
+        let Some(model) = prov.cheap_model() else { return };
+        let Some(t) = self.task(id) else { return };
+        let (Some(atual), true) = (t.title.clone(), t.title_auto) else { return };
+        let Some((pedido, resposta)) = ultima_troca(&self.history(id)) else { return };
+        let cwd = t.workdir.clone().unwrap_or_else(|| t.project.clone());
+        let opts = TurnOptions { model: Some(model), ..Default::default() };
+        let spec = crate::permissions::apply_for(
+            prov.task_command(&super::titler::prompt_reavaliar(&atual, &pedido, &resposta), &cwd, None, &opts),
+            &t.project,
+            self.git_levels(&t.project, t.mode),
+            crate::permissions::PermissionMode::Restricted,
+            crate::permissions::AccessMode::Normal,
+        );
+        let Some(novo) = super::titler::run(spec, prov).await else { return };
+        if super::titler::mantem(&novo, &atual) {
+            return;
+        }
+        // Renomeado à mão enquanto a chamada rodava, ou título trocado por outro caminho.
+        if !self.task(id).is_some_and(|x| x.title_auto && x.title.as_deref() == Some(atual.as_str())) {
+            return;
+        }
+        tracing::info!(task = id, "título reavaliado: o assunto mudou");
+        self.publica_titulo(id, &novo);
     }
 
     /// Grava (se houver banco) e transmite um evento do agente. `turn` identifica
@@ -3546,7 +3668,8 @@ impl Orchestrator {
         self.discard_host(id);
         let wt = self.worktree_of(id)?;
         let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
-        remove_worktree(&t.project, &wt, &branch_name(id), id).await?;
+        let branch = branch_name(id);
+        remove_worktree(&t.project, &wt, &branch, id).await?;
         crate::checkpoints::forget(&t.project, id);
         self.set_state(id, TaskState::Discarded);
         Ok(())
@@ -3755,7 +3878,7 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
         e
     };
     match ev.inner() {
-        AgentEvent::Denied { tool, command } => {
+        AgentEvent::Denied { tool, command, reason } => {
             // Quem barra é a CLI, mas com a lista de `harmful.rs` que o Argus
             // passa a ela no modo Auto. Quando o comando casa com a lista, a
             // trilha diz que foi a regra de comando nocivo, e qual.
@@ -3769,6 +3892,9 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
             }
             if let Some(r) = regra {
                 e = e.detail("regra", r.trim());
+            }
+            if let Some(m) = reason {
+                e = e.detail("motivo", m.clone());
             }
             crate::audit::log(e);
         }
@@ -4198,6 +4324,30 @@ pub fn resolve_program(program: &str) -> PathBuf {
     super::provider::which_bin(program).unwrap_or_else(|| PathBuf::from(program))
 }
 
+/// Em que turnos o título automático é conferido de novo: no 4º, 8º, 16º…
+/// O intervalo dobra porque conversa longa costuma ficar no mesmo assunto, e
+/// cada conferência é uma chamada a mais à CLI. A conta de turnos recomeça em
+/// 1 quando o app reabre; no pior caso a conferência atrasa, nunca repete.
+fn deve_reavaliar_titulo(turns: u32) -> bool {
+    turns >= 4 && turns.is_power_of_two()
+}
+
+/// O pedido mais recente do usuário e a última fala do agente depois dele.
+/// `None` se o turno não produziu texto.
+fn ultima_troca(hist: &[AgentEvent]) -> Option<(String, String)> {
+    let i = hist.iter().rposition(|e| matches!(e, AgentEvent::User(_) | AgentEvent::AskAnswered { .. }))?;
+    let pedido = match &hist[i] {
+        AgentEvent::User(m) => m.clone(),
+        AgentEvent::AskAnswered { text, .. } => text.clone(),
+        _ => return None,
+    };
+    let resposta = hist[i + 1..].iter().rev().find_map(|e| match e {
+        AgentEvent::Text(t) if !t.trim().is_empty() => Some(t.clone()),
+        _ => None,
+    })?;
+    Some((pedido, resposta))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -4295,10 +4445,20 @@ mod tests {
             // A chamada de título é a que pede o modelo barato e leva a pergunta
             // do `titler` no stdin; a da conversa não.
             let titulando = o.model.as_deref() == Some("barato") && p.contains("PEDIDO DO USUÁRIO:");
+            // Reavaliação: troca de nome só quando o pedido recente fala do celular.
+            let reavaliando = o.model.as_deref() == Some("barato") && p.contains("NOME ATUAL:");
             let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd).stdin(p);
             // Sem aspas no texto: o `echo` do cmd as escapa e o fixture viraria
             // o assunto do teste. A limpeza de aspas tem teste próprio no `titler`.
-            c.args = echo_args(if titulando { "Nota fiscal travando no envio" } else { "resposta da conversa" });
+            c.args = echo_args(if titulando {
+                "Nota fiscal travando no envio"
+            } else if reavaliando && p.contains("celular") {
+                "Login do app celular"
+            } else if reavaliando {
+                "MANTER"
+            } else {
+                "resposta da conversa"
+            });
             c
         }
         fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
@@ -4329,6 +4489,68 @@ mod tests {
         assert_eq!(titulo.as_deref(), Some("Nota fiscal travando no envio"));
         // E fica gravado, não só em memória.
         assert_eq!(Db::open(&dbp).unwrap().get_task(id as i64).unwrap().unwrap().title.as_deref(), Some("Nota fiscal travando no envio"));
+    }
+
+    /// A conferência do título roda no 4º, 8º, 16º… turno.
+    #[test]
+    fn reavaliacao_do_titulo_dobra_o_intervalo() {
+        let sim: Vec<u32> = (1..=40).filter(|&n| deve_reavaliar_titulo(n)).collect();
+        assert_eq!(sim, vec![4, 8, 16, 32]);
+    }
+
+    /// Espera o titler do primeiro turno gravar o título automático.
+    async fn espera_titulo(o: &Orchestrator, id: TaskId) -> Option<String> {
+        for _ in 0..100 {
+            if let Some(t) = o.task(id).unwrap().title {
+                return Some(t);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        None
+    }
+
+    /// Assunto novo troca o título automático; o mesmo assunto mantém.
+    #[tokio::test]
+    async fn titulo_automatico_acompanha_o_assunto() {
+        let dir = tempfile::tempdir().unwrap();
+        let dbp = dir.path().join("t.db");
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
+        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        assert_eq!(espera_titulo(&o, id).await.as_deref(), Some("Nota fiscal travando no envio"));
+        assert!(o.task(id).unwrap().title_auto);
+
+        // Mesmo assunto: o modelo responde MANTER e nada muda.
+        let t = o.task(id).unwrap();
+        o.record(id, &t, 0, AgentEvent::User("e a nf 45678?".into()));
+        o.record(id, &t, 0, AgentEvent::Text("também travou".into()));
+        o.reavaliar_titulo(id, Arc::new(FakeTitler)).await;
+        assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Nota fiscal travando no envio"));
+
+        // Assunto novo: o título troca e continua automático, também no banco.
+        o.record(id, &t, 0, AgentEvent::User("agora o login do celular".into()));
+        o.record(id, &t, 0, AgentEvent::Text("o token expira cedo".into()));
+        o.reavaliar_titulo(id, Arc::new(FakeTitler)).await;
+        assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Login do app celular"));
+        let rec = Db::open(&dbp).unwrap().get_task(id as i64).unwrap().unwrap();
+        assert_eq!((rec.title.as_deref(), rec.title_auto), (Some("Login do app celular"), true));
+    }
+
+    /// A reavaliação nunca toca no título posto à mão.
+    #[tokio::test]
+    async fn reavaliacao_respeita_titulo_manual() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        espera_titulo(&o, id).await;
+        o.set_title(id, Some("Meu nome")).unwrap();
+        assert!(!o.task(id).unwrap().title_auto);
+        let t = o.task(id).unwrap();
+        o.record(id, &t, 0, AgentEvent::User("agora o login do celular".into()));
+        o.record(id, &t, 0, AgentEvent::Text("o token expira cedo".into()));
+        o.reavaliar_titulo(id, Arc::new(FakeTitler)).await;
+        assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Meu nome"));
     }
 
     /// Título posto à mão não é trocado pelo automático.

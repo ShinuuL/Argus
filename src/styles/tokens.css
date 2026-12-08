@@ -272,4 +272,20 @@
   --glass-solid: rgba(10, 23, 20, 0.94);
   --glass-blur: 28px;
   --radius-panel: 20px;
+  /* Cor do fundo escolhida em Aparência (src/store/theme.ts); tinge a ilha. */
+  --vidro-tint: #10b981;
+}
+
+/* ---------- Ilha flutuante (src/ilha) ----------
+ * Spatial (padrão) usa o vidro do tema, tingido por --vidro-tint. OLED é a
+ * pílula preta opaca da alternativa C do mockup: sem desfoque, contraste alto.
+ */
+:root {
+  --ilha-oled-bg: #000000;
+  --ilha-oled-mod: #141414;
+  --ilha-oled-border: rgba(255, 255, 255, 0.12);
+  --ilha-oled-text: #ffffff;
+  --ilha-oled-text-2: #a6a6a6;
+  --ilha-sombra: rgba(0, 0, 0, 0.45);
+  --ilha-luz: rgba(255, 255, 255, 0.16);
 }

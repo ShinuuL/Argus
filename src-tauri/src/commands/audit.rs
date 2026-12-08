@@ -29,10 +29,27 @@ pub async fn audit_facets() -> Result<Facets, String> {
     blocking(|| trilha()?.facets().map_err(err)).await
 }
 
-/// Refaz a cadeia de hash do começo ao fim.
+/// Refaz a cadeia de hash do começo ao fim. Cadeia quebrada abre o alerta.
 #[tauri::command]
 pub async fn audit_verify() -> Result<Integrity, String> {
-    blocking(|| trilha()?.verify().map_err(err)).await
+    blocking(|| {
+        trilha()?;
+        audit::verificar().map_err(err)
+    })
+    .await
+}
+
+/// Alertas de falhas repetidas (autenticação, gravação, integridade) ainda
+/// não dispensados. A barra de status consulta de tempos em tempos.
+#[tauri::command]
+pub fn audit_alerts() -> Vec<audit::Alerta> {
+    audit::alertas()
+}
+
+/// Dispensa os alertas e zera as contagens.
+#[tauri::command]
+pub fn audit_alerts_dismiss() {
+    audit::dispensar_alertas();
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -5,7 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage, formatIntPt, samePath, type AuditAnchor, type AutostartInfo, type Path } from "@/api";
-import { CODE_FONTS, THEMES, UI_SCALES, useApp, useTheme, useWorkbench } from "@/store";
+import { CODE_FONTS, THEMES, UI_SCALES, useApp, useTheme, useWorkbench, VIDRO_PADRAO } from "@/store";
+import { gravarConfig, useIlhaConfig, type Aparencia } from "@/ilha/config";
 import { Seg } from "@/ui/components";
 import { Chip, SideHeading, SideItem, SideList, type Tone, AreaStatus } from "@/ui";
 import ProvidersView, { useProviders } from "@/views/agents";
@@ -60,7 +61,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
   {
     label: "Você",
     items: [
-      { id: "aparencia", label: "Aparência", keywords: "tema cores ardósia grafite noite oceano" },
+      { id: "aparencia", label: "Aparência", keywords: "tema cores ardósia grafite noite oceano vidro fundo ilha flutuante som" },
       { id: "atalhos", label: "Atalhos", keywords: "teclado ctrl" },
     ],
   },
@@ -152,7 +153,8 @@ function useSideStatus(project: Path | null) {
 function ThemePage() {
   const theme = useTheme((s) => s.theme);
   const setTheme = useTheme((s) => s.setTheme);
-  const { uiScale, setUiScale, codeFont, setCodeFont, accentColor, setAccentColor } = useTheme();
+  const { uiScale, setUiScale, codeFont, setCodeFont, accentColor, setAccentColor, vidroColor, setVidroColor } = useTheme();
+  const ilha = useIlhaConfig();
   return (
     <PageBody title="Aparência" lead="Tema, tamanho da interface e fonte do código. Vale para toda a interface, o editor e os terminais; a escolha fica lembrada.">
       <p className="sa-group-h">Tema de cores</p>
@@ -208,6 +210,91 @@ function ThemePage() {
             </div>
           </div>
         )}
+        {theme === "vidro" && (
+          <div className="set-appear-row">
+            <div>
+              <b>Cor do fundo</b>
+              <p className="small">
+                Tinge o fundo do Vidro e a ilha flutuante. O brilho fica sempre escuro, para o texto continuar legível.
+              </p>
+            </div>
+            <div className="set-accent-actions">
+              <input
+                type="color"
+                className="set-accent-input"
+                aria-label="Cor do fundo do tema Vidro"
+                title="Escolher a cor do fundo"
+                value={vidroColor ?? VIDRO_PADRAO}
+                onChange={(e) => setVidroColor(e.target.value)}
+              />
+              <button type="button" className="ui-btn g sm" disabled={!vidroColor} onClick={() => setVidroColor(null)}>
+                Restaurar o jade
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+      <p className="sa-group-h">Ilha flutuante</p>
+      <div className="set-appear-rows">
+        <div className="set-appear-row">
+          <div>
+            <b>Aparência da ilha</b>
+            <p className="small">Vidro segue o tema Vidro e a cor do fundo; OLED é uma pílula preta opaca, de contraste alto.</p>
+          </div>
+          <Seg
+            label="Aparência da ilha"
+            value={ilha.aparencia}
+            options={[
+              { value: "spatial", label: "Vidro" },
+              { value: "oled", label: "OLED" },
+            ]}
+            onChange={(v) => gravarConfig({ aparencia: v as Aparencia })}
+          />
+        </div>
+        <div className="set-appear-row">
+          <div>
+            <b>Esconder a ilha</b>
+            <p className="small">
+              Escondida, fica só uma faixa fina na borda. Passe o mouse para ver a compacta; clique nela ou deixe o mouse
+              parado para abrir a completa. Avisos e pedidos abrem sozinhos.
+            </p>
+          </div>
+          <Seg
+            label="Esconder a ilha"
+            value={ilha.ocultar ? "on" : "off"}
+            options={[
+              { value: "on", label: "Esconder" },
+              { value: "off", label: "Sempre visível" },
+            ]}
+            onChange={(v) => gravarConfig({ ocultar: v === "on" })}
+          />
+        </div>
+        <div className="set-appear-row">
+          <div>
+            <b>Som no fim do turno</b>
+            <p className="small">Toca só quando nem o Argus nem a ilha estão em foco.</p>
+          </div>
+          <Seg
+            label="Som no fim do turno"
+            value={ilha.som ? "on" : "off"}
+            options={[
+              { value: "on", label: "Ligado" },
+              { value: "off", label: "Desligado" },
+            ]}
+            onChange={(v) => gravarConfig({ som: v === "on" })}
+          />
+        </div>
+        <div className="set-appear-row">
+          <div>
+            <b>Posição</b>
+            <p className="small">Arraste a ilha para qualquer borda da tela. Aqui ela volta para o topo, no centro do monitor do Argus.</p>
+          </div>
+          <button type="button" className="ui-btn g sm" onClick={() => void api.ilhaReposicionar().catch(() => undefined)}>
+            Reposicionar
+          </button>
+        </div>
+      </div>
+      <div className="set-appear-rows">
         <div className="set-appear-row">
           <div>
             <b>Tamanho da interface</b>

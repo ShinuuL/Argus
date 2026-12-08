@@ -17,6 +17,7 @@
  * conversa e é agrupado pelo projeto.
  */
 import { useEffect, useMemo, useState } from "react";
+import { Square } from "lucide-react";
 import { api, type BackgroundKind, type BackgroundOrigin, type BackgroundTask, type BackgroundTaskState, type TaskId, type TaskPanel } from "@/api";
 import { Card, Chip, StatusDot, type Tone } from "@/ui";
 
@@ -108,25 +109,41 @@ export const ATIVOS = new Set<BackgroundTaskState>([
   "cancel_requested",
 ]);
 
-function Linha({ t, nivel, agora }: { t: BackgroundTask; nivel: number; agora: number }) {
+function Linha({
+  t,
+  nivel,
+  agora,
+  onParar,
+}: {
+  t: BackgroundTask;
+  nivel: number;
+  agora: number;
+  onParar?: (t: BackgroundTask) => void;
+}) {
   const e = ESTADO[t.status];
   const ativo = ATIVOS.has(t.status);
+  const paravel = !!onParar && ativo && (t.kind === "agent_turn" ? t.conversa != null : t.process_id != null);
   return (
     <div className="sp-linha" style={{ paddingLeft: `calc(${nivel} * var(--space-3))` }}>
       <StatusDot tone={e.tone} title={ativo ? "em andamento" : e.txt} />
       <span className="sp-tipo">{TIPO[t.kind]}</span>
-      <span className="sp-resumo ellipsis" title={t.summary || t.id}>
+      <span className="sp-resumo ellipsis" title={t.motivo ? `${t.summary || t.id}\n${t.motivo}` : t.summary || t.id}>
         {t.summary || t.id}
+        {t.motivo ? <span className="sp-motivo"> · {t.motivo}</span> : null}
       </span>
-      {t.origin !== "agent" && t.origin !== "argus" ? <Chip>{ORIGEM[t.origin]}</Chip> : null}
-      {t.solto ? <Chip title="Solto em segundo plano: o fim pode chegar num turno seguinte">solto</Chip> : null}
+      <span className="sp-selos">
+        {t.origin !== "agent" && t.origin !== "argus" ? <Chip>{ORIGEM[t.origin]}</Chip> : null}
+        {t.solto ? <Chip title="Solto em segundo plano: o fim pode chegar num turno seguinte">solto</Chip> : null}
+      </span>
       <span className="sp-estado">{e.txt}</span>
-      {t.motivo ? (
-        <span className="sp-motivo ellipsis" title={t.motivo}>
-          {t.motivo}
-        </span>
-      ) : null}
       <span className="sp-dur">{duracao(t, agora)}</span>
+      <span className="sp-acao">
+        {paravel ? (
+          <button type="button" className="sp-parar" onClick={() => onParar(t)} title={t.kind === "agent_turn" ? "Parar o turno" : "Encerrar o processo"}>
+            <Square size={12} />
+          </button>
+        ) : null}
+      </span>
     </div>
   );
 }
@@ -135,6 +152,7 @@ export default function SegundoPlano({ taskId }: { taskId: TaskId }) {
   const [painel, setPainel] = useState<TaskPanel | null>(null);
   const [avulsas, setAvulsas] = useState<BackgroundTask[]>([]);
   const [agora, setAgora] = useState(() => Math.floor(Date.now() / 1000));
+  const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -150,6 +168,23 @@ export default function SegundoPlano({ taskId }: { taskId: TaskId }) {
       clearInterval(t);
     };
   }, [taskId]);
+
+  const parar = async (t: BackgroundTask) => {
+    setErro(null);
+    try {
+      if (t.kind === "agent_turn" && t.conversa != null) {
+        const ok = await api.systemConfirm("Parar o turno", "Parar o turno desta conversa? Os subagentes soltos continuam.", true);
+        if (ok) await api.taskCancel(t.conversa);
+        return;
+      }
+      if (t.process_id != null) {
+        const ok = await api.systemConfirm("Parar o processo", `Encerrar o processo ${t.process_id} (${t.summary || TIPO[t.kind]})?`, true);
+        if (ok) await api.serverKill(t.process_id);
+      }
+    } catch (e) {
+      setErro(String(e));
+    }
+  };
 
   const daConversa = useMemo(() => emArvore(painel?.tarefas ?? []), [painel]);
   const porProjeto = useMemo(() => {
@@ -167,11 +202,12 @@ export default function SegundoPlano({ taskId }: { taskId: TaskId }) {
 
   return (
     <div className="sp">
+      {erro ? <p className="bg-erro">{erro}</p> : null}
       <Card title={<span className="sp-ct">Desta conversa{painel ? <em className="sp-sub">turno {painel.turno} · processo {painel.host}</em> : null}</span>}>
         {daConversa.length === 0 ? (
           <p className="ui-empty">Nada em segundo plano nesta conversa.</p>
         ) : (
-          daConversa.map(({ t, nivel }) => <Linha key={t.id} t={t} nivel={nivel} agora={agora} />)
+          daConversa.map(({ t, nivel }) => <Linha key={t.id} t={t} nivel={nivel} agora={agora} onParar={parar} />)
         )}
       </Card>
 
@@ -183,7 +219,7 @@ export default function SegundoPlano({ taskId }: { taskId: TaskId }) {
             <div key={projeto} className="sp-grupo">
               <div className="sp-grupo-nome">{projeto}</div>
               {lista.map((t) => (
-                <Linha key={t.id} t={t} nivel={0} agora={agora} />
+                <Linha key={t.id} t={t} nivel={0} agora={agora} onParar={parar} />
               ))}
             </div>
           ))

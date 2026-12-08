@@ -29,6 +29,28 @@ fn webkit_sem_dmabuf() {
 #[cfg(not(target_os = "linux"))]
 fn webkit_sem_dmabuf() {}
 
+/// A ilha flutuante precisa escolher a própria posição e ficar sempre no topo.
+/// No Wayland nativo o compositor (KWin) ignora as duas coisas e a ilha nasce
+/// no centro da tela; em XWayland funcionam. Por isso, numa sessão Wayland, o
+/// Argus sobe pelo XWayland. Quem já definiu `GDK_BACKEND` decide, e
+/// `ARGUS_WAYLAND=1` mantém o Wayland nativo (a ilha perde posição e topo).
+/// Marca que o `GDK_BACKEND` foi posto pelo Argus, para tirar depois.
+static BACKEND_POSTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+fn backend_da_ilha() {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
+    let sem_x11 = std::env::var_os("DISPLAY").is_none();
+    if wayland && !sem_x11 && std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("ARGUS_WAYLAND").is_none() {
+        std::env::set_var("GDK_BACKEND", "x11");
+        BACKEND_POSTO.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn backend_da_ilha() {}
+
 fn main() {
     // Aberto por um shell (Git Bash, `npm run tauri dev`), o Argus herda `PWD` e
     // `OLDPWD` apontando para a pasta de onde foi chamado. Os processos filhos
@@ -45,11 +67,17 @@ fn main() {
     // shell de login acrescenta, os agentes não acham cargo, node etc.
     argus_core::login_path::apply();
     webkit_sem_dmabuf();
+    backend_da_ilha();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // O GTK já leu o GDK_BACKEND; os agentes e terminais não devem herdá-lo
+            // (um app gráfico aberto por eles iria parar no XWayland também).
+            if BACKEND_POSTO.load(std::sync::atomic::Ordering::Relaxed) {
+                std::env::remove_var("GDK_BACKEND");
+            }
             let handle = app.handle().clone();
             // O orquestrador e o auto-work usam `tokio::spawn`: criamos dentro do runtime.
             let ctx = tauri::async_runtime::block_on(async { state::AppCtx::new() });
@@ -100,6 +128,10 @@ fn main() {
             // Ctrl+K também com o foco num iframe (espelhamento do celular).
             if let Some(w) = app.get_webview_window("main") {
                 palette_key::hook(&w);
+            }
+            // Ilha flutuante: janela transparente, sempre no topo, sem roubar foco.
+            if let Err(e) = commands::ilha::create(&handle) {
+                eprintln!("ilha: {e}");
             }
             // Ponte de validação (ARGUS_PONTE): deixa um script operar a janela.
             ponte::start(&handle);
@@ -154,6 +186,7 @@ fn main() {
             agents::permissions_allow_denied,
             agents::task_set_model,
             agents::task_set_title,
+            agents::task_retitle,
             agents::rate_limits,
             agents::mural_list,
             agents::notify_user,
@@ -294,6 +327,8 @@ fn main() {
             audit::audit_list,
             audit::audit_facets,
             audit::audit_verify,
+            audit::audit_alerts,
+            audit::audit_alerts_dismiss,
             audit::audit_retention_get,
             audit::audit_retention_set,
             audit::audit_anchor,
@@ -329,6 +364,16 @@ fn main() {
             media::media_local_toggle,
             media::media_local_stop,
             media::media_local_volume,
+            media::media_ilha_current,
+            // ilha flutuante
+            ilha::ilha_monitor,
+            ilha::ilha_monitores,
+            ilha::ilha_geometria,
+            ilha::ilha_focus,
+            ilha::ilha_nav,
+            ilha::ilha_reposicionar,
+            ilha::ilha_manter_no_topo,
+            ilha::ilha_aplicar_geometria,
             // sistema
             system::system_usage,
             system::system_open_url,

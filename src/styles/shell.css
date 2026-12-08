@@ -160,6 +160,7 @@ button.df-file:hover { background: var(--bg-hover); }
 /* Nunca mais que um terço da barra: o estado do app é que não pode ser espremido. */
 .wb-status-r .mp-title { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-item { display: inline-flex; align-items: center; gap: 5px; height: 100%; padding: 0 7px; border-radius: 0; white-space: nowrap; color: var(--on-status); }
+.sb-alerta { font-weight: 600; }
 .wb-status .wb-sbtn:hover:not(:disabled) { background: color-mix(in srgb, var(--on-status) 16%, transparent); color: var(--on-status); }
 .wb-status .wb-sbtn:disabled { opacity: 0.75; }
 .wb-status .chat-usage { background: none; color: var(--on-status); padding: 0 7px; overflow: hidden; text-overflow: ellipsis; }
