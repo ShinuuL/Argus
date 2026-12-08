@@ -216,3 +216,17 @@ export function formatUsdPt(v: number): string {
   const d = v > 0 && v < 0.01 ? 4 : 2;
   return `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 }
+
+/** "1 dia" · "2 dias": evita o "dia(s)" na interface. */
+export function plural(n: number, um: string, varios: string): string {
+  return `${formatIntPt(n)} ${n === 1 ? um : varios}`;
+}
+
+/** A janela roda no Windows. Texto que só vale lá (Firewall do Windows,
+ *  iniciar com o Windows) usa isto para não aparecer no Linux. */
+export const NO_WINDOWS = typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
+
+/** Megabytes em gigabytes com uma casa, em pt-BR: 8601 → "8,4". */
+export function gbPt(mb: number): string {
+  return ((mb || 0) / 1024).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}

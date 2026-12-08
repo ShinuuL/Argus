@@ -5,7 +5,7 @@
  * balão com os números. As animações param com `prefers-reduced-motion`.
  */
 import { useEffect, useState } from "react";
-import { formatTokensPt, formatUsdPt, isTaskActive } from "@/api";
+import { formatTokensPt, formatUsdPt, gbPt, isTaskActive } from "@/api";
 import { useApp } from "@/store";
 import { Mascot } from "./Mascot";
 import { MOOD_LABEL, moodOf, nextExpiry, type PetSnapshot } from "./mood";
@@ -85,7 +85,7 @@ export default function PetView() {
             <div className="argo-row">
               <span>Memória</span>
               <b>
-                {(memUsed / 1024).toFixed(1)} / {(memTotal / 1024).toFixed(1)} GB
+                {gbPt(memUsed)} / {gbPt(memTotal)} GB
               </b>
             </div>
           )}

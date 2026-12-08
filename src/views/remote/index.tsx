@@ -1,6 +1,6 @@
 import { Select } from "@/shell/Select";
 import { useEffect, useState } from "react";
-import { api, errorMessage, type AddrKind, type RemoteExposure, type RemoteInfo } from "@/api";
+import { api, errorMessage, NO_WINDOWS, type AddrKind, type RemoteExposure, type RemoteInfo } from "@/api";
 import "./remote.css";
 
 const KIND_LABEL: Record<AddrKind, string> = { Lan: "LAN", Tailscale: "Tailscale", Virtual: "VPN/virtual" };
@@ -138,8 +138,8 @@ export default function RemoteView({ onRunningChange }: { onRunningChange?: (run
           )}
           {viaTailscale && (
             <p className="small muted rx-p">
-              Nesse modo o Argus escuta só em 127.0.0.1 e quem publica é o Tailscale — o Firewall do Windows não
-              pede liberação.
+              Nesse modo o Argus escuta só em 127.0.0.1 e quem publica é o Tailscale, então o firewall não pede
+              liberação.
             </p>
           )}
           {tsBlocked && (
@@ -204,8 +204,14 @@ export default function RemoteView({ onRunningChange }: { onRunningChange?: (run
           )}
           {info.exposure === "Lan" && (
             <p className="small warn rx-p">
-              Firewall do Windows: libere a porta {info.port} (TCP) para redes privadas, ou aceite o aviso do
-              Firewall. Em rede marcada como Pública o acesso costuma ser bloqueado.
+              {NO_WINDOWS ? (
+                <>
+                  Firewall do Windows: libere a porta {info.port} (TCP) para redes privadas, ou aceite o aviso do
+                  Firewall. Em rede marcada como Pública o acesso costuma ser bloqueado.
+                </>
+              ) : (
+                <>Se o sistema tiver firewall ligado (ufw, firewalld), libere a porta {info.port} (TCP) na rede local.</>
+              )}
             </p>
           )}
 

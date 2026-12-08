@@ -365,10 +365,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const addPointedRef = useRef(addPointed);
   addPointedRef.current = addPointed;
   // Elementos apontados na aba Prévia (app do projeto) chegam por aqui.
-  useEffect(() => {
-    if (taskId == null) return;
-    return ouvirApontados(taskId, ({ a, onde, foto }) => addPointedRef.current(a, foto, onde));
-  }, [taskId]);
+  // A chave vale também para a "Nova conversa", que ainda não tem tarefa.
+  useEffect(() => ouvirApontados(key, ({ a, onde, foto }) => addPointedRef.current(a, foto, onde)), [key]);
   const startPointing = () => {
     if (disabled || pararApontar.current) return;
     pararApontar.current = apontar({

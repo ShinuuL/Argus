@@ -133,7 +133,7 @@ fn autostart_info() -> AutostartInfo {
         return AutostartInfo {
             enabled: false,
             available: false,
-            reason: Some("A cópia de desenvolvimento não se registra para iniciar com o Windows.".into()),
+            reason: Some("A cópia de desenvolvimento não se registra para iniciar com o sistema.".into()),
         };
     }
     #[cfg(windows)]
@@ -142,7 +142,7 @@ fn autostart_info() -> AutostartInfo {
         AutostartInfo { enabled, available: true, reason: None }
     }
     #[cfg(not(windows))]
-    AutostartInfo { enabled: false, available: false, reason: Some("Só no Windows.".into()) }
+    AutostartInfo { enabled: false, available: false, reason: Some("Por enquanto, iniciar com o sistema só existe no Windows.".into()) }
 }
 
 #[tauri::command]

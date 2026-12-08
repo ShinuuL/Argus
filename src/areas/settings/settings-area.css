@@ -139,12 +139,17 @@
  * em `.small` caíam para 11px. Aqui tudo passa a ter 30px de altura, 13px de
  * texto e o mesmo raio; dica de opção vai a 12px, que é o piso de prosa.
  */
-.sa .sa-h { font-size: calc(var(--fs-5) + 4px); letter-spacing: -0.01em; line-height: 1.25; }
+.sa .sa-h { font-size: var(--fs-6); letter-spacing: -0.01em; line-height: 1.25; }
+/* Negrito em um peso só. O <b> do navegador é 700 e o desenho usa 600: a mesma
+   tela mostrava nomes de tema, provedores e opções em pesos diferentes. */
+.sa .sa-main b, .sa .sa-main strong { font-weight: 600; }
 .sa .sa-lead { font-size: var(--fs-3); line-height: 1.5; margin-top: 4px; }
 .sa .sa-head { padding: 22px 24px 14px; }
 .sa .sa-body { padding: 0 24px 20px; gap: 16px; }
 .sa .sa-group-h { font-size: var(--fs-4); font-weight: 600; color: var(--text); margin: 0; }
-.sa .sa-main .small { font-size: var(--fs-2); line-height: 1.5; color: var(--text-2); }
+/* Dica e ajuda são prosa: 13 px, como manda a escala (tokens.css). A
+   hierarquia sob o rótulo vem da cor, não de um degrau menor. */
+.sa .sa-main .small { font-size: var(--fs-3); line-height: 1.5; color: var(--text-2); }
 .sa .sa-main .ui-sm { font-size: var(--fs-3); }
 .sa .sa-main .ui-t { font-size: var(--fs-3); }
 .sa .sa-main .ui-t td { padding: 9px 12px; }
@@ -194,7 +199,7 @@
   background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer;
 }
 .sa .sa-main button.sa-mode b { font-size: var(--fs-3); font-weight: 600; }
-.sa .sa-main button.sa-mode span { font-size: var(--fs-2); color: var(--text-2); }
+.sa .sa-main button.sa-mode span { font-size: var(--fs-3); color: var(--text-2); }
 .sa .sa-main button.sa-mode:hover { border-color: var(--border-strong); }
 .sa .sa-main button.sa-mode.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
 .sa .sa-main button.sa-mode.on b { color: var(--accent-text); }

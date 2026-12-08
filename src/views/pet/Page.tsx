@@ -4,7 +4,7 @@
  * Os dados são os mesmos do widget da status bar.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { formatTokensPt, formatUsdPt, isTaskActive } from "@/api";
+import { formatTokensPt, formatUsdPt, gbPt, isTaskActive } from "@/api";
 import { useApp } from "@/store";
 import { Mascot } from "./Mascot";
 import { HEAVY_CPU, HEAVY_TOKENS, MOOD_LABEL, moodOf, nextExpiry, type PetMood, type PetSnapshot } from "./mood";
@@ -80,7 +80,7 @@ export default function PetPage() {
           </span>
         </Stat>
         {memTotal > 0 && (
-          <Stat label="Memória" value={`${(memUsed / 1024).toFixed(1)} / ${(memTotal / 1024).toFixed(1)} GB`}>
+          <Stat label="Memória" value={`${gbPt(memUsed)} / ${gbPt(memTotal)} GB`}>
             <span className="pet-meter" aria-hidden="true">
               <span style={{ width: `${memPct}%` }} />
             </span>

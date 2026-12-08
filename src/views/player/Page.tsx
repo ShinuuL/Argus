@@ -9,7 +9,7 @@ import { fileLabel, usePlayer, type Mode } from "./usePlayer";
 import "./player.css";
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
-  { id: "system", label: "Mídia do sistema", hint: "Controla o que estiver tocando no Windows" },
+  { id: "system", label: "Mídia do sistema", hint: "Controla o que estiver tocando no sistema" },
   { id: "local", label: "Arquivos locais", hint: "Toca os áudios de uma pasta do computador" },
 ];
 
@@ -141,8 +141,8 @@ export default function PlayerPage() {
 
       {system ? (
         <p className="ui-mut ui-sm pp-note">
-          A capa aparece quando o app que está tocando publica a imagem do álbum no Windows. Spotify, Groove e o
-          YouTube no Edge costumam publicar; alguns players não.
+          A capa aparece quando o app que está tocando publica a imagem do álbum para o sistema. Spotify e os
+          navegadores costumam publicar; alguns players não.
         </p>
       ) : (
         <div className="pp-pl">

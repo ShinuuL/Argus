@@ -170,6 +170,34 @@ fn framework_port(script: &str) -> Option<(u16, PortStyle)> {
     }
 }
 
+/// `server.port` do vite.config do projeto, lido como texto: o primeiro
+/// `port: N` depois de `server` (o `hmr.port` vem depois dele no bloco).
+fn vite_config_port(project: &Path) -> Option<u16> {
+    let texto = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs", "vite.config.cjs"]
+        .iter()
+        .find_map(|n| read(&project.join(n)))?;
+    porta_do_server(&texto)
+}
+
+fn porta_do_server(texto: &str) -> Option<u16> {
+    let depois = &texto[texto.find("server:").or_else(|| texto.find("server "))?..];
+    let mut i = 0;
+    while let Some(k) = depois[i..].find("port") {
+        let ini = i + k;
+        i = ini + 4;
+        // `port` solto (não `strictPort`, `export`), seguido de `:` e número.
+        if depois[..ini].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let Some(resto) = depois[i..].trim_start().strip_prefix(':') else { continue };
+        let digitos: String = resto.trim_start().chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(p) = digitos.parse() {
+            return Some(p);
+        }
+    }
+    None
+}
+
 /// Porta do `devUrl` (ou `devPath`) do `tauri.conf.json`.
 fn tauri_dev_port(conf: &Value) -> Option<u16> {
     let url = conf.pointer("/build/devUrl").or_else(|| conf.pointer("/build/devPath"))?.as_str()?;
@@ -220,7 +248,11 @@ fn detect_package_json(project: &Path, out: &mut Vec<DetectedCommand>) -> bool {
         let builder = is_tauri_build || low.contains("electron-builder") || low.contains("electron-forge make");
         let kind = if builder || matches!(name.as_str(), "build" | "dist") || name.starts_with("build:") || name.starts_with("dist:") {
             RunKind::Build
-        } else if is_tauri_dev || matches!(name.as_str(), "dev" | "start" | "serve" | "preview") {
+        } else if is_tauri_dev
+            || matches!(name.as_str(), "dev" | "start" | "serve" | "preview")
+            // Variantes como `dev:web` (o `dev` às vezes serve o build por outro servidor).
+            || ["dev:", "start:", "serve:"].iter().any(|p| name.starts_with(p))
+        {
             RunKind::Servidor
         } else {
             continue;
@@ -233,7 +265,11 @@ fn detect_package_json(project: &Path, out: &mut Vec<DetectedCommand>) -> bool {
             } else if let Some(p) = explicit_port(script) {
                 port = Some(p);
             } else if let Some((p, s)) = framework_port(script) {
-                port = Some(p);
+                // Vite com `server.port` no vite.config (projetos Tauri usam 1420):
+                // vale a do arquivo, senão a Prévia espera a 5173 e o conflito
+                // de porta passa despercebido.
+                let do_config = if p == 5173 { vite_config_port(project) } else { None };
+                port = Some(do_config.unwrap_or(p));
                 style = Some(s);
             }
         }
@@ -677,6 +713,27 @@ mod tests {
         }
         assert_eq!(package_manager(tempfile::tempdir().unwrap().path()), "npm");
         assert!(detect(tempfile::tempdir().unwrap().path()).is_empty());
+    }
+
+    #[test]
+    fn vite_com_porta_no_config() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "package.json", r#"{"scripts":{"dev":"vite"}}"#);
+        write(
+            d.path(),
+            "vite.config.ts",
+            "// 2. tauri expects a fixed port\nexport default defineConfig(async () => ({\n  server: {\n    strictPort: true,\n    port: 1420,\n    hmr: { port: 1421 },\n  },\n}));\n",
+        );
+        assert_eq!(by_id(&detect(d.path()), "npm:dev").port, Some(1420));
+        // Sem server.port, fica a padrão do Vite.
+        write(d.path(), "vite.config.ts", "export default { plugins: [] };\n");
+        assert_eq!(by_id(&detect(d.path()), "npm:dev").port, Some(5173));
+        // `dev:web` também é servidor (o `dev` pode servir o build por outro).
+        write(d.path(), "package.json", r#"{"scripts":{"dev":"vite build && wrangler pages dev dist --port 8788","dev:web":"vite"}}"#);
+        let v = detect(d.path());
+        assert_eq!((by_id(&v, "npm:dev").port, by_id(&v, "npm:dev:web").kind), (Some(8788), RunKind::Servidor));
+        assert_eq!(porta_do_server("server: { port: 3000 }"), Some(3000));
+        assert_eq!(porta_do_server("server: { strictPort: true }"), None);
     }
 
     #[test]

@@ -6,8 +6,12 @@
 //! projeto e diz se o `vite.config` já o liga.
 //!
 //! O Argus **não edita o `vite.config`** do usuário: o arquivo de configuração
-//! é código dele, com formatos demais para uma edição automática segura. A
-//! tela mostra as duas linhas a acrescentar.
+//! é código dele, com formatos demais para uma edição automática segura. Em
+//! vez disso grava, ao lado do plugin, uma configuração própria
+//! (`.argus/vite.argus.config.mjs`) que carrega a do projeto e acrescenta o
+//! plugin. Quando o Argus sobe o servidor de dev de um script `vite` simples,
+//! passa `--config` com ela ([`config_do_servidor`]). Quem prefere deixar fixo
+//! no projeto ainda pode colar as duas linhas no `vite.config`.
 //!
 //! A mesma aba mostra os **mockups** que um agente grava em `.argus/mockups/`
 //! (skill `estilos-ui`): HTML de arquivo único, exibido num `iframe` com
@@ -22,6 +26,12 @@ pub const PLUGIN: &str = include_str!("../assets/preview/argus-apontar.mjs");
 
 /// Onde o plugin fica no projeto, relativo à raiz.
 pub const DESTINO: &str = ".argus/argus-apontar.mjs";
+
+/// A configuração que liga o plugin sem tocar no `vite.config` do projeto.
+pub const CONFIG_ARGUS: &str = include_str!("../assets/preview/vite.argus.config.mjs");
+
+/// Onde ela fica no projeto, relativo à raiz.
+pub const DESTINO_CONFIG: &str = ".argus/vite.argus.config.mjs";
 
 /// Nomes de configuração do Vite, na ordem em que o próprio Vite procura.
 const CONFIGS: [&str; 6] = ["vite.config.js", "vite.config.mjs", "vite.config.ts", "vite.config.cjs", "vite.config.mts", "vite.config.cts"];
@@ -38,6 +48,16 @@ pub struct EstadoPlugin {
     pub ligado: bool,
     /// Linhas a acrescentar no `vite.config`.
     pub trecho: String,
+    /// Plugin e `.argus/vite.argus.config.mjs` desta versão estão no projeto:
+    /// o servidor que o Argus subir já vem com o Apontar.
+    pub automatico: bool,
+    /// O projeto tem um script de dev que roda o `vite` direto, e por isso
+    /// aceita a configuração do Argus (`tauri dev` e afins não aceitam).
+    pub vite_dev: bool,
+    /// Nomes desses scripts (ex.: `dev:web` quando o `dev` serve o build por
+    /// outro servidor). A Prévia sobe um deles quando o servidor no ar não é
+    /// o Vite em modo dev.
+    pub scripts_vite: Vec<String>,
 }
 
 /// Linhas que ligam o plugin, para a tela mostrar e copiar.
@@ -57,28 +77,88 @@ pub fn estado(project: &Path) -> EstadoPlugin {
         .as_ref()
         .and_then(|c| std::fs::read_to_string(c).ok())
         .is_some_and(|t| t.contains("argus-apontar"));
+    let atualizado = atual.as_deref() == Some(PLUGIN);
+    let config_ok = std::fs::read_to_string(project.join(DESTINO_CONFIG)).ok().as_deref() == Some(CONFIG_ARGUS);
     EstadoPlugin {
         instalado: atual.is_some(),
-        atualizado: atual.as_deref() == Some(PLUGIN),
+        atualizado,
+        automatico: atualizado && config_ok,
+        vite_dev: scripts_vite(project).next().is_some(),
+        scripts_vite: scripts_vite(project).collect(),
         config: config.and_then(|c| c.file_name().map(|n| n.to_string_lossy().into_owned())),
         ligado,
         trecho: trecho(),
     }
 }
 
-/// Grava (ou atualiza) o plugin em `.argus/` do projeto. Não toca em mais nada.
+/// Grava (ou atualiza) o plugin e a configuração do Argus em `.argus/` do
+/// projeto. Não toca em mais nada.
 pub fn instalar(project: &Path) -> std::io::Result<PathBuf> {
     if !project.is_dir() {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "pasta do projeto não encontrada"));
     }
-    let destino = project.join(DESTINO);
-    if std::fs::read_to_string(&destino).ok().as_deref() != Some(PLUGIN) {
-        if let Some(pai) = destino.parent() {
-            std::fs::create_dir_all(pai)?;
+    for (rel, conteudo) in [(DESTINO_CONFIG, CONFIG_ARGUS), (DESTINO, PLUGIN)] {
+        let destino = project.join(rel);
+        if std::fs::read_to_string(&destino).ok().as_deref() != Some(conteudo) {
+            if let Some(pai) = destino.parent() {
+                std::fs::create_dir_all(pai)?;
+            }
+            std::fs::write(&destino, conteudo)?;
         }
-        std::fs::write(&destino, PLUGIN)?;
     }
-    Ok(destino)
+    Ok(project.join(DESTINO))
+}
+
+/// O script roda o servidor de dev do Vite direto: `vite`, `vite dev`,
+/// `vite --host`. Fica de fora o que já escolhe outra configuração ou não é o
+/// servidor (`vite build`, `vite preview`, `tauri dev`).
+fn script_e_vite_dev(script: &str) -> bool {
+    let s = script.to_ascii_lowercase();
+    let tem_vite = s
+        .split(|c: char| c.is_whitespace() || c == '&' || c == ';' || c == '|')
+        .any(|x| x == "vite" || x.ends_with("/vite") || x.ends_with("\\vite"));
+    tem_vite && !s.contains("vite build") && !s.contains("vite preview") && !s.contains("--config") && !s.contains(" -c ")
+}
+
+/// Nomes dos scripts do `package.json` que rodam o servidor de dev do Vite.
+fn scripts_vite(project: &Path) -> impl Iterator<Item = String> {
+    let pkg = std::fs::read_to_string(project.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let nomes: Vec<String> = pkg
+        .as_ref()
+        .and_then(|p| p.get("scripts"))
+        .and_then(|s| s.as_object())
+        .map(|m| m.iter().filter(|(_, v)| v.as_str().is_some_and(script_e_vite_dev)).map(|(k, _)| k.clone()).collect())
+        .unwrap_or_default();
+    nomes.into_iter()
+}
+
+/// A configuração do Argus para o servidor de dev do script `script`, se ele
+/// roda o Vite direto e o plugin desta versão está no projeto. Quem sobe o
+/// servidor acrescenta `--config` com o caminho devolvido.
+pub fn config_do_servidor(project: &Path, script: &str) -> Option<&'static str> {
+    if !scripts_vite(project).any(|n| n == script) || !estado(project).automatico {
+        return None;
+    }
+    Some(DESTINO_CONFIG)
+}
+
+/// Só o cliente do plugin (a função `cliente`), sem a parte que roda no Vite.
+fn cliente_do_plugin() -> &'static str {
+    let i = PLUGIN.find("function cliente(versao)").expect("o plugin tem a função cliente");
+    &PLUGIN[i..]
+}
+
+/// O mockup com o cliente do Apontar no fim. É o mesmo cliente do plugin: o
+/// mockup roda num `iframe` com `srcdoc`, e o Argus põe o script direto, sem
+/// servidor nem plugin. Fora de um iframe o cliente não faz nada.
+pub fn mockup_apontavel(html: &str) -> String {
+    let script = format!("<script>({})(1);</script>", cliente_do_plugin().trim_end());
+    match html.to_ascii_lowercase().rfind("</body>") {
+        Some(i) => format!("{}{}{}", &html[..i], script, &html[i..]),
+        None => format!("{html}{script}"),
+    }
 }
 
 /// Pasta dos mockups no projeto, relativa à raiz.
@@ -173,6 +253,55 @@ mod tests {
         instalar(&d).unwrap();
         assert!(estado(&d).atualizado);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dev_que_serve_o_build_aponta_para_o_script_vite() {
+        let d = pasta("build-servido");
+        std::fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{"dev":"vite build && wrangler pages dev dist --port 8788","dev:web":"vite"}}"#,
+        )
+        .unwrap();
+        instalar(&d).unwrap();
+        // O `dev` não recebe --config (iria para o wrangler); o `dev:web` sim.
+        assert_eq!(config_do_servidor(&d, "dev"), None);
+        assert_eq!(config_do_servidor(&d, "dev:web"), Some(DESTINO_CONFIG));
+        assert_eq!(estado(&d).scripts_vite, ["dev:web"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn servidor_vite_recebe_a_configuracao_do_argus() {
+        let d = pasta("servidor");
+        std::fs::write(
+            d.join("package.json"),
+            r#"{"scripts":{"dev":"vite","build":"tsc && vite build","preview":"vite preview","tauri":"tauri dev","outro":"vite --config x.mjs"}}"#,
+        )
+        .unwrap();
+        // Sem o plugin no projeto, nada muda no comando.
+        assert_eq!(config_do_servidor(&d, "dev"), None);
+        assert!(estado(&d).vite_dev && !estado(&d).automatico);
+        assert_eq!(estado(&d).scripts_vite, ["dev"]);
+        instalar(&d).unwrap();
+        assert!(estado(&d).automatico);
+        assert_eq!(config_do_servidor(&d, "dev"), Some(DESTINO_CONFIG));
+        for outro in ["build", "preview", "tauri", "outro", "inexistente"] {
+            assert_eq!(config_do_servidor(&d, outro), None, "{outro}");
+        }
+        assert_eq!(std::fs::read_to_string(d.join(DESTINO_CONFIG)).unwrap(), CONFIG_ARGUS);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mockup_ganha_o_cliente_antes_do_fim_do_body() {
+        let html = mockup_apontavel("<html><body><p>a</p></BODY></html>");
+        let i = html.find("<script>(function cliente(versao)").unwrap();
+        assert!(i < html.find("</BODY>").unwrap());
+        assert!(html.contains("e.source !== window.parent"));
+        // O cliente não leva a parte do Vite (transform, sourcemap).
+        assert!(!html.contains("transformIndexHtml") && !html.contains("export default"));
+        assert!(mockup_apontavel("<p>sem body</p>").ends_with("(1);</script>"));
     }
 
     #[test]

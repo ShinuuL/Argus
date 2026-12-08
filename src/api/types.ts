@@ -1318,4 +1318,10 @@ export interface PreviewPlugin {
   ligado: boolean;
   /** Linhas a acrescentar no vite.config. */
   trecho: string;
+  /** Plugin e configuração do Argus desta versão estão em .argus/: o servidor sobe com o Apontar. */
+  automatico: boolean;
+  /** O projeto tem script de dev que roda o vite direto (aceita a configuração do Argus). */
+  vite_dev: boolean;
+  /** Nomes desses scripts; a Prévia sobe um deles quando o servidor no ar não é o Vite em modo dev. */
+  scripts_vite: string[];
 }

@@ -157,10 +157,11 @@ pub async fn preview_mockups(project: PathBuf) -> Result<Vec<argus_core::previa:
     blocking(move || Ok(argus_core::previa::mockups(&project))).await
 }
 
-/// Conteúdo de um mockup, para o `iframe` com `srcdoc` da Prévia.
+/// Conteúdo de um mockup, para o `iframe` com `srcdoc` da Prévia, já com o
+/// cliente do Apontar (o arquivo no disco fica como o agente gravou).
 #[tauri::command]
 pub async fn preview_mockup_read(project: PathBuf, name: String) -> Result<String, String> {
-    blocking(move || argus_core::previa::ler_mockup(&project, &name)).await
+    blocking(move || argus_core::previa::ler_mockup(&project, &name).map(|h| argus_core::previa::mockup_apontavel(&h))).await
 }
 
 /// Foto da janela do Argus, em PNG (base64), para o "Apontar na tela" mandar o

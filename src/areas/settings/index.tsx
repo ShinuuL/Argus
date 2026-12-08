@@ -4,7 +4,7 @@
  * Permissões como tabela de ações. Reaproveita as views antigas e as APIs existentes.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, errorMessage, formatIntPt, samePath, type AuditAnchor, type AutostartInfo, type Path } from "@/api";
+import { api, errorMessage, formatIntPt, NO_WINDOWS, plural, samePath, type AuditAnchor, type AutostartInfo, type Path } from "@/api";
 import { CODE_FONTS, THEMES, UI_SCALES, useApp, useTheme, useWorkbench, VIDRO_PADRAO } from "@/store";
 import { gravarConfig, useIlhaConfig, type Aparencia } from "@/ilha/config";
 import { Seg } from "@/ui/components";
@@ -294,6 +294,7 @@ function ThemePage() {
           </button>
         </div>
       </div>
+      <p className="sa-group-h">Tamanho e fonte</p>
       <div className="set-appear-rows">
         <div className="set-appear-row">
           <div>
@@ -367,7 +368,7 @@ function ContextPage() {
   return (
     <PageBody
       title="Contexto"
-      lead="Quando a conversa passa do limite, o Argus compacta antes do próximo turno: o agente segue com um resumo, e cada ferramenta deixa de reler o histórico inteiro. Também compacta quando a conversa ficou parada mais de 60 minutos com mais de 60 mil tokens: o cache já expirou e o próximo turno regravaria tudo. Vale para o Claude Code. “Nunca” desliga os dois."
+      lead="Quando a conversa passa do limite, o Argus a compacta antes do próximo turno e o agente segue com um resumo. Vale para o Claude Code."
     >
       {err && <div className="err" role="alert">{err}</div>}
       <div className="ui-card sa-card sa-group">
@@ -378,12 +379,19 @@ function ContextPage() {
               <input type="radio" name="autocompact" checked={limit === o.value} disabled={limit == null} onChange={() => choose(o.value)} />
               <span>
                 {o.label}
-                <span className="small"> — {o.hint}</span>
+                <span className="small">{o.hint}</span>
               </span>
             </label>
           ))}
-          {limit != null && !COMPACT_OPTIONS.some((o) => o.value === limit) && <span className="small">Atual: {limit} tokens</span>}
+          {limit != null && !COMPACT_OPTIONS.some((o) => o.value === limit) && <span className="small">Atual: {formatIntPt(limit)} tokens</span>}
         </div>
+      </div>
+      <div className="sa-note">
+        <p>
+          Com o resumo, cada ferramenta deixa de reler o histórico inteiro. O Argus também compacta a conversa parada há
+          mais de 60 minutos com mais de 60 mil tokens: o cache já expirou e o próximo turno regravaria tudo.
+          “Nunca” desliga os dois gatilhos.
+        </p>
       </div>
     </PageBody>
   );
@@ -409,7 +417,7 @@ function BackgroundPage() {
   return (
     <PageBody
       title="Segundo plano"
-      lead="Subagente, servidor, rotina, build e sincronização ficam consultáveis por um tempo depois de terminarem. O que ainda está rodando nunca é apagado, por mais velho que seja — só o que já acabou sai. A limpeza roda ao abrir o Argus."
+      lead="Subagentes, servidores, rotinas, builds e sincronizações ficam consultáveis por um tempo depois de terminar. O que ainda está rodando nunca é apagado; a limpeza roda ao abrir o Argus."
     >
       {err && <div className="err" role="alert">{err}</div>}
       <div className="ui-card sa-card sa-group">
@@ -420,11 +428,11 @@ function BackgroundPage() {
               <input type="radio" name="bghistory" checked={dias === o.value} disabled={dias == null} onChange={() => choose(o.value)} />
               <span>
                 {o.label}
-                <span className="small"> — {o.hint}</span>
+                <span className="small">{o.hint}</span>
               </span>
             </label>
           ))}
-          {dias != null && !BG_HISTORY_OPTIONS.some((o) => o.value === dias) && <span className="small">Atual: {dias} dia(s)</span>}
+          {dias != null && !BG_HISTORY_OPTIONS.some((o) => o.value === dias) && <span className="small">Atual: {plural(dias, "dia", "dias")}</span>}
         </div>
       </div>
     </PageBody>
@@ -453,7 +461,7 @@ function AuditPage() {
   return (
     <PageBody
       title="Auditoria"
-      lead="A trilha guarda as ações do Argus, dos agentes e do celular. Com um prazo, o que passou dele sai da trilha ao abrir o Argus, mas antes é gravado num arquivo JSONL na pasta auditoria, ao lado do banco. A verificação da cadeia continua valendo: ela recomeça do primeiro evento que ficou, e o arquivo termina no hash por onde ela recomeça."
+      lead="A trilha guarda as ações do Argus, dos agentes e do celular. Com um prazo, o que passar dele sai da trilha ao abrir o Argus, guardado antes num arquivo."
     >
       {err && <div className="err" role="alert">{err}</div>}
       <div className="ui-card sa-card sa-group">
@@ -464,15 +472,19 @@ function AuditPage() {
               <input type="radio" name="auditretention" checked={dias === o.value} disabled={dias == null} onChange={() => choose(o.value)} />
               <span>
                 {o.label}
-                <span className="small"> — {o.hint}</span>
+                <span className="small">{o.hint}</span>
               </span>
             </label>
           ))}
-          {dias != null && !AUDIT_RETENTION_OPTIONS.some((o) => o.value === dias) && <span className="small">Atual: {dias} dia(s)</span>}
+          {dias != null && !AUDIT_RETENTION_OPTIONS.some((o) => o.value === dias) && <span className="small">Atual: {plural(dias, "dia", "dias")}</span>}
         </div>
+        <p className="small">
+          O arquivo é um JSONL na pasta auditoria, ao lado do banco. A verificação da cadeia continua valendo: ela
+          recomeça no primeiro evento que ficou, e o arquivo termina no hash desse ponto.
+        </p>
         {ancora && (
           <p className="small">
-            Já saíram {formatIntPt(ancora.removed)} eventos por retenção. A trilha recomeça no evento {formatIntPt(ancora.seq)}; o último arquivo é {ancora.archive}.
+            Já saíram {plural(ancora.removed, "evento", "eventos")} por retenção. A trilha recomeça no evento {formatIntPt(ancora.seq)}; o último arquivo é {ancora.archive}.
           </p>
         )}
       </div>
@@ -482,7 +494,7 @@ function AuditPage() {
 
 const POLISH_OPTIONS: { value: PolishMode; label: string; hint: string }[] = [
   { value: "off", label: "Desligado", hint: "O botão de melhorar pedido e o Ctrl+I somem da caixa." },
-  { value: "button", label: "Só no botão de melhorar pedido (ou Ctrl+I)", hint: "Padrão: você decide quando vale a reescrita." },
+  { value: "button", label: "Só no botão (padrão)", hint: "Você decide quando vale a reescrita: o botão da caixa ou o Ctrl+I." },
   {
     value: "auto",
     label: "Em todo envio",
@@ -504,7 +516,7 @@ function PolishPage() {
   return (
     <PageBody
       title="Melhorar pedido"
-      lead="Reescreve o rascunho da caixa antes de ele ir ao agente: objetivo, o que muda, onde, o que não mexer e como saber que ficou pronto. O que estiver ambíguo vira uma lista “Em aberto” em vez de palpite. O texto volta para a caixa — nada é enviado sem você ver, e o Desfazer devolve o original."
+      lead="Reescreve o rascunho antes de ele ir ao agente: objetivo, o que muda, onde, o que não mexer e como saber que ficou pronto. O que estiver ambíguo vira uma lista “Em aberto”. O texto volta para a caixa, nada é enviado sem você ver, e o Desfazer devolve o original."
     >
       {err && <div className="err" role="alert">{err}</div>}
       <div className="ui-card sa-card sa-group">
@@ -515,7 +527,7 @@ function PolishPage() {
               <input type="radio" name="polish" checked={mode === o.value} disabled={mode == null} onChange={() => choose(o.value)} />
               <span>
                 {o.label}
-                <span className="small"> — {o.hint}</span>
+                <span className="small">{o.hint}</span>
               </span>
             </label>
           ))}
@@ -555,16 +567,16 @@ function StartupPage() {
   return (
     <PageBody
       title="Inicialização"
-      lead="As rotinas só rodam com o Argus aberto. Para não depender de lembrar de abri-lo, ele pode iniciar junto com o Windows, minimizado."
+      lead="As rotinas só rodam com o Argus aberto. Para não depender de lembrar de abri-lo, ele pode iniciar minimizado junto com o sistema."
     >
       {err && <div className="err" role="alert">{err}</div>}
       <div className="ui-card sa-card sa-init">
         <label className="sa-check">
           <input type="checkbox" checked={info?.enabled ?? false} disabled={!info?.available || busy} onChange={(e) => toggle(e.target.checked)} />
-          Iniciar com o Windows
+          Iniciar com o sistema
         </label>
         {info && !info.available && info.reason && <p className="ui-sm ui-mut">{info.reason}</p>}
-        <p className="ui-sm ui-mut sa-lead">Vale só para o seu usuário do Windows e não pede permissão de administrador.</p>
+        {NO_WINDOWS && <p className="ui-sm ui-mut sa-lead">Vale só para o seu usuário do Windows e não pede permissão de administrador.</p>}
       </div>
     </PageBody>
   );
@@ -785,7 +797,7 @@ export default function SettingsArea() {
             </PageBody>
           )}
           {page === "player" && (
-            <PageBody title="Player" lead="Controle a música sem sair do Argus: a mídia do Windows ou uma pasta de arquivos.">
+            <PageBody title="Player" lead="Controle a música sem sair do Argus: a mídia do sistema ou uma pasta de arquivos.">
               <PlayerPage />
             </PageBody>
           )}

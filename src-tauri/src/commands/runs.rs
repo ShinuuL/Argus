@@ -637,6 +637,19 @@ pub async fn runs_prepare(ctx: State<'_, AppCtx>, project: PathBuf, command_id: 
         port = Some(chosen);
         notice = msg.or(notice);
     }
+    // Apontar na Prévia: com o plugin no projeto, o servidor do Vite sobe com
+    // a configuração do Argus, que carrega a do projeto e liga o plugin. O
+    // vite.config do usuário fica intocado.
+    if let (RunKind::Servidor, "package.json", Some(script)) = (cmd.kind, cmd.source.as_str(), cmd.args.get(1)) {
+        let (p, s) = (project.clone(), script.clone());
+        if let Some(config) = blocking(move || Ok(argus_core::previa::config_do_servidor(&p, &s))).await? {
+            if cmd.program == "npm" && !args.iter().any(|a| a == "--") {
+                args.push("--".into());
+            }
+            args.push("--config".into());
+            args.push(config.into());
+        }
+    }
     if cmd.kind == RunKind::Servidor {
         if let Some(db) = ctx.orch.db() {
             let _ = db.set_setting(&setting_key(&project), Some(&cmd.id));
