@@ -58,6 +58,10 @@ pub struct EstadoPlugin {
     /// outro servidor). A Prévia sobe um deles quando o servidor no ar não é
     /// o Vite em modo dev.
     pub scripts_vite: Vec<String>,
+    /// Portas locais para onde o `server.proxy` do vite.config repassa (ex.:
+    /// `/api` → 8788 do wrangler). A Prévia sobe o servidor delas junto com o
+    /// Vite, senão o app abre e as chamadas dão 502.
+    pub portas_proxy: Vec<u16>,
 }
 
 /// Linhas que ligam o plugin, para a tela mostrar e copiar.
@@ -85,6 +89,7 @@ pub fn estado(project: &Path) -> EstadoPlugin {
         automatico: atualizado && config_ok,
         vite_dev: scripts_vite(project).next().is_some(),
         scripts_vite: scripts_vite(project).collect(),
+        portas_proxy: config_de(project).and_then(|c| std::fs::read_to_string(c).ok()).map(|t| portas_do_proxy(&t)).unwrap_or_default(),
         config: config.and_then(|c| c.file_name().map(|n| n.to_string_lossy().into_owned())),
         ligado,
         trecho: trecho(),
@@ -118,6 +123,32 @@ fn script_e_vite_dev(script: &str) -> bool {
         .split(|c: char| c.is_whitespace() || c == '&' || c == ';' || c == '|')
         .any(|x| x == "vite" || x.ends_with("/vite") || x.ends_with("\\vite"));
     tem_vite && !s.contains("vite build") && !s.contains("vite preview") && !s.contains("--config") && !s.contains(" -c ")
+}
+
+/// Portas de `localhost`/`127.0.0.1` citadas depois de `proxy` no vite.config,
+/// lido como texto, sem repetição e na ordem em que aparecem.
+fn portas_do_proxy(texto: &str) -> Vec<u16> {
+    let Some(i) = texto.find("proxy") else { return Vec::new() };
+    let resto = &texto[i..];
+    let mut out = Vec::new();
+    for host in ["localhost:", "127.0.0.1:", "[::1]:"] {
+        let mut j = 0;
+        while let Some(k) = resto[j..].find(host) {
+            j += k + host.len();
+            let d: String = resto[j..].chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(p) = d.parse::<u16>() {
+                out.push((j, p));
+            }
+        }
+    }
+    out.sort_by_key(|(pos, _)| *pos);
+    let mut portas: Vec<u16> = Vec::new();
+    for (_, p) in out {
+        if !portas.contains(&p) {
+            portas.push(p);
+        }
+    }
+    portas
 }
 
 /// Nomes dos scripts do `package.json` que rodam o servidor de dev do Vite.
@@ -268,6 +299,13 @@ mod tests {
         assert_eq!(config_do_servidor(&d, "dev"), None);
         assert_eq!(config_do_servidor(&d, "dev:web"), Some(DESTINO_CONFIG));
         assert_eq!(estado(&d).scripts_vite, ["dev:web"]);
+        std::fs::write(
+            d.join("vite.config.ts"),
+            "export default defineConfig({\n  server: { proxy: { \"/api\": \"http://127.0.0.1:8788\", \"/ws\": { target: \"ws://localhost:9000\" } } },\n});\n",
+        )
+        .unwrap();
+        assert_eq!(estado(&d).portas_proxy, [8788, 9000]);
+        assert!(portas_do_proxy("export default { server: { port: 5173 } }").is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

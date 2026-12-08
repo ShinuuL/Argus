@@ -603,8 +603,11 @@ pub async fn runs_prepare(ctx: State<'_, AppCtx>, project: PathBuf, command_id: 
                 if let Some(b) = g.runs.iter().filter(in_project).find(|r| r.kind == RunKind::Build) {
                     return Err(format!("Há um build de {name} em andamento ({}). Espere terminar para iniciar o servidor.", b.label));
                 }
+                // Outro servidor do projeto no ar fica: há projetos com dois
+                // (o Vite com recarga repassando /api para o wrangler, por exemplo).
+                // O mesmo comando duas vezes já foi barrado acima.
                 if let Some(s) = g.runs.iter().filter(in_project).find(|r| r.kind == RunKind::Servidor) {
-                    return Err(format!("O servidor de {name} já está rodando ({}).", s.label));
+                    notice = Some(format!("{} segue no ar; os dois servidores de {name} ficam rodando.", s.label));
                 }
             }
             RunKind::Build => {

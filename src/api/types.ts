@@ -1324,4 +1324,6 @@ export interface PreviewPlugin {
   vite_dev: boolean;
   /** Nomes desses scripts; a Prévia sobe um deles quando o servidor no ar não é o Vite em modo dev. */
   scripts_vite: string[];
+  /** Portas locais para onde o proxy do vite.config repassa (a Prévia sobe o servidor delas junto). */
+  portas_proxy: number[];
 }

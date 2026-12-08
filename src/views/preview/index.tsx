@@ -22,7 +22,7 @@ import { recortar, type Apontado } from "@/views/chat/apontar";
 import { entregarApontado } from "@/views/chat/apontarBus";
 import { chatKey, draftIdFor, type ChatKey } from "@/views/chat/store";
 import { Icon } from "@/shell/icons";
-import { ensureRunsSync, preferredServer, serverOf, startCommand, useRuns } from "@/views/builds/runs";
+import { commandsOf, ensureRunsSync, flash, isActive, preferredServer, serverOf, startCommand, useRuns } from "@/views/builds/runs";
 import "./preview.css";
 
 /** Ação curta com erro mostrado no próprio painel (não no aviso global). */
@@ -368,7 +368,43 @@ function horaPt(ms: number): string {
 
 function AppPreview({ project, destino }: { project: Path | null; destino: ChatKey | null }) {
   useEffect(ensureRunsSync, []);
-  const run = useRuns((s) => (project ? serverOf(s.runs, project) : undefined));
+  // Scripts que rodam o Vite em modo dev (os que aceitam o Apontar).
+  const [scriptsVite, setScriptsVite] = useState<string[]>([]);
+  // Portas para onde o proxy do Vite repassa (ex.: /api → wrangler na 8788).
+  const [portasProxy, setPortasProxy] = useState<number[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    setScriptsVite([]);
+    setPortasProxy([]);
+    if (project)
+      void api.previewPluginStatus(project).then(
+        (st) => {
+          if (!vivo) return;
+          setScriptsVite(st.scripts_vite);
+          setPortasProxy(st.portas_proxy);
+        },
+        () => undefined,
+      );
+    return () => {
+      vivo = false;
+    };
+  }, [project]);
+  // Com dois servidores no ar (wrangler + Vite com recarga repassando /api),
+  // vale o do Vite, que aceita o Apontar; senão, o mais novo.
+  const run = useRuns((s) => {
+    if (!project) return undefined;
+    const doVite = (r: (typeof s.runs)[number]) => {
+      const id = r.command_id ?? "";
+      return scriptsVite.includes(id.slice(id.indexOf(":") + 1));
+    };
+    let melhor: (typeof s.runs)[number] | undefined;
+    for (const r of s.runs) {
+      if (r.kind !== "servidor" || !isActive(r) || !samePath(r.project, project)) continue;
+      const ganha = !melhor || (doVite(r) !== doVite(melhor) ? doVite(r) : r.started_at > melhor.started_at);
+      if (ganha) melhor = r;
+    }
+    return melhor;
+  });
   const cmd = useRuns((s) => (project ? preferredServer(s, project) : undefined));
   // Último servidor do projeto que morreu sozinho: sem isto a Prévia voltava
   // ao "Iniciar" calada quando o servidor de dev falhava ao subir.
@@ -394,10 +430,30 @@ function AppPreview({ project, destino }: { project: Path | null; destino: ChatK
     );
   }
 
+  // Antes de subir um script Vite, sobe o servidor de cada porta do proxy que
+  // não está no ar (o comando detectado com aquela porta). Sem isto o app abre
+  // e as chamadas a /api dão 502. Falha num deles não impede o Vite.
+  const subirComProxy = async (commandId: string) => {
+    const script = commandId.slice(commandId.indexOf(":") + 1);
+    if (scriptsVite.includes(script)) {
+      const st = useRuns.getState();
+      for (const porta of portasProxy) {
+        const noAr = st.runs.some((r) => r.kind === "servidor" && isActive(r) && samePath(r.project, project) && r.port === porta);
+        const dono = commandsOf(st.commands, project).find((c) => c.kind === "servidor" && c.port === porta && c.id !== commandId);
+        if (noAr || !dono) continue;
+        try {
+          await startCommand(project, dono.id);
+        } catch (e) {
+          flash(`A API na porta ${porta} não subiu: ${errorMessage(e)}`, "err");
+        }
+      }
+    }
+    await startCommand(project, commandId);
+  };
   const start = () => {
     if (!cmd) return;
     setBusy(true);
-    void act(() => startCommand(project, cmd.id), setError).finally(() => setBusy(false));
+    void act(() => subirComProxy(cmd.id), setError).finally(() => setBusy(false));
   };
   const stop = () => {
     if (!run) return;
@@ -417,18 +473,17 @@ function AppPreview({ project, destino }: { project: Path | null; destino: ChatK
     const id = run?.command_id ?? cmd?.id;
     if (!run || !id) throw new Error("Não sei qual comando subiu este servidor; pare e inicie pelo painel Servidores.");
     await pararEsperar();
-    await startCommand(project, id);
+    await subirComProxy(id);
   };
   // O id do comando é `<gerenciador>:<script>` (ex.: `npm:dev`).
   const idAtual = run?.command_id ?? null;
   const scriptAtual = idAtual?.includes(":") ? idAtual.slice(idAtual.indexOf(":") + 1) : null;
   // O servidor no ar não é o Vite em modo dev (ex.: `dev` serve o build pelo
-  // wrangler): para e sobe o script que é, já com o Apontar.
+  // wrangler): sobe o script que é, já com o Apontar, ao lado dele. O atual
+  // continua no ar porque o Vite pode depender dele (proxy de /api).
   const trocar = async (script: string) => {
     const pm = idAtual?.includes(":") ? idAtual.slice(0, idAtual.indexOf(":")) : "npm";
-    await pararEsperar();
-    // O painel do Apontar some quando o servidor para: o erro fica nesta tela.
-    await act(() => startCommand(project, `${pm}:${script}`), setError);
+    await act(() => subirComProxy(`${pm}:${script}`), setError);
   };
 
   // Servidor no ar com endereço: o `iframe` é o próprio app do usuário.
@@ -777,12 +832,13 @@ function PluginSetup({
           <b>Apontar elementos do seu app</b>
           <span>
             Este servidor (<code>{scriptAtual}</code>) não é o Vite em modo dev, e o Apontar só funciona nele. O Argus grava o
-            plugin em <code>.argus/</code> e sobe o script <code>{outro}</code> no lugar.
+            plugin em <code>.argus/</code> e sobe o script <code>{outro}</code> ao lado; <code>{scriptAtual}</code> continua no ar
+            (a API, por exemplo).
           </span>
         </div>
         <div className="pv-actions">
           <button type="button" className="ui-btn sm" disabled={ligando} onClick={() => void ligarNoOutro(outro)}>
-            <Icon name="crosshair" size={14} /> {ligando ? "Trocando o servidor…" : `Ligar o Apontar com ${outro}`}
+            <Icon name="crosshair" size={14} /> {ligando ? `Subindo ${outro}…` : `Ligar o Apontar com ${outro}`}
           </button>
         </div>
         {erro && <p className="err small">{erro}</p>}
