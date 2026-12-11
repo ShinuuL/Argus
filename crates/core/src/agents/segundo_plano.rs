@@ -37,7 +37,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// Ciclo de vida do turno principal: o que o usuário pediu, uma vez.
+/// No JSON (a tela) sai o mesmo texto do `as_str` (o do banco).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TurnState {
     Queued,
     Starting,
@@ -75,7 +77,9 @@ impl TurnState {
 }
 
 /// Ciclo de vida de um trabalho em segundo plano (subagente, comando, servidor).
+/// No JSON (a tela) sai o mesmo texto do `as_str` (o do banco).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BackgroundTaskState {
     Created,
     Starting,
@@ -167,7 +171,9 @@ impl BackgroundTaskState {
 ///
 /// Ele não morre porque um turno acabou: só por decisão do Argus, por
 /// encerramento confirmado pela CLI ou por falha real do processo.
+/// No JSON (a tela) sai o mesmo texto do `as_str` (o do banco).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SessionHostState {
     Starting,
     Ready,
@@ -207,12 +213,19 @@ impl SessionHostState {
 /// não se atribui a ele um processo por parecença de nome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origem {
+    #[serde(rename = "argus")]
     Argus,
+    #[serde(rename = "agent")]
     Agente,
+    #[serde(rename = "autowork")]
     Autowork,
+    #[serde(rename = "schedule")]
     Rotina,
+    #[serde(rename = "remote")]
     Remoto,
+    #[serde(rename = "mobile")]
     Celular,
+    #[serde(rename = "external")]
     Externo,
 }
 
@@ -245,12 +258,19 @@ impl Origem {
 /// Que tipo de trabalho é. Nem todo PID é tarefa de agente.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tipo {
+    #[serde(rename = "agent_turn")]
     Turno,
+    #[serde(rename = "subagent")]
     Subagente,
+    #[serde(rename = "shell")]
     Shell,
+    #[serde(rename = "server")]
     Servidor,
+    #[serde(rename = "schedule")]
     Rotina,
+    #[serde(rename = "sync")]
     Sincronia,
+    #[serde(rename = "other")]
     Outro,
 }
 
@@ -940,6 +960,35 @@ impl Painel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tela compara com os textos do `as_str` (`ESTADO[t.status]`): com o
+    /// nome da variante no JSON ("Succeeded", "Turno"), a área Segundo plano
+    /// quebrava ao listar qualquer tarefa.
+    #[test]
+    fn json_usa_o_mesmo_texto_do_as_str() {
+        fn j<T: Serialize>(v: T) -> String {
+            serde_json::to_value(v).unwrap().as_str().unwrap().to_string()
+        }
+        use BackgroundTaskState as B;
+        for s in [B::Created, B::Starting, B::Running, B::WaitingPermission, B::WaitingChildProcess, B::CompletionNotified, B::Succeeded, B::Failed, B::CancelRequested, B::Cancelled, B::Interrupted, B::Unknown] {
+            assert_eq!(j(s), s.as_str());
+            assert_eq!(serde_json::from_value::<B>(serde_json::json!(s.as_str())).unwrap(), s);
+        }
+        use TurnState as T;
+        for s in [T::Queued, T::Starting, T::Running, T::WaitingPermission, T::Completed, T::Failed, T::CancelRequested, T::Cancelled, T::Interrupted, T::Unknown] {
+            assert_eq!(j(s), s.as_str());
+        }
+        use SessionHostState as H;
+        for s in [H::Starting, H::Ready, H::Busy, H::Idle, H::Stopping, H::Stopped, H::Crashed, H::Unknown] {
+            assert_eq!(j(s), s.as_str());
+        }
+        for o in [Origem::Argus, Origem::Agente, Origem::Autowork, Origem::Rotina, Origem::Remoto, Origem::Celular, Origem::Externo] {
+            assert_eq!(j(o), o.as_str());
+        }
+        for t in [Tipo::Turno, Tipo::Subagente, Tipo::Shell, Tipo::Servidor, Tipo::Rotina, Tipo::Sincronia, Tipo::Outro] {
+            assert_eq!(j(t), t.as_str());
+        }
+    }
 
     const T: u64 = 1_700_000_000;
 

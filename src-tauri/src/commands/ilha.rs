@@ -8,6 +8,7 @@
 //! A ilha não rouba foco: nasce sem foco e nunca chama `set_focus`. Para abrir
 //! uma conversa ou uma tela, ela pede ao Rust, que traz a janela principal à
 //! frente e avisa o frontend dela pelo evento `ilha-nav`.
+use std::sync::atomic::{AtomicU64, Ordering};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 use argus_core::agents::orchestrator::TaskId;
@@ -94,9 +95,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
-        .visible(true)
+        // Nasce escondida para o tipo da janela valer antes de ela ser mapeada.
+        .visible(false)
         .position(x, y)
         .build()?;
+    marcar_utilitaria(&janela);
+    sem_aceleracao(&janela);
+    janela.show()?;
     let _ = janela.set_ignore_cursor_events(false);
 
     // Sem isto, fechar a janela principal deixaria a ilha viva e o app aberto.
@@ -110,6 +115,67 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     }
     Ok(())
 }
+
+/// No KDE, `skip_taskbar` tira a ilha da barra de tarefas, mas o Alt+Tab lista
+/// toda janela comum. Como utilitária (`_NET_WM_WINDOW_TYPE_UTILITY`) ela sai
+/// do Alt+Tab e do pager. O tipo só vale se for definido antes do mapeamento.
+#[cfg(target_os = "linux")]
+fn marcar_utilitaria(janela: &tauri::WebviewWindow) {
+    use gtk::prelude::GtkWindowExt;
+    match janela.gtk_window() {
+        Ok(w) => {
+            w.set_type_hint(gtk::gdk::WindowTypeHint::Utility);
+            w.set_skip_taskbar_hint(true);
+            w.set_skip_pager_hint(true);
+        }
+        Err(e) => eprintln!("ilha: janela GTK indisponível: {e}"),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn marcar_utilitaria(_janela: &tauri::WebviewWindow) {}
+
+/// Pinta a ilha por software, numa camada só. Com a composição acelerada do
+/// WebKitGTK na janela transparente, a camada do fundo e da borda deixava de
+/// ser atualizada enquanto a do texto seguia: a ilha aparecia só com capa e
+/// títulos soltos sobre o app de trás (prints de 10/12/2026), e redesenhar a
+/// janela (`repintar_gtk`, opacidade no CSS) não alcançava essa camada. A
+/// janela é pequena; o custo de pintar sem GPU é desprezível.
+#[cfg(target_os = "linux")]
+fn sem_aceleracao(janela: &tauri::WebviewWindow) {
+    let r = janela.with_webview(|wv| {
+        use gtk::glib::{self, gobject_ffi::GObject, prelude::*, translate::from_glib_none};
+        // `settings` não é legível como propriedade GObject; a função C já
+        // está na libwebkit2gtk que o Tauri liga (sem dependência nova).
+        extern "C" {
+            fn webkit_web_view_get_settings(web_view: *mut GObject) -> *mut GObject;
+        }
+        let webview: glib::Object = wv.inner().upcast();
+        // SAFETY: `webview` é um WebKitWebView vivo (vem do Tauri) e a função
+        // devolve uma referência emprestada, que `from_glib_none` passa a reter.
+        let ptr = unsafe { webkit_web_view_get_settings(webview.as_ptr()) };
+        if ptr.is_null() {
+            eprintln!("ilha: WebKit sem configurações");
+            return;
+        }
+        let settings: glib::Object = unsafe { from_glib_none(ptr) };
+        const PROP: &str = "hardware-acceleration-policy";
+        let valor = settings
+            .find_property(PROP)
+            .and_then(|spec| glib::EnumClass::with_type(spec.value_type()))
+            .and_then(|classe| classe.to_value_by_nick("never"));
+        match valor {
+            Some(v) => settings.set_property_from_value(PROP, &v),
+            None => eprintln!("ilha: WebKit sem a opção {PROP}"),
+        }
+    });
+    if let Err(e) = r {
+        eprintln!("ilha: não deu para desligar a aceleração: {e}");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sem_aceleracao(_janela: &tauri::WebviewWindow) {}
 
 fn para_monitor(m: &tauri::Monitor) -> IlhaMonitor {
     IlhaMonitor {
@@ -155,6 +221,42 @@ pub fn ilha_geometria(app: AppHandle) -> Result<IlhaGeometria, String> {
     Ok(IlhaGeometria { x: pos.x, y: pos.y, largura: tam.width, altura: tam.height })
 }
 
+/// Se o ponteiro do sistema está sobre a ilha. O `mouseleave` do WebView se
+/// perde quando a janela muda de tamanho ou de lugar debaixo do ponteiro, e a
+/// ilha ficava aberta para sempre; a ilha confere por aqui enquanto aberta.
+#[tauri::command]
+pub fn ilha_cursor_dentro(app: AppHandle) -> Result<bool, String> {
+    let Some(ilha) = app.get_webview_window(ILHA) else {
+        return Err("A ilha não está aberta.".into());
+    };
+    // No Wayland nativo as posições voltam zeradas ou erradas; com erro, a ilha
+    // fica só com o `mouseleave` e não recolhe com o mouse em cima.
+    if crate::WAYLAND_NATIVO.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Posição do ponteiro indisponível no Wayland nativo.".into());
+    }
+    let c = app.cursor_position().map_err(|e| e.to_string())?;
+    let pos = ilha.outer_position().map_err(|e| e.to_string())?;
+    let tam = ilha.outer_size().map_err(|e| e.to_string())?;
+    Ok(dentro(c.x, c.y, pos.x, pos.y, tam.width, tam.height))
+}
+
+fn dentro(cx: f64, cy: f64, x: i32, y: i32, largura: u32, altura: u32) -> bool {
+    cx >= x as f64 && cy >= y as f64 && cx < x as f64 + largura as f64 && cy < y as f64 + altura as f64
+}
+
+#[cfg(test)]
+mod testes {
+    use super::dentro;
+
+    #[test]
+    fn ponteiro_dentro_e_fora_da_ilha() {
+        assert!(dentro(710.0, 50.0, 700, 44, 520, 58));
+        assert!(!dentro(699.0, 50.0, 700, 44, 520, 58));
+        assert!(!dentro(1220.0, 50.0, 700, 44, 520, 58));
+        assert!(!dentro(710.0, 102.0, 700, 44, 520, 58));
+    }
+}
+
 /// Foco das duas janelas. O som de aviso só toca quando as duas estão sem foco.
 #[tauri::command]
 pub fn ilha_focus(app: AppHandle) -> IlhaFocus {
@@ -197,14 +299,57 @@ pub fn ilha_aplicar_geometria(app: AppHandle, x: i32, y: i32, largura: u32, altu
     let Some(ilha) = app.get_webview_window(ILHA) else {
         return Err("A ilha não está aberta.".into());
     };
+    let geracao = GERACAO.fetch_add(1, Ordering::SeqCst) + 1;
     ilha.set_size(tauri::PhysicalSize::new(largura.max(1), altura.max(1))).map_err(|e| e.to_string())?;
     ilha.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    repintar_gtk(&ilha);
     // O gerenciador de janelas (KWin no X11) pode receber a posição antes do
     // tamanho novo e empurrar a janela para caber na tela com a largura
-    // antiga. Reaplica quando o tamanho já assentou.
+    // antiga. Reaplica quando o tamanho já assentou, se nada mais moveu a
+    // ilha nesse meio tempo (um arrasto não pode levar um puxão para trás).
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(120));
-        let _ = ilha.set_position(PhysicalPosition::new(x, y));
+        if GERACAO.load(Ordering::SeqCst) == geracao {
+            let _ = ilha.set_position(PhysicalPosition::new(x, y));
+        }
+        repintar_gtk(&ilha);
+        std::thread::sleep(std::time::Duration::from_millis(280));
+        repintar_gtk(&ilha);
     });
     Ok(())
+}
+
+/// Invalida a janela GTK inteira (moldura e WebView). No WebKitGTK com janela
+/// transparente, a área que a ilha ganha ao crescer ficava sem pintar — só o
+/// que se atualizava sozinho aparecia (barra e tempo da mídia, ou a borda
+/// direita dos cartões) — e a troca de opacidade no CSS nem sempre bastava.
+#[cfg(target_os = "linux")]
+fn repintar_gtk(janela: &tauri::WebviewWindow) {
+    let j = janela.clone();
+    let _ = janela.run_on_main_thread(move || {
+        use gtk::prelude::WidgetExt;
+        if let Ok(w) = j.gtk_window() {
+            w.queue_draw();
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn repintar_gtk(_janela: &tauri::WebviewWindow) {}
+
+/// Conta as mudanças de geometria pedidas, para a reaplicação atrasada de
+/// `ilha_aplicar_geometria` não desfazer um movimento mais novo.
+static GERACAO: AtomicU64 = AtomicU64::new(0);
+
+/// Move a ilha durante o arrasto, em pixels físicos, sem mexer no tamanho.
+/// O arrasto é feito pela própria ilha, não pelo gerenciador de janelas: no
+/// KWin, arrastar pela moldura do sistema até a borda da tela liga o encaixe
+/// lateral (o retângulo cinza de meia tela) e solta a janela fora do lugar.
+#[tauri::command]
+pub fn ilha_mover(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
+    let Some(ilha) = app.get_webview_window(ILHA) else {
+        return Err("A ilha não está aberta.".into());
+    };
+    GERACAO.fetch_add(1, Ordering::SeqCst);
+    ilha.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())
 }

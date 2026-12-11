@@ -8,3 +8,6 @@ target/
 # Artefatos temporários de validação (logs, prints e scripts descartáveis)
 /.playwright-mcp/
 /.tmp-anexos/
+
+# Saída da caracterização (o esperado fica versionado)
+/testes/*/atual.txt

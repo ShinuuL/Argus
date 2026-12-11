@@ -114,7 +114,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
 const ALL = GROUPS.flatMap((g) => g.items);
 
 /** Seção antiga do store (openSettings) → página nova. */
-const FROM_SECTION: Record<string, Page> = { theme: "aparencia", agents: "permissoes", providers: "provedores", imagens: "imagens", updates: "updates", project: "permissoes" };
+const FROM_SECTION: Record<string, Page> = { theme: "aparencia", agents: "permissoes", providers: "provedores", imagens: "imagens", updates: "updates", project: "permissoes", subagentes: "subagentes", mcp: "mcp" };
 
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 

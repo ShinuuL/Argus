@@ -584,3 +584,20 @@ button.tl-diff-no:hover, button.tl-diff-no:focus-visible { opacity: 1; color: va
 .cv-step.completed .ic { color: var(--ok); }
 .cv-step.in_progress > span { font-weight: 600; }
 .cv-step.in_progress .ic, .cv-step.in_progress > em { color: var(--run); }
+
+/* Hook disparado (item 2.3): uma linha com nome, evento e resultado; a saída abre sob pedido. */
+.tl-hook b { font-weight: 600; color: var(--text); }
+.tl-hook-ev { color: var(--text-dim); }
+.tl-hook-res.success { color: var(--ok); }
+.tl-hook-res.error { color: var(--warn); }
+.tl-hook-res.cancelled { color: var(--text-dim); }
+.tl-hook-mais { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.tl-hook-mais:hover { text-decoration: underline; }
+.tl-hook-mais:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.tl-hook-saida { margin: 4px 0 0 19px; padding: 8px 10px; max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); font: var(--font-mono); font-size: var(--fs-1); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Pergunta com opções que não deu para ler: o texto cru abre sob pedido. */
+.tl-ask-bruto { margin: 4px 0 0 19px; font-size: var(--fs-2); color: var(--text-2); }
+.tl-ask-bruto summary { cursor: pointer; color: var(--accent); }
+.tl-ask-bruto summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.tl-ask-bruto pre { margin: 6px 0 0; padding: 8px 10px; max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); font: var(--font-mono); font-size: var(--fs-1); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -540,6 +540,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   useEffect(() => {
     if (!insertReq || !active || !composer.current) return;
     composer.current.insertText(insertReq.text);
+    if (insertReq.files?.length) composer.current.addFiles(insertReq.files);
     // Consumido: outra aba que montar depois não repete o mesmo texto.
     useLayout.setState({ composerInsert: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -776,6 +777,28 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     switch (command) {
       case "nova":
         newChat(args || undefined);
+        return;
+      case "limpar":
+        newChat();
+        return;
+      case "sair": {
+        if (taskId != null && busy) await cancel();
+        const wb = useWorkbench.getState();
+        const g = wb.groups.find((x) => x.tabs.some((t) => t.id === tabId));
+        if (g) wb.closeTab(g.id, tabId);
+        return;
+      }
+      case "agentes":
+        useWorkbench.getState().openSettings("subagentes");
+        return;
+      case "mcp":
+        useWorkbench.getState().openSettings("mcp");
+        return;
+      case "qualidade":
+        useWorkbench.getState().openPageTab("qualidade");
+        return;
+      case "melhorias":
+        useWorkbench.getState().openPageTab("melhorias");
         return;
       case "modelo": {
         const wanted = args.trim();
@@ -1118,6 +1141,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
             onOpenSubagent={selectSub}
             providerName={providerName}
             project={project}
+            taskId={task?.id ?? null}
             onRetry={current || closed || noSession || busy ? undefined : (text) => send(text)}
             hideDenied={task?.access === "plan"}
             onQuote={current || closed ? undefined : (trecho) => composer.current?.setQuote(trecho)}

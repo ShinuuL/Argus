@@ -1,8 +1,9 @@
 /**
- * Aba "Agentes" do painel direito: em cima o mapa compacto da sessão (agente
- * principal e subagentes em árvore vertical) e, embaixo, as tarefas em segundo
- * plano (subagentes, comandos de shell em segundo plano e processos vivos),
- * agrupadas por estado. A visão grande continua na aba "Mapa de agentes".
+ * Aba "Agentes" do painel direito: tarefas da sessão, mural, lembretes e as
+ * tarefas em segundo plano (subagentes, comandos de shell em segundo plano e
+ * processos vivos), agrupadas por estado. O mapa compacto da sessão (agente
+ * principal e subagentes em árvore vertical) fica na barra esquerda
+ * (`MapaLateral`); a visão grande continua na aba "Mapa de agentes".
  */
 import { useEffect, useMemo, useState } from "react";
 import { api, formatTokensPt, isTaskActive, type OwnedProc, type Task, type TaskId } from "@/api";
@@ -83,14 +84,14 @@ const GROUPS: { id: TaskGroup; label: string }[] = [
 ];
 
 export function AgentsPanel({ taskId }: { taskId: TaskId | null }) {
-  if (taskId == null) return <p className="rp-empty">Abra uma sessão para ver o mapa de agentes dela.</p>;
+  if (taskId == null) return <p className="rp-empty">Abra uma sessão para ver os agentes e as tarefas dela.</p>;
   return <AgentsPanelFor key={taskId} taskId={taskId} />;
 }
 
 function AgentsPanelFor({ taskId }: { taskId: TaskId }) {
   const task = useApp((s) => s.tasks.find((t) => t.id === taskId));
   const busy = task ? isTaskActive(task.state) : false;
-  const { events, times, loaded, progress } = useTaskEvents(taskId, busy);
+  const { events, times, loaded } = useTaskEvents(taskId, busy);
   const tree = useMemo(() => subagentTree(events, times), [events, times]);
   const numbers = useMemo(() => subagentNumbers(events), [events]);
   const commands = useMemo(() => backgroundCommands(events), [events]);
@@ -138,34 +139,6 @@ function AgentsPanelFor({ taskId }: { taskId: TaskId }) {
 
   return (
     <div className="ap">
-      <section className="ap-map" aria-label="Mapa de agentes">
-        <header className="ap-head">
-          <div className="ap-head-t">
-            <h3>Mapa de agentes</h3>
-            <span className="ap-sub">{agentsLabel(nodes.length)} · clique num agente para ver detalhes</span>
-          </div>
-          <button
-            className="ap-ibtn"
-            title="Abrir o mapa grande numa aba do editor"
-            aria-label="Abrir o mapa grande"
-            onClick={() => useWorkbench.getState().openAgentMap(taskId)}
-          >
-            <Icon name="expand" size={14} />
-          </button>
-        </header>
-        <RootCard task={task} onOpen={() => openChat(taskId, null)} />
-        {nodes.length > 0 && (
-          <ul className="ap-tree" role="list">
-            {nodes.map((n) => (
-              <li key={n.id} className="ap-branch" style={{ marginLeft: (n.column - 1) * 16 }}>
-                <SubagentCard node={n} activity={n.status === "running" || n.status === "background" ? progress[n.id]?.activity : undefined} onOpen={() => openChat(taskId, n.id)} />
-              </li>
-            ))}
-          </ul>
-        )}
-        {nodes.length === 0 && <p className="ap-hint">Esta sessão ainda não criou subagentes.</p>}
-      </section>
-
       <TodoList taskId={taskId} busy={busy} />
       <Mural taskId={taskId} />
       <RemindersSection />
@@ -254,6 +227,73 @@ function AgentsPanelFor({ taskId }: { taskId: TaskId }) {
         )}
       </section>
     </div>
+  );
+}
+
+const MAPA_RECOLHIDO = "argus.mapaLateral.recolhido";
+
+/**
+ * Mapa compacto da sessão em foco, no pé da barra esquerda: o agente principal
+ * e os subagentes em árvore vertical. Recolhe pelo título (lembrado entre
+ * aberturas); o botão do canto abre o mapa grande numa aba do editor. Sem
+ * sessão em foco, não aparece.
+ */
+export function MapaLateral({ taskId }: { taskId: TaskId | null }) {
+  const [recolhido, setRecolhido] = useState(() => localStorage.getItem(MAPA_RECOLHIDO) === "1");
+  const alternar = () => {
+    setRecolhido((r) => {
+      localStorage.setItem(MAPA_RECOLHIDO, r ? "0" : "1");
+      return !r;
+    });
+  };
+  if (taskId == null) return null;
+  return <MapaLateralDe key={taskId} taskId={taskId} recolhido={recolhido} alternar={alternar} />;
+}
+
+function MapaLateralDe({ taskId, recolhido, alternar }: { taskId: TaskId; recolhido: boolean; alternar(): void }) {
+  const task = useApp((s) => s.tasks.find((t) => t.id === taskId));
+  const busy = task ? isTaskActive(task.state) : false;
+  const { events, times, loaded, progress } = useTaskEvents(taskId, busy);
+  const tree = useMemo(() => subagentTree(events, times), [events, times]);
+  const numbers = useMemo(() => subagentNumbers(events), [events]);
+  const now = useNow(busy, 1000);
+  const nodes = useMemo(() => mapNodes(tree, numbers, busy, now), [tree, numbers, busy, now]);
+  if (!task) return null;
+  return (
+    <section className="ap-map pj-mapa" aria-label="Mapa de agentes" data-ponte="mapa-lateral">
+      <header className="ap-head">
+        <button type="button" className="pj-mapa-t" aria-expanded={!recolhido} onClick={alternar} title={recolhido ? "Mostrar o mapa de agentes" : "Recolher o mapa de agentes"}>
+          <Icon name={recolhido ? "chevronRight" : "chevronDown"} size={13} />
+          <span className="ap-head-t">
+            <h3>Mapa de agentes</h3>
+            <span className="ap-sub">{loaded ? agentsLabel(nodes.length) : "carregando…"}</span>
+          </span>
+        </button>
+        <button
+          className="ap-ibtn"
+          title="Abrir o mapa grande numa aba do editor"
+          aria-label="Abrir o mapa grande"
+          onClick={() => useWorkbench.getState().openAgentMap(taskId)}
+        >
+          <Icon name="expand" size={14} />
+        </button>
+      </header>
+      {!recolhido && loaded && (
+        <div className="pj-mapa-corpo">
+          <RootCard task={task} onOpen={() => openChat(taskId, null)} />
+          {nodes.length > 0 && (
+            <ul className="ap-tree" role="list">
+              {nodes.map((n) => (
+                <li key={n.id} className="ap-branch" style={{ marginLeft: (n.column - 1) * 16 }}>
+                  <SubagentCard node={n} activity={n.status === "running" || n.status === "background" ? progress[n.id]?.activity : undefined} onOpen={() => openChat(taskId, n.id)} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {nodes.length === 0 && <p className="ap-hint">Esta sessão ainda não criou subagentes.</p>}
+        </div>
+      )}
+    </section>
   );
 }
 

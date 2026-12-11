@@ -1,6 +1,6 @@
-import { baseName, samePath, type Path } from "@/api";
+import { baseName, type Path } from "@/api";
 import { useWorkbench } from "@/store";
-import { focusBelongsTo, lineRange, relativeTo, useEditorContext } from "@/views/workbench/editorContext";
+import { focusBelongsTo, focusOnScreen, lineRange, relativeTo, useEditorContext } from "@/views/workbench/editorContext";
 
 /**
  * Chips acima da caixa de mensagem com o que está no editor: "arquivo em foco"
@@ -11,8 +11,8 @@ export function EditorChips({ root }: { root: Path | null }) {
   const focus = useEditorContext((s) => s.focus);
   const attachFocus = useEditorContext((s) => s.attachFocus);
   const attachMarkers = useEditorContext((s) => s.attachMarkers);
-  // Aba do arquivo fechada: o chip some mesmo se o foco ainda não foi limpo.
-  const open = useWorkbench((s) => !!focus && s.groups.some((g) => g.tabs.some((t) => t.kind.type === "file" && samePath(t.kind.path, focus.path))));
+  // Aba do arquivo fechada ou atrás de outra: o chip some, e o envio segue a mesma regra.
+  const open = useWorkbench((s) => !!focus && focusOnScreen(s.groups, focus.path));
   // Arquivo de outro projeto: não oferece (iria junto num pedido de outra pasta).
   if (!focus || !open || !focusBelongsTo(focus.path, root)) return null;
   const lines = focus.selection ? ` · ${lineRange(focus.startLine, focus.endLine)}` : "";

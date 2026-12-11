@@ -1,0 +1,18 @@
+/* Mapa de qualidade: cabeçalho da área e o visualizador ocupando o resto. */
+.qm-page { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.qm-acoes { display: inline-flex; gap: 6px; }
+.qm-faixa { margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text-2); font-size: var(--fs-2); overflow-wrap: anywhere; }
+.qm-faixa.err { border-color: color-mix(in srgb, var(--err) 40%, var(--border)); color: var(--err); }
+/* O visualizador tem fundo preto próprio (referência do pedido); a moldura segue o tema. */
+.qm-frame { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid var(--border); background: var(--bg); }
+.qm-pasta {
+  height: 26px;
+  max-width: 240px;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--fs-2);
+  color: var(--text);
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+}

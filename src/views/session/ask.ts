@@ -132,17 +132,68 @@ export function hasRecommendation(questions: AskQuestion[]): boolean {
  * sem dizer que havia uma. Agora vira uma linha curta — o agente erra igual, mas
  * o erro fica legível e a conversa continua.
  */
-export function splitAskBlock(text: string): { text: string; ask: AskQuestion[] | null; quebrado: boolean } {
+export function splitAskBlock(text: string): { text: string; ask: AskQuestion[] | null; quebrado: boolean; bruto: string | null } {
   const m = /```argus-ask\s*\n([\s\S]*?)\n?```/.exec(text);
-  if (!m) return { text, ask: null, quebrado: false };
-  let ask: AskQuestion[] | null = null;
-  try {
-    ask = parseAsk(JSON.parse(m[1]));
-  } catch {
-    ask = null;
-  }
+  if (!m) return { text, ask: null, quebrado: false, bruto: null };
+  const ask = lerJsonTolerante(m[1]);
   const sem = (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trim();
-  return { text: sem, ask, quebrado: ask == null };
+  return { text: sem, ask, quebrado: ask == null, bruto: ask == null ? m[1].trim() : null };
+}
+
+/**
+ * JSON do bloco, perdoando os erros que o agente mais comete: vírgula antes de
+ * `}`/`]`, aspas curvas, quebra de linha crua dentro do texto e aspas dentro
+ * do texto sem escape (`"Rodar "em paralelo""`). Só tenta consertar se o
+ * JSON estrito falhar.
+ */
+export function lerJsonTolerante(bruto: string): AskQuestion[] | null {
+  for (const tentativa of [bruto, consertarJson(bruto)]) {
+    try {
+      const ask = parseAsk(JSON.parse(tentativa));
+      if (ask) return ask;
+    } catch {
+      /* próxima tentativa */
+    }
+  }
+  return null;
+}
+
+export function consertarJson(bruto: string): string {
+  const t = bruto.replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'");
+  let out = "";
+  let dentro = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (!dentro) {
+      if (c === '"') dentro = true;
+      out += c;
+      continue;
+    }
+    if (c === "\\") {
+      out += c + (t[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    if (c === "\n") {
+      out += "\\n";
+      continue;
+    }
+    if (c === "\t") {
+      out += "\\t";
+      continue;
+    }
+    if (c === '"') {
+      // Fecha a string só se depois vier o que pode seguir uma string em JSON.
+      const resto = t.slice(i + 1).trimStart();
+      if (resto === "" || /^[,:}\]]/.test(resto)) {
+        dentro = false;
+        out += c;
+      } else out += '\\"';
+      continue;
+    }
+    out += c;
+  }
+  return out.replace(/,(\s*[}\]])/g, "$1");
 }
 
 export function parseAsk(input: unknown): AskQuestion[] | null {

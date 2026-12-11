@@ -1,0 +1,173 @@
+compose_note | direto | 3011 chars · Quando precisar que o usuário escolha entre opçõ…
+compose_note | direto: tem MEM | false
+compose_note | direto: tem worktree | false
+compose_note | isolado | 3495 chars · Você está trabalhando numa cópia isolada (git wo…
+compose_note | isolado: tem MEM | false
+compose_note | isolado: tem worktree | true
+compose_note | direto+memoria | 3015 chars · MEM Quando precisar que o usuário escolha entre …
+compose_note | direto+memoria: tem MEM | true
+compose_note | direto+memoria: tem worktree | false
+compose_note | direto+memoria vazia | 3011 chars · Quando precisar que o usuário escolha entre opçõ…
+compose_note | direto+memoria vazia: tem MEM | false
+compose_note | direto+memoria vazia: tem worktree | false
+compose_note | isolado+memoria+breve | 4029 chars · Você está trabalhando numa cópia isolada (git wo…
+compose_note | isolado+memoria+breve: tem MEM | true
+compose_note | isolado+memoria+breve: tem worktree | true
+isolation_note | /proj/loja | 483 chars · Você está trabalhando numa cópia isolada (git wo…
+rate_limit_key | claude/five_hour | ratelimit.claude.five_hour
+live_rate_limit_rows | agora=1000 | claude -> {"resets_at":2000,"utilization":0.4,"window":"five_hour"}
+live_rate_limit_rows | agora=1000 | claude -> {"resets_at":5000,"utilization":null,"window":"seven_day"}
+live_rate_limits | agora=1000: quantos | 2
+providers_with_live_limits | agora=1000 | {"claude"}
+providers_with_live_limits | agora=3000 | {}
+manter_utilization | novo vale | Some(0.5)
+manter_utilization | sem novo, mesmo ciclo | Some(0.97)
+manter_utilization | sem novo, ciclo novo | None
+manter_utilization | sem novo, sem anterior | None
+manter_utilization | sem novo, anterior ilegível | None
+compact_reason | sem contexto | None
+compact_reason | limite 0 | None
+compact_reason | abaixo | None
+compact_reason | no limite | Some(Size)
+compact_reason | acima | Some(Size)
+compact_reason | parada longa, contexto grande | Some(Idle)
+compact_reason | parada longa, contexto pequeno | None
+compact_reason | parada no limite do cache | None
+compact_reason | limite baixo, parada longa | Some(Size)
+compact_reason | limite baixo, abaixo, parada longa | None
+decide_compactar | claude livre | Agora(Size)
+decide_compactar | claude com fundo | Adiar { motivo: Idle, tarefas: 2, em_voo: 0 }
+decide_compactar | claude em voo | Adiar { motivo: Size, tarefas: 0, em_voo: 1 }
+decide_compactar | opencode | Nao
+decide_compactar | sem motivo | Nao
+turno_de | Queued | Queued
+turno_de | Running | Running
+turno_de | Completed | Completed
+turno_de | Failed("x") | Failed
+turno_de | Cancelled | Cancelled
+turno_de | Applied | Completed
+turno_de | Discarded | Completed
+int_pt | 0 | 0
+int_pt | 7 | 7
+int_pt | 999 | 999
+int_pt | 1000 | 1.000
+int_pt | 12345 | 12.345
+int_pt | 1234567 | 1.234.567
+aviso_retrato_parcial | 1 arquivo | Ponto de retorno parcial: 1 arquivo novo ficou de fora (1,5 MB), em target/. Desfazer este pedido não mexe neles. Se for build ou cache, ponha no .gitignore.
+aviso_retrato_parcial | 1500 arquivos, 5 pastas | Ponto de retorno parcial: 1.500 arquivos novos ficaram de fora (1,5 MB), em a/, b/, c/ e mais 2. Desfazer este pedido não mexe neles. Se for build ou cache, ponha no .gitignore.
+permission_args | linha mista | --allowedTools Bash(git:*) Read --permission-mode auto --disallowedTools Bash(rm:*) --settings /t/s.json
+permission_args | vazia | 
+mode_key | sem projeto | work_mode
+mode_key | caixa: minúscula só no Windows | true
+perm_key | caixa: minúscula só no Windows | true
+git_key | caixa: minúscula só no Windows | true
+ler_pref | só a chave antiga | Some("direct")
+ler_pref | depois de gravar | Some("isolated")
+ler_pref | depois de apagar | None
+branch_name | 42 | argus/42
+worktree_path | /proj/loja #42 | /proj/.argus-worktrees/loja-42
+safe_rel | src/a.rs | Ok("src/a.rs")
+safe_rel | a\b.rs | Ok("a/b.rs")
+safe_rel |  | Err("caminho inválido: ")
+safe_rel | /abs | Err("caminho inválido: /abs")
+safe_rel | -x | Err("caminho inválido: -x")
+safe_rel | c:/x | Err("caminho inválido: c:/x")
+safe_rel | a/../b | Err("caminho inválido: a/../b")
+safe_rel | a//b | Err("caminho inválido: a//b")
+safe_rel | ./a | Ok("./a")
+roda_comando | Bash | true
+mexe_em_arquivo | Bash | true
+roda_comando | PowerShell | true
+mexe_em_arquivo | PowerShell | true
+roda_comando | shell | true
+mexe_em_arquivo | shell | true
+roda_comando | run_terminal_cmd | true
+mexe_em_arquivo | run_terminal_cmd | true
+roda_comando | Read | false
+mexe_em_arquivo | Read | false
+roda_comando | Edit | false
+mexe_em_arquivo | Edit | true
+roda_comando | Write | false
+mexe_em_arquivo | Write | true
+roda_comando | MultiEdit | false
+mexe_em_arquivo | MultiEdit | true
+roda_comando | apply_patch | false
+mexe_em_arquivo | apply_patch | true
+roda_comando | write_file | false
+mexe_em_arquivo | write_file | true
+roda_comando | Grep | false
+mexe_em_arquivo | Grep | false
+roda_comando | Agent | false
+mexe_em_arquivo | Agent | false
+roda_comando |  | false
+mexe_em_arquivo |  | false
+comando_de | command | Some("ls")
+comando_de | cmd | Some("dir")
+comando_de | command vazio, script | Some("x.sh")
+comando_de | commandLine | Some("pwsh")
+comando_de | nenhum | None
+comando_de | não texto | None
+acao_da_negacao | git push --force origin main | ("comando.bloqueado", Some("git push --force"))
+acao_da_negacao | git status | ("ferramenta.negada", None)
+acao_da_negacao | rm -rf / | ("comando.bloqueado", Some("rm -rf /"))
+acao_da_negacao |  | ("ferramenta.negada", None)
+leitura_que_importa | env relativo | Some("credencial")
+leitura_que_importa | env.local | Some("credencial")
+leitura_que_importa | pem | Some("credencial")
+leitura_que_importa | ssh | Some("credencial")
+leitura_que_importa | dentro do projeto | None
+leitura_que_importa | projeto vizinho | None
+leitura_que_importa | dentro do worktree | None
+leitura_que_importa | fora | Some("fora do projeto")
+leitura_que_importa | relativo comum | None
+leitura_que_importa | ferramenta de editar | None
+leitura_que_importa | credentials.json | Some("credencial")
+leitura_que_importa | campo filePath | Some("credencial")
+host_survives_cancel | ack=true fim=false correl=false eof=false | true
+host_survives_cancel | ack=false fim=true correl=true eof=false | true
+host_survives_cancel | ack=false fim=true correl=false eof=false | false
+host_survives_cancel | ack=true fim=true correl=true eof=true | false
+host_survives_cancel | ack=false fim=false correl=false eof=false | false
+host_message_id | formato | 8-4-4-4-12
+host_message_id | dois seguidos diferem | true
+deve_reavaliar_titulo | 1..=40 | 4,8,16,32
+ultima_troca | dois pedidos | Some(("segundo", "final"))
+ultima_troca | pedido sem resposta | None
+ultima_troca | resposta de pergunta | Some(("A", "ok"))
+ultima_troca | vazio | None
+hunk_patch | segundo trecho | Some("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -10,1 +10,1 @@\n-c\n+d\n")
+hunk_patch | primeiro, com contexto | Some("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@ fn a\n-a\n+b\n")
+hunk_patch | sumiu | None
+fim_turno | nada | sem_resultado Partial negacoes=0
+fim_turno | ok | concluiu Success negacoes=0
+fim_turno | ok com negação | concluiu_com_negacoes Partial negacoes=1
+fim_turno | erro | erro_do_agente Failure negacoes=0
+fim_turno | erro depois ok | concluiu Success negacoes=0
+turno claude_subagent.jsonl | estado final | Some(Completed)
+turno claude_subagent.jsonl | turnos | 1
+turno claude_subagent.jsonl | sessão | Some("f0be0c55-0ba2-4bb8-8ff7-2a6c3dedccdd")
+turno claude_subagent.jsonl | modo | Direct
+turno claude_subagent.jsonl | eventos | 14
+turno claude_subagent.jsonl | evento 00 | User pedido de teste
+turno claude_subagent.jsonl | evento 01 | Hook
+turno claude_subagent.jsonl | evento 02 | Hook
+turno claude_subagent.jsonl | evento 03 | Hook
+turno claude_subagent.jsonl | evento 04 | Session
+turno claude_subagent.jsonl | evento 05 | ToolUse Agent
+turno claude_subagent.jsonl | evento 06 | SubagentStart
+turno claude_subagent.jsonl | evento 07 | [ezfZRE] ToolUse Glob
+turno claude_subagent.jsonl | evento 08 | [ezfZRE] ToolResult ok=true 16
+turno claude_subagent.jsonl | evento 09 | SubagentStats
+turno claude_subagent.jsonl | evento 10 | SubagentEnd ok=true
+turno claude_subagent.jsonl | evento 11 | Text A pasta contém dois arquivos: `alfa.txt`
+turno claude_subagent.jsonl | evento 12 | Usage in=8 out=379
+turno claude_subagent.jsonl | evento 13 | Result ok=true custo=2.007890
+turno claude_subagent.jsonl | subagente | ezfZRE general-purpose done=true
+turno claude_handback.jsonl | estado final | Some(Completed)
+turno claude_handback.jsonl | turnos | 1
+turno claude_handback.jsonl | sessão | None
+turno claude_handback.jsonl | modo | Direct
+turno claude_handback.jsonl | eventos | 3
+turno claude_handback.jsonl | evento 00 | User pedido de teste
+turno claude_handback.jsonl | evento 01 | ToolResult ok=true 351
+turno claude_handback.jsonl | evento 02 | Notice

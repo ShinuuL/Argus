@@ -25,9 +25,8 @@ function resetLabel(sec: number | null): string {
   return `reinicia ${d.toLocaleDateString("pt-BR", { weekday: "short" })}, ${hm}`;
 }
 
-export default function MetricsArea() {
-  const [period, setPeriod] = useState<Period>("7");
-  const [measure, setMeasure] = useState<Measure>("tokens");
+/** Relatório do período e limites do plano, recarregados a cada turno. */
+function useMetrics(period: Period) {
   const [report, setReport] = useState<MetricsReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [limits, setLimits] = useState<RateLimitInfo[]>([]);
@@ -58,24 +57,26 @@ export default function MetricsArea() {
     };
   }, [todayTokens]);
 
-  /*
-   * Janela mais apertada entre as que a CLI informou e cujo ciclo não virou.
-   * Mesma regra do anel da conversa: ciclo vencido não vale, e nenhuma janela
-   * é inventada para a lista parecer completa.
-   */
+  return { report, error, limits };
+}
+
+/*
+ * Janela mais apertada entre as que a CLI informou e cujo ciclo não virou.
+ * Mesma regra do anel da conversa: ciclo vencido não vale, e nenhuma janela
+ * é inventada para a lista parecer completa.
+ */
+function janelaMaisApertada(limits: RateLimitInfo[]): RateLimitInfo | null {
   const nowSec = Date.now() / 1000;
-  const janela = limits
+  return limits
     .filter((l) => l.utilization != null && !(l.resets_at != null && l.resets_at <= nowSec))
     .reduce<RateLimitInfo | null>((m, l) => (!m || (l.utilization ?? 0) > (m.utilization ?? 0) ? l : m), null);
+}
 
-  const days = Number(period);
-  const total = report?.total;
-  const totalTok = total ? totalTokens(total) : 0;
-  const top = report?.projects.reduce<(typeof report.projects)[number] | null>(
-    (best, l) => (!best || totalTokens(l) > totalTokens(best) ? l : best),
-    null,
-  );
-  const topShare = top && totalTok > 0 ? Math.round((totalTokens(top) / totalTok) * 100) : 0;
+export default function MetricsArea() {
+  const [period, setPeriod] = useState<Period>("7");
+  const [measure, setMeasure] = useState<Measure>("tokens");
+  const { report, error, limits } = useMetrics(period);
+  const janela = janelaMaisApertada(limits);
 
   return (
     <div className="ui-area">
@@ -102,41 +103,7 @@ export default function MetricsArea() {
             </p>
           )}
 
-          <div className="ui-grid mxa-cards">
-            {/*
-              * Este cartão dizia "o Argus ainda não lê o limite do plano" e
-              * mostrava um traço — texto que ficou velho na 0.1.3, quando o
-              * anel do compositor passou a mostrar exatamente esse número. Um
-              * terço da fileira de cima ocupado para negar o que a tela do
-              * lado já fazia. Agora é o dado; quando a CLI não informa
-              * nenhuma janela, o cartão não aparece em vez de aparecer vazio.
-              */}
-            {janela && (
-              <Card>
-                <div className="ui-mut ui-sm">Janela do plano · {WINDOW_LABEL[janela.window] ?? janela.window}</div>
-                <div className="mxa-big">{Math.round((janela.utilization ?? 0) * 100)}%</div>
-                <div className="ui-sm ui-mut">{resetLabel(janela.resets_at) || "vindo da CLI a cada turno"}</div>
-              </Card>
-            )}
-            <Card>
-              <div className="ui-mut ui-sm">Turnos em {days} dias</div>
-              <div className="mxa-big">{total ? total.turns : "—"}</div>
-              <div className="ui-sm ui-mut">
-                {total
-                  ? `média ${Math.round(total.turns / days)} por dia · ${formatTokensPt(totalTok)} tokens · ${formatUsdPt(total.api_cost_usd)} eq. API`
-                  : "carregando…"}
-              </div>
-            </Card>
-            <Card>
-              <div className="ui-mut ui-sm">Projeto que mais usou</div>
-              <div className="mxa-big mxa-ellipsis" title={top?.key}>
-                {top && totalTokens(top) > 0 ? baseName(top.key) : "—"}
-              </div>
-              <div className="ui-sm ui-mut">
-                {top && totalTokens(top) > 0 ? `${topShare}% dos tokens` : "sem uso no período"}
-              </div>
-            </Card>
-          </div>
+          <ResumoCards report={report} janela={janela} days={Number(period)} />
 
           <Card
             className="mxa-chart"
@@ -154,7 +121,7 @@ export default function MetricsArea() {
             }
           >
             {report ? (
-              total && total.turns === 0 ? (
+              report.total && report.total.turns === 0 ? (
                 <div className="ui-empty">Nenhum uso registrado no período.</div>
               ) : (
                 <DayChart days={report.days} measure={measure} />
@@ -168,6 +135,52 @@ export default function MetricsArea() {
           <span>dados locais</span>
         </AreaStatus>
       </div>
+    </div>
+  );
+}
+
+/** Fileira de cima: janela do plano, turnos e o projeto que mais usou. */
+function ResumoCards({ report, janela, days }: { report: MetricsReport | null; janela: RateLimitInfo | null; days: number }) {
+  const total = report?.total;
+  const totalTok = total ? totalTokens(total) : 0;
+  const top = report?.projects.reduce<(typeof report.projects)[number] | null>(
+    (best, l) => (!best || totalTokens(l) > totalTokens(best) ? l : best),
+    null,
+  );
+  const topShare = top && totalTok > 0 ? Math.round((totalTokens(top) / totalTok) * 100) : 0;
+  return (
+    <div className="ui-grid mxa-cards">
+      {/*
+        * Este cartão dizia "o Argus ainda não lê o limite do plano" e
+        * mostrava um traço — texto que ficou velho na 0.1.3, quando o
+        * anel do compositor passou a mostrar exatamente esse número. Um
+        * terço da fileira de cima ocupado para negar o que a tela do
+        * lado já fazia. Agora é o dado; quando a CLI não informa
+        * nenhuma janela, o cartão não aparece em vez de aparecer vazio.
+        */}
+      {janela && (
+        <Card>
+          <div className="ui-mut ui-sm">Janela do plano · {WINDOW_LABEL[janela.window] ?? janela.window}</div>
+          <div className="mxa-big">{Math.round((janela.utilization ?? 0) * 100)}%</div>
+          <div className="ui-sm ui-mut">{resetLabel(janela.resets_at) || "vindo da CLI a cada turno"}</div>
+        </Card>
+      )}
+      <Card>
+        <div className="ui-mut ui-sm">Turnos em {days} dias</div>
+        <div className="mxa-big">{total ? total.turns : "—"}</div>
+        <div className="ui-sm ui-mut">
+          {total
+            ? `média ${Math.round(total.turns / days)} por dia · ${formatTokensPt(totalTok)} tokens · ${formatUsdPt(total.api_cost_usd)} eq. API`
+            : "carregando…"}
+        </div>
+      </Card>
+      <Card>
+        <div className="ui-mut ui-sm">Projeto que mais usou</div>
+        <div className="mxa-big mxa-ellipsis" title={top?.key}>
+          {top && totalTokens(top) > 0 ? baseName(top.key) : "—"}
+        </div>
+        <div className="ui-sm ui-mut">{top && totalTokens(top) > 0 ? `${topShare}% dos tokens` : "sem uso no período"}</div>
+      </Card>
     </div>
   );
 }

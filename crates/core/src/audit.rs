@@ -150,6 +150,21 @@ pub struct Event {
     pub details: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Ator de quem não informa um: a pessoa é "eu" (o Argus tem um usuário só) e
+/// o sistema é o módulo de onde veio. Agente e aparelho sempre dizem quem são.
+/// Sem isto, 91 de 260 eventos da auditoria de 09/12/2026 saíam `user:?` e
+/// `system:?`.
+fn ator_padrao(t: ActorType, o: Origin) -> Option<&'static str> {
+    match t {
+        ActorType::User => Some("eu"),
+        ActorType::System => Some(match o {
+            Origin::Module => "modulo",
+            _ => "argus",
+        }),
+        ActorType::Agent | ActorType::Device => None,
+    }
+}
+
 impl Event {
     /// Evento mínimo: ator, origem e ação. O resto tem padrão seguro
     /// (`not_applicable` + `success`), que é o caso da maioria das ações.
@@ -157,7 +172,7 @@ impl Event {
         Self {
             occurred_at: crate::db::now(),
             actor_type,
-            actor_id: None,
+            actor_id: ator_padrao(actor_type, origin).map(str::to_string),
             action: action.into(),
             resource_type: None,
             resource_id: None,
@@ -1137,6 +1152,14 @@ pub fn dispensar_alertas() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evento_sem_ator_nao_sai_com_interrogacao() {
+        assert_eq!(Event::new(ActorType::User, Origin::Desktop, "x").actor_id.as_deref(), Some("eu"));
+        assert_eq!(Event::new(ActorType::System, Origin::Module, "x").actor_id.as_deref(), Some("modulo"));
+        assert_eq!(Event::new(ActorType::Agent, Origin::Cli, "x").actor_id, None);
+        assert_eq!(Event::new(ActorType::User, Origin::Desktop, "x").actor("outro").actor_id.as_deref(), Some("outro"));
+    }
 
     #[test]
     fn alerta_de_auth_so_a_partir_do_limite_e_dentro_da_janela() {

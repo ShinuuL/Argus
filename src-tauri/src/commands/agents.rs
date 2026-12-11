@@ -299,6 +299,13 @@ pub async fn task_set_title(ctx: State<'_, AppCtx>, id: TaskId, title: Option<St
     ctx.orch.set_title(id, title.as_deref()).map_err(err)
 }
 
+/// "Voltar ao nome automático": devolve o último nome do titler. `false` se a
+/// conversa nunca teve um (o título fica vazio; a interface pede um ao titler).
+#[tauri::command]
+pub async fn task_restore_auto_title(ctx: State<'_, AppCtx>, id: TaskId) -> Result<bool, String> {
+    ctx.orch.voltar_titulo_automatico(id).map_err(err)
+}
+
 /// Gera um nome curto para a sessão com o titler (mesmo do primeiro turno).
 /// Sobrescreve o título atual; útil para sessões antigas.
 #[tauri::command]
@@ -756,4 +763,46 @@ fn after_delete(app: &tauri::AppHandle, ids: &[TaskId], project: Option<&std::pa
             let _ = super::workspace::refresh_root(&app, false);
         });
     }
+}
+
+/// A pasta já foi confiada no Claude Code (`hasTrustDialogAccepted` em `~/.claude.json`).
+#[tauri::command]
+pub fn claude_pasta_confiada(pasta: String) -> bool {
+    use argus_core::agents::confianca;
+    confianca::config_path().is_some_and(|f| confianca::confiada_em(&f, &pasta))
+}
+
+/// Responde "confiar" ao pedido de confiança da pasta, como o diálogo da CLI.
+/// Vale a partir do próximo turno (a CLI lê o arquivo ao iniciar).
+#[tauri::command]
+pub fn claude_confiar_pasta(pasta: String) -> Result<(), String> {
+    use argus_core::agents::confianca;
+    let arquivo = confianca::config_path().ok_or("Pasta pessoal não encontrada (HOME/USERPROFILE).")?;
+    confianca::confiar_em(&arquivo, &pasta)
+}
+
+/// Cartão da caracterização: "Ativar" aprova o comando registrado em
+/// `.argus/caracterizacao.json` neste projeto e já confere.
+/// `digital` é a do cartão: se o registro mudou depois, a aprovação é recusada.
+/// `async`: a conferência sobe no runtime tokio, que um comando síncrono (na
+/// thread principal) não tem.
+#[tauri::command]
+pub async fn caracterizacao_aprovar(ctx: State<'_, AppCtx>, id: TaskId, digital: Option<String>) -> Result<(), String> {
+    ctx.orch.aprovar_caracterizacao(id, digital.as_deref().unwrap_or_default())
+}
+
+/// Cartão da caracterização: "Conferir de novo".
+#[tauri::command]
+pub async fn caracterizacao_conferir(ctx: State<'_, AppCtx>, id: TaskId) -> Result<(), String> {
+    ctx.orch.conferir_caracterizacao_agora(id).map_err(err)
+}
+
+/// Mensagem começando com "!": roda o resto no shell da pasta da conversa, sem
+/// a IA, e a saída entra no chat como bloco de comando. Devolve se deu certo.
+#[tauri::command]
+pub async fn task_shell(ctx: State<'_, AppCtx>, id: TaskId, command: String) -> Result<bool, String> {
+    if command.trim().is_empty() {
+        return Err("Escreva o comando depois do !.".into());
+    }
+    ctx.orch.shell_do_usuario(id, &command).await.map_err(err)
 }

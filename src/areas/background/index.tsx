@@ -53,15 +53,11 @@ function passa(t: BackgroundTask, filtro: Filtro, origem: BackgroundOrigin | "to
   return true;
 }
 
-export default function BackgroundArea() {
+/** Lê a lista de todo o trabalho em segundo plano a cada `RECARGA_MS`. */
+function useSegundoPlano() {
   const [tarefas, setTarefas] = useState<BackgroundTask[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [agora, setAgora] = useState(() => Math.floor(Date.now() / 1000));
-  const [filtro, setFiltro] = useState<Filtro>("ativos");
-  const [origem, setOrigem] = useState<BackgroundOrigin | "todas">("todas");
-  const [periodo, setPeriodo] = useState(0);
-  const conversas = useApp((s) => s.tasks);
-  const openSession = useWorkbench((s) => s.openSession);
 
   useEffect(() => {
     let vivo = true;
@@ -84,59 +80,84 @@ export default function BackgroundArea() {
     };
   }, []);
 
+  return { tarefas, erro, setErro, agora };
+}
+
+function anexar<K>(m: Map<K, BackgroundTask[]>, k: K, t: BackgroundTask) {
+  const v = m.get(k) ?? [];
+  v.push(t);
+  m.set(k, v);
+}
+
+/**
+ * Agrupa por conversa (em árvore) ou por projeto (trabalho do Argus) e aplica
+ * os filtros. `desde` = 0 é sem limite de período.
+ */
+function agrupar(
+  tarefas: BackgroundTask[],
+  titulo: (id: TaskId) => string,
+  filtro: Filtro,
+  origem: BackgroundOrigin | "todas",
+  desde: number,
+): Grupo[] {
+  const porConversa = new Map<number, BackgroundTask[]>();
+  const porProjeto = new Map<string, BackgroundTask[]>();
+  for (const t of tarefas) {
+    if (t.conversa != null) anexar(porConversa, t.conversa, t);
+    else anexar(porProjeto, nomeProjeto(t.project), t);
+  }
+  const out: Grupo[] = [];
+  for (const [conv, lista] of porConversa) {
+    // A árvore é montada com a conversa inteira e só depois filtrada: um
+    // subagente ativo sob um turno encerrado continua com o recuo certo.
+    const arvore = emArvore(lista).filter(({ t }) => passa(t, filtro, origem, desde));
+    if (!arvore.length) continue;
+    out.push({
+      chave: `c${conv}`,
+      nome: titulo(conv),
+      conversa: conv,
+      linhas: arvore,
+      ativos: lista.filter((t) => ATIVOS.has(t.status)).length,
+    });
+  }
+  for (const [projeto, lista] of porProjeto) {
+    const vis = lista
+      .filter((t) => passa(t, filtro, origem, desde))
+      .sort((a, b) => b.updated_at - a.updated_at)
+      .map((t) => ({ t, nivel: 0 }));
+    if (!vis.length) continue;
+    out.push({
+      chave: `p${projeto}`,
+      nome: projeto,
+      conversa: null,
+      linhas: vis,
+      ativos: lista.filter((t) => ATIVOS.has(t.status)).length,
+    });
+  }
+  // Quem tem trabalho andando vem primeiro; depois, o mais recente.
+  const recente = (g: Grupo) => Math.max(...g.linhas.map((l) => l.t.updated_at));
+  return out.sort((a, b) => b.ativos - a.ativos || recente(b) - recente(a));
+}
+
+export default function BackgroundArea() {
+  const { tarefas, erro, setErro, agora } = useSegundoPlano();
+  const [filtro, setFiltro] = useState<Filtro>("ativos");
+  const [origem, setOrigem] = useState<BackgroundOrigin | "todas">("todas");
+  const [periodo, setPeriodo] = useState(0);
+  const conversas = useApp((s) => s.tasks);
+  const openSession = useWorkbench((s) => s.openSession);
+
   const origens = useMemo(() => {
     const s = new Set((tarefas ?? []).map((t) => t.origin));
     return [...s].sort();
   }, [tarefas]);
 
   const grupos = useMemo<Grupo[]>(() => {
-    const desde = periodo > 0 ? agora - periodo : 0;
-    const porConversa = new Map<number, BackgroundTask[]>();
-    const porProjeto = new Map<string, BackgroundTask[]>();
-    for (const t of tarefas ?? []) {
-      if (t.conversa != null) {
-        const v = porConversa.get(t.conversa) ?? [];
-        v.push(t);
-        porConversa.set(t.conversa, v);
-      } else {
-        const k = nomeProjeto(t.project);
-        const v = porProjeto.get(k) ?? [];
-        v.push(t);
-        porProjeto.set(k, v);
-      }
-    }
-    const out: Grupo[] = [];
-    for (const [conv, lista] of porConversa) {
-      // A árvore é montada com a conversa inteira e só depois filtrada: um
-      // subagente ativo sob um turno encerrado continua com o recuo certo.
-      const arvore = emArvore(lista).filter(({ t }) => passa(t, filtro, origem, desde));
-      if (!arvore.length) continue;
-      const task = conversas.find((c) => c.id === conv);
-      out.push({
-        chave: `c${conv}`,
-        nome: task ? taskTitle(task, 60) : `Conversa #${conv}`,
-        conversa: conv,
-        linhas: arvore,
-        ativos: lista.filter((t) => ATIVOS.has(t.status)).length,
-      });
-    }
-    for (const [projeto, lista] of porProjeto) {
-      const vis = lista
-        .filter((t) => passa(t, filtro, origem, desde))
-        .sort((a, b) => b.updated_at - a.updated_at)
-        .map((t) => ({ t, nivel: 0 }));
-      if (!vis.length) continue;
-      out.push({
-        chave: `p${projeto}`,
-        nome: projeto,
-        conversa: null,
-        linhas: vis,
-        ativos: lista.filter((t) => ATIVOS.has(t.status)).length,
-      });
-    }
-    // Quem tem trabalho andando vem primeiro; depois, o mais recente.
-    const recente = (g: Grupo) => Math.max(...g.linhas.map((l) => l.t.updated_at));
-    return out.sort((a, b) => b.ativos - a.ativos || recente(b) - recente(a));
+    const titulo = (id: TaskId) => {
+      const task = conversas.find((c) => c.id === id);
+      return task ? taskTitle(task, 60) : `Conversa #${id}`;
+    };
+    return agrupar(tarefas ?? [], titulo, filtro, origem, periodo > 0 ? agora - periodo : 0);
   }, [tarefas, conversas, filtro, origem, periodo, agora]);
 
   const totalAtivos = (tarefas ?? []).filter((t) => ATIVOS.has(t.status)).length;
@@ -190,56 +211,76 @@ export default function BackgroundArea() {
         ) : (
           <div className="bg-lista">
             {grupos.map((g) => (
-              <Card
-                key={g.chave}
-                title={
-                  <span className="bg-ct">
-                    {g.nome}
-                    <em className="bg-sub">{g.conversa != null ? `conversa #${g.conversa}` : "do Argus"}</em>
-                  </span>
-                }
-                actions={
-                  g.conversa != null ? (
-                    <Btn variant="ghost" small onClick={() => openSession(g.conversa!)} title="Abrir a conversa">
-                      <ExternalLink size={13} /> Abrir
-                    </Btn>
-                  ) : undefined
-                }
-              >
-                {g.linhas.map(({ t, nivel }) => {
-                  const e = ESTADO[t.status];
-                  const ativo = ATIVOS.has(t.status);
-                  const paravel = ativo && (t.kind === "agent_turn" ? t.conversa != null : t.process_id != null);
-                  return (
-                    <div key={t.id} className="bg-linha" style={{ paddingLeft: `calc(${nivel} * var(--space-3))` }}>
-                      <StatusDot tone={e.tone} title={e.txt} />
-                      <span className="bg-tipo">{TIPO[t.kind]}</span>
-                      <span className="bg-resumo ellipsis" title={t.motivo ? `${t.summary || t.id}\n${t.motivo}` : t.summary || t.id}>
-                        {t.summary || t.id}
-                        {t.motivo ? <span className="bg-motivo"> · {t.motivo}</span> : null}
-                      </span>
-                      <span className="bg-selos">
-                        {t.origin !== "agent" && t.origin !== "argus" ? <Chip>{ORIGEM[t.origin]}</Chip> : null}
-                        {t.solto ? <Chip title="Solto em segundo plano: o fim pode chegar num turno seguinte">solto</Chip> : null}
-                      </span>
-                      <span className="bg-estado">{e.txt}</span>
-                      <span className="bg-dur">{duracao(t, agora)}</span>
-                      <span className="bg-acao">
-                        {paravel ? (
-                          <button type="button" className="bg-parar" onClick={() => void parar(t)} title={t.kind === "agent_turn" ? "Parar o turno" : "Encerrar o processo"}>
-                            <Square size={12} />
-                          </button>
-                        ) : null}
-                      </span>
-                    </div>
-                  );
-                })}
-              </Card>
+              <CartaoGrupo key={g.chave} g={g} agora={agora} onAbrir={openSession} onParar={(t) => void parar(t)} />
             ))}
           </div>
         )}
       </div>
       <AreaStatus>{totalAtivos === 1 ? "1 em andamento" : `${totalAtivos} em andamento`}</AreaStatus>
+    </div>
+  );
+}
+
+/** Uma conversa (ou o trabalho do Argus num projeto) e suas linhas. */
+function CartaoGrupo({
+  g,
+  agora,
+  onAbrir,
+  onParar,
+}: {
+  g: Grupo;
+  agora: number;
+  onAbrir: (id: TaskId) => void;
+  onParar: (t: BackgroundTask) => void;
+}) {
+  return (
+    <Card
+      title={
+        <span className="bg-ct">
+          {g.nome}
+          <em className="bg-sub">{g.conversa != null ? `conversa #${g.conversa}` : "do Argus"}</em>
+        </span>
+      }
+      actions={
+        g.conversa != null ? (
+          <Btn variant="ghost" small onClick={() => onAbrir(g.conversa!)} title="Abrir a conversa">
+            <ExternalLink size={13} /> Abrir
+          </Btn>
+        ) : undefined
+      }
+    >
+      {g.linhas.map(({ t, nivel }) => (
+        <LinhaTarefa key={t.id} t={t} nivel={nivel} agora={agora} onParar={() => onParar(t)} />
+      ))}
+    </Card>
+  );
+}
+
+function LinhaTarefa({ t, nivel, agora, onParar }: { t: BackgroundTask; nivel: number; agora: number; onParar: () => void }) {
+  const e = ESTADO[t.status];
+  const ativo = ATIVOS.has(t.status);
+  const paravel = ativo && (t.kind === "agent_turn" ? t.conversa != null : t.process_id != null);
+  return (
+    <div className="bg-linha" style={{ paddingLeft: `calc(${nivel} * var(--space-3))` }}>
+      <StatusDot tone={e.tone} title={e.txt} />
+      <span className="bg-tipo">{TIPO[t.kind]}</span>
+      <span className="bg-resumo ellipsis" title={t.motivo ? `${t.summary || t.id}\n${t.motivo}` : t.summary || t.id}>
+        {t.summary || t.id}
+        {t.motivo ? <span className="bg-motivo"> · {t.motivo}</span> : null}
+      </span>
+      <span className="bg-selos">
+        {t.origin !== "agent" && t.origin !== "argus" ? <Chip>{ORIGEM[t.origin]}</Chip> : null}
+        {t.solto ? <Chip title="Solto em segundo plano: o fim pode chegar num turno seguinte">solto</Chip> : null}
+      </span>
+      <span className="bg-estado">{e.txt}</span>
+      <span className="bg-dur">{duracao(t, agora)}</span>
+      <span className="bg-acao">
+        {paravel ? (
+          <button type="button" className="bg-parar" onClick={onParar} title={t.kind === "agent_turn" ? "Parar o turno" : "Encerrar o processo"}>
+            <Square size={12} />
+          </button>
+        ) : null}
+      </span>
     </div>
   );
 }

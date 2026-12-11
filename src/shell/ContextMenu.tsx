@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface MenuItem {
   label: string;
@@ -60,7 +61,10 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     list[next]?.focus();
   };
 
-  return (
+  // Portal no <body>: dentro de um painel com `backdrop-filter` (tema Vidro) o
+  // `position: fixed` passa a ser relativo ao painel e o menu era cortado pela
+  // borda da barra lateral.
+  return createPortal(
     <div ref={ref} className="wb-menu" role="menu" style={pos} onKeyDown={onArrows}>
       {items.map((item) => (
         <div key={item.label} className="wb-menu-row">
@@ -78,6 +82,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
           </button>
         </div>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }

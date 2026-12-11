@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+pub mod confianca;
 pub mod context;
 pub mod elenco;
 pub mod gemini;
@@ -11,5 +12,6 @@ pub mod opencode_session;
 pub mod orchestrator;
 pub mod provider;
 pub mod segundo_plano;
+pub mod shell_usuario;
 pub mod titler;
 pub mod todos;

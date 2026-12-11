@@ -213,6 +213,10 @@ export type AgentEvent =
   | { ThinkingDelta: string }
   | { SubagentProgress: SubagentProgress }
   | { Notice: { level: "info" | "warn" | "err"; text: string } }
+  /** Hook que disparou (claude). `outcome`: "success", "error" ou "cancelled". */
+  | { Hook: { name: string; event: string; outcome: string; code: number | null; detail: string } }
+  /** Conferência da caracterização depois do turno (feita pelo Argus, sem IA). */
+  | { Caracterizacao: Caracterizacao }
   | { ToolUse: { name: string; input: unknown } }
   /** Saída de uma ferramenta comum, na mesma ordem dos `ToolUse` do mesmo dono (cortada em 4000 caracteres). */
   | { ToolResult: { ok: boolean; output: string } }
@@ -353,6 +357,8 @@ export interface Task {
   title?: string | null;
   /** O título veio do titler (é reavaliado quando o assunto muda); false no posto à mão. */
   title_auto?: boolean;
+  /** Último nome do titler, guardado ao pôr um nome à mão ("Voltar ao nome automático"). */
+  titulo_automatico?: string | null;
 }
 
 /** Modo de acesso por conversa: "plan" só lê e propõe; "bypass" roda sem pedir aprovação. */
@@ -703,6 +709,8 @@ export interface SystemMedia {
   /** Posição e duração da faixa em ms; null quando o player não informa. */
   position_ms?: number | null;
   duration_ms?: number | null;
+  /** Endereço da capa no player (Linux); muda quando a miniatura nova chega. */
+  art_key?: string | null;
 }
 
 /** Monitor visto pela ilha (pixels físicos). */
@@ -1326,4 +1334,60 @@ export interface PreviewPlugin {
   scripts_vite: string[];
   /** Portas locais para onde o proxy do vite.config repassa (a Prévia sobe o servidor delas junto). */
   portas_proxy: number[];
+}
+
+// ---------------------------------------------------------------- mapa de qualidade (espelha argus_core::qualidade)
+
+export interface QualidadeRotina {
+  nome: string;
+  linha: number;
+  linhas: number;
+  complexidade: number;
+  aninhamento: number;
+  /** 0 a 100: 20+ atenção, 50+ grave. */
+  ruim: number;
+}
+
+export interface QualidadeUnidade {
+  nome: string;
+  pasta: string;
+  caminho: string;
+  linhas: number;
+  /** 0 a 100: menos de 50 ruim, menos de 80 atenção. */
+  nota: number;
+  problemas: string[];
+  opinioes: string[];
+  rotinas: QualidadeRotina[];
+  usa: string[];
+}
+
+export interface QualidadeMapa {
+  raiz: string;
+  resumo: { nota: number; vermelhas: number; amarelas: number; verdes: number; arquivos: number; linhas: number; ignorados: number };
+  units: QualidadeUnidade[];
+}
+
+export interface HtmlAberto {
+  caminho: string;
+  conteudo: string;
+}
+
+/** Resultado da conferência da caracterização (`crates/core/src/caracterizacao.rs`). */
+export interface Caracterizacao {
+  /** "ok", "diferente", "erro" ou "aprovar" (falta ativar no projeto). */
+  estado: "ok" | "diferente" | "erro" | "aprovar";
+  comando: string;
+  total: number;
+  faltaram: string[];
+  sobraram: string[];
+  cortadas: number;
+  /** Linhas diferentes (troca de uma linha conta uma vez); 0 em cartão antigo. */
+  diferentes?: number;
+  esperado_mudou: boolean;
+  saida: string;
+  /** Digital do registro quando o cartão foi gerado ("Ativar" manda de volta). */
+  digital?: string;
+  /** Caminhos comparados, relativos ao projeto. */
+  esperado?: string;
+  atual?: string | null;
 }

@@ -1,0 +1,6 @@
+{
+  "comando": "cargo test -q -p argus-core --lib caracterizacao_do_orquestrador -- --ignored",
+  "esperado": "testes/orquestrador/esperado.txt",
+  "atual": "testes/orquestrador/atual.txt",
+  "tempo_s": 300
+}

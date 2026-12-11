@@ -603,6 +603,32 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       return;
     }
 
+    // "!comando": roda no shell da pasta, sem a IA (modo bash da CLI). A saída
+    // entra no chat como bloco de comando; anexos e citação ficam na caixa.
+    if (raw.startsWith("!") && raw.length > 1) {
+      if (taskId == null) {
+        setNotice({ tone: "info", text: "O ! roda na pasta de uma conversa aberta. Envie o primeiro pedido e depois use !comando." });
+        return;
+      }
+      if (busy) {
+        setNotice({ tone: "info", text: "Espere o turno terminar para rodar um comando com !." });
+        return;
+      }
+      // Enquanto o comando roda, a caixa não envia nada: um pedido ou outro "!"
+      // no meio deixaria a saída pendurada no bloco errado.
+      setText("");
+      setSending(true);
+      try {
+        await api.taskShell(taskId, raw.slice(1).trim());
+      } catch (e) {
+        setText(raw);
+        setNotice({ tone: "err", text: errorMessage(e) });
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     // Em "todo envio": reescreve e devolve o texto à caixa; o envio sai no
     // Enter seguinte, com o usuário tendo visto o que vai.
     if (mode === "auto" && autoDone.current !== raw && !polishing) {

@@ -631,8 +631,9 @@ function chatEntries(events, owner) {
     }
     if ("SubagentEnd" in event) continue;
     if (u.owner !== owner) continue;
-    // Um turno novo descarta saídas que nunca vieram (turno interrompido).
-    if ("User" in event) pending.length = 0;
+    // Um turno novo descarta saídas que nunca vieram (turno interrompido); o fim
+    // do turno também, para a saída de um "!" não pendurar numa ferramenta velha.
+    if ("User" in event || "Result" in event) pending.length = 0;
     if ("User" in event) out.push({ type: "user", text: String(event.User) });
     else if ("Text" in event) {
       if (String(event.Text).trim()) out.push({ type: "text", text: String(event.Text) });

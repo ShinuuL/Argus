@@ -763,10 +763,26 @@ fn audit_proc(
     if let Some((label, port, cwd)) = alvo {
         e = e.detail("servidor", label).detail("porta", port as i64);
         if let Some(c) = cwd {
-            e = e.project(c.to_string_lossy().into_owned());
+            // O servidor roda numa subpasta (`mini-erp\api\`); o projeto da
+            // trilha é a pasta do repositório, e a subpasta vai no detalhe.
+            let projeto = projeto_da_pasta(&c);
+            if projeto != c {
+                e = e.detail("pasta", c.to_string_lossy().into_owned());
+            }
+            e = e.project(projeto.to_string_lossy().into_owned());
         }
     }
     crate::audit::log(e);
+}
+
+/// Pasta do projeto que contém `dir`: o primeiro ancestral (inclusive ele)
+/// com `.git`, `AGENTS.md`, `CLAUDE.md` ou `.argus`. Sem nenhum, o próprio `dir`.
+fn projeto_da_pasta(dir: &Path) -> PathBuf {
+    const MARCAS: [&str; 4] = [".git", "AGENTS.md", "CLAUDE.md", ".argus"];
+    dir.ancestors()
+        .find(|a| MARCAS.iter().any(|m| a.join(m).exists()))
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| dir.to_path_buf())
 }
 
 /// Divide uma linha de comando respeitando aspas duplas.
@@ -892,6 +908,20 @@ pub fn apply_allowed_tools(mut spec: crate::agents::provider::CommandSpec, proje
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servidor_em_subpasta_e_do_projeto_com_git() {
+        let g = tempfile::tempdir().unwrap();
+        let api = g.path().join("mini-erp/api");
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::create_dir_all(g.path().join("mini-erp/.git")).unwrap();
+        assert_eq!(projeto_da_pasta(&api), g.path().join("mini-erp"));
+        let solta = g.path().join("solta");
+        std::fs::create_dir_all(&solta).unwrap();
+        // Sem marca em nenhum ancestral dentro do temporário, sobe até achar
+        // ou devolve a própria pasta: nunca devolve vazio.
+        assert!(solta.starts_with(projeto_da_pasta(&solta)));
+    }
 
     const NETSTAT: &str = "
 Conexões ativas

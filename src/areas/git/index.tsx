@@ -20,7 +20,7 @@
  *    "Quando" linha por linha.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, baseName, errorMessage, type CommitInfo, type Path } from "@/api";
+import { api, baseName, errorMessage, type CommitInfo, type Path, type ProjectStatus } from "@/api";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { useActiveContext } from "@/shell/useActiveContext";
 import { connectionsRepo, connectionsStatus, type Connection, type RepoInfo } from "@/views/connections/api";
@@ -293,38 +293,24 @@ function ConnCard({ c }: { c: Connection }) {
   );
 }
 
-export default function GitArea() {
-  const projects = useApp((s) => s.projects);
-  const statuses = useApp((s) => s.statuses);
-  const { taskId, project } = useActiveContext();
-  const [tab, setTab] = useState<GitTab>(taskId != null ? "changes" : "repos");
-  const [selPr, setSelPr] = useState<string | null>(null);
-  // showChanges() (comando /diff, barra de status, "Revisar" do inspetor) sempre cai na revisão.
-  const diffRev = useLayout((s) => s.diffRev);
-  useEffect(() => {
-    if (diffRev > 0) setTab("changes");
-  }, [diffRev]);
-  const conns = useConnections();
-  const gitProjects = useMemo(() => projects.map((p) => p.path).filter((p) => statuses[p] != null), [projects, statuses]);
-  const { repos, faltam, refresh } = useRepos(gitProjects, tab === "prs" || tab === "repos");
-  const { files } = useSessionDiff(taskId);
+type Statuses = Record<Path, ProjectStatus | null>;
+type Repos = Record<Path, Repo>;
 
-  const gh = conns.list?.find((c) => c.id === "gh");
-  const prs: PrRow[] = useMemo(
-    () =>
-      gitProjects.flatMap((p) => {
-        const r = repos[p];
-        return r && typeof r === "object"
-          ? r.pull_requests.map((pr) => ({ key: `${r.name_with_owner}#${pr.number}`, project: p, repo: r, number: pr.number, title: pr.title }))
-          : [];
-      }),
-    [gitProjects, repos],
-  );
-  const loading = faltam > 0;
-  const ghRepos = gitProjects.filter((p) => repos[p] && typeof repos[p] === "object").length;
-  const pr = prs.find((r) => r.key === selPr) ?? null;
-  const changesCount = taskId != null ? files.length : (project ? statuses[project]?.changed_files.length : 0) ?? 0;
+/** O `gh` respondeu com um repositório (não está consultando, não é erro). */
+const ehRepo = (r: Repo): r is RepoInfo => !!r && typeof r === "object";
 
+/** PRs abertos de todos os repositórios do GitHub. */
+function listarPrs(gitProjects: Path[], repos: Repos): PrRow[] {
+  return gitProjects.flatMap((p) => {
+    const r = repos[p];
+    return ehRepo(r)
+      ? r.pull_requests.map((pr) => ({ key: `${r.name_with_owner}#${pr.number}`, project: p, repo: r, number: pr.number, title: pr.title }))
+      : [];
+  });
+}
+
+/** Idade do último commit de cada repositório, do mais parado para o mais recente. */
+function useInatividade(gitProjects: Path[], statuses: Statuses) {
   /*
    * "Agora" recalculado só quando os dados mudam, não a cada render: a idade
    * em dias não precisa de precisão de milissegundo, e um Date.now() solto no
@@ -343,133 +329,31 @@ export default function GitArea() {
     [gitProjects, statuses, agora],
   );
   const parados = useMemo(() => inatividade.filter((r) => r.dias == null || r.dias >= PARADO_DIAS), [inatividade]);
+  return { agora, inatividade, parados };
+}
 
-  /** Branch atual + remoto, usado na coluna de Repositórios. */
-  const branchCell = (p: Path) => {
-    const s = statuses[p];
-    const r = repos[p];
-    const padrao = r && typeof r === "object" ? r.default_branch : null;
-    const fora = padrao != null && s?.branch != null && s.branch !== padrao;
-    return (
-      <span className="ui-mono" title={padrao ? `branch padrão do repositório: ${padrao}` : undefined}>
-        {s?.branch ?? "HEAD destacado"}
-        {fora && <span className="ui-mut"> ≠ {padrao}</span>}
-      </span>
-    );
-  };
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
-  const prCols: Column<PrRow>[] = [
-    { key: "pr", header: "PR", render: (r) => `#${r.number} ${r.title}` },
-    { key: "repo", header: "Repositório", render: (r) => r.repo.name_with_owner.split("/").pop() },
-    { key: "branch", header: "Branch", render: () => <span className="ui-mut" title={NO_DATA}>—</span> },
-    { key: "checks", header: "Checks", render: () => <Chip title={NO_DATA}>—</Chip> },
-    { key: "rev", header: "Revisão", render: () => <Chip title={NO_DATA}>—</Chip> },
-    { key: "upd", header: "Atualizado", render: () => <span className="ui-mut" title={NO_DATA}>—</span> },
-  ];
+export default function GitArea() {
+  const projects = useApp((s) => s.projects);
+  const statuses = useApp((s) => s.statuses);
+  const { taskId, project } = useActiveContext();
+  const [tab, setTab] = useState<GitTab>(taskId != null ? "changes" : "repos");
+  const [selPr, setSelPr] = useState<string | null>(null);
+  // showChanges() (comando /diff, barra de status, "Revisar" do inspetor) sempre cai na revisão.
+  const diffRev = useLayout((s) => s.diffRev);
+  useEffect(() => {
+    if (diffRev > 0) setTab("changes");
+  }, [diffRev]);
+  const conns = useConnections();
+  const gitProjects = useMemo(() => projects.map((p) => p.path).filter((p) => statuses[p] != null), [projects, statuses]);
+  const { repos, faltam, refresh } = useRepos(gitProjects, tab === "prs" || tab === "repos");
+  const { files } = useSessionDiff(taskId);
+  const prs = useMemo(() => listarPrs(gitProjects, repos), [gitProjects, repos]);
+  const { agora, inatividade, parados } = useInatividade(gitProjects, statuses);
 
-  /** Repositórios: a antiga tabela de repos com as colunas que eram de "Branches locais". */
-  const repoCols: Column<Path>[] = [
-    { key: "name", header: "Projeto", render: (p) => baseName(p) },
-    {
-      key: "gh",
-      header: "GitHub",
-      render: (p) => {
-        const r = repos[p];
-        return r === undefined ? (
-          <span className="ui-mut">consultando…</span>
-        ) : r === null ? (
-          <span className="ui-mut">não é GitHub</span>
-        ) : typeof r === "string" ? (
-          <Chip tone="bad" title={r}>erro</Chip>
-        ) : (
-          r.name_with_owner
-        );
-      },
-    },
-    { key: "branch", header: "Branch", render: branchCell },
-    {
-      key: "sync",
-      header: "Remoto",
-      render: (p) => {
-        const s = statuses[p];
-        if (!s) return "—";
-        if (!s.ahead && !s.behind) return <Chip tone="ok">em dia</Chip>;
-        return (
-          <span className="gt-chips">
-            {s.ahead > 0 && <Chip tone="info">{s.ahead} à frente</Chip>}
-            {s.behind > 0 && <Chip tone="warn">{s.behind} atrás</Chip>}
-          </span>
-        );
-      },
-    },
-    { key: "chg", header: "Alterados", right: true, render: (p) => statuses[p]?.changed_files.length ?? 0 },
-    {
-      key: "prs",
-      header: "PRs",
-      right: true,
-      render: (p) => {
-        const r = repos[p];
-        return r && typeof r === "object" ? r.pull_requests.length : "—";
-      },
-    },
-    {
-      key: "when",
-      header: "Última alteração",
-      right: true,
-      render: (p) => {
-        const c = statuses[p]?.last_commit;
-        if (!c) return <span className="ui-mut">sem commit</span>;
-        const dias = Math.floor((agora - c.time * 1000) / DIA_MS);
-        return (
-          <span className={dias >= PARADO_DIAS ? "ui-mut" : undefined} title={`${dataHora(c.time)} · ${c.message.split("\n")[0]}`}>
-            {haQuanto(dias)}
-          </span>
-        );
-      },
-    },
-    {
-      key: "open",
-      header: "",
-      right: true,
-      render: (p) => {
-        const r = repos[p];
-        return r && typeof r === "object" ? (
-          <Btn variant="ghost" small onClick={(e) => (e.stopPropagation(), void api.systemOpenUrl(r.url))}>Abrir</Btn>
-        ) : null;
-      },
-    },
-  ];
-
-  const idleCols: Column<IdleRow>[] = [
-    { key: "name", header: "Projeto", render: (r) => baseName(r.path) },
-    {
-      key: "idade",
-      // "Ociosidade" e não "Parado há": a coluna também mostra "hoje", e
-      // "Parado há: hoje" seria a tabela se contradizendo.
-      header: "Ociosidade",
-      render: (r) => <Chip tone={tomDaIdade(r.dias)}>{r.dias == null ? "sem commit" : haQuanto(r.dias)}</Chip>,
-    },
-    { key: "data", header: "Última alteração", render: (r) => <span className="ui-mut">{r.commit ? dataHora(r.commit.time) : "—"}</span> },
-    { key: "msg", header: "Último commit", render: (r) => <span className="ellipsis gt-last">{r.commit?.message.split("\n")[0] ?? "—"}</span> },
-    { key: "autor", header: "Autor", render: (r) => <span className="ui-mut">{r.commit?.author ?? "—"}</span> },
-    { key: "branch", header: "Branch", render: (r) => <span className="ui-mono">{statuses[r.path]?.branch ?? "HEAD destacado"}</span> },
-    {
-      key: "pend",
-      header: "Não commitado",
-      right: true,
-      render: (r) => {
-        const n = statuses[r.path]?.changed_files.length ?? 0;
-        // Parado há meses *com* alteração solta na pasta é o caso que merece o olho.
-        return n === 0 ? <span className="ui-mut">—</span> : <Chip tone="warn">{n}</Chip>;
-      },
-    },
-  ];
-
-  const askAgent = (r: PrRow) => {
-    const text = `Resolva os comentários de revisão do PR #${r.number} (${r.title}) em ${r.repo.url}/pull/${r.number}. Use \`gh pr view ${r.number} --comments\` para ler a revisão.`;
-    void navigator.clipboard?.writeText(text).catch(() => {});
-    useWorkbench.getState().openNewChat(r.project);
-  };
+  const loading = faltam > 0;
+  const changesCount = taskId != null ? files.length : (project ? statuses[project]?.changed_files.length : 0) ?? 0;
 
   /*
    * Sem projeto com git, as abas estão vazias **pelo mesmo motivo** — então o
@@ -481,9 +365,9 @@ export default function GitArea() {
   const semGit = gitProjects.length === 0 && tab !== "changes" && tab !== "conns";
 
   const sub = [
-    `${gitProjects.length} repositório${gitProjects.length === 1 ? "" : "s"}`,
+    plural(gitProjects.length, "repositório", "repositórios"),
     prs.length ? `${prs.length} PR${prs.length === 1 ? "" : "s"} aberto${prs.length === 1 ? "" : "s"}` : "",
-    parados.length ? `${parados.length} parado${parados.length === 1 ? "" : "s"}` : "",
+    parados.length ? plural(parados.length, "parado", "parados") : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -518,127 +402,281 @@ export default function GitArea() {
         {tab === "changes" ? (
           <Review taskId={taskId} project={project} />
         ) : semGit ? (
-          <div className="gt-body">
-            <Empty
-              icon={<Icon name="diff" size={20} />}
-              title="Nenhum projeto com git na pasta raiz"
-              action={<Btn onClick={() => void useApp.getState().pickRoot()}>Abrir pasta raiz</Btn>}
-            >
-              Com a pasta aberta, aqui ficam os repositórios, os pull requests, o que está parado há
-              tempo demais e as alterações que o agente fez — prontas para revisar antes de virar
-              commit.
-            </Empty>
-          </div>
+          <SemGit />
         ) : (
           <div className="gt-body">
-            {tab === "repos" && <DataTable columns={repoCols} rows={gitProjects} rowKey={(p) => p} filterText={(p) => p} filterLabel="Filtrar repositórios" />}
-
-            {tab === "prs" && (
-              <>
-                <DataTable
-                  columns={prCols}
-                  rows={prs}
-                  rowKey={(r) => r.key}
-                  filterText={(r) => `#${r.number} ${r.title} ${r.repo.name_with_owner}`}
-                  filterLabel="Filtrar PRs"
-                  selected={selPr}
-                  onRowClick={(r) => setSelPr(r.key)}
-                  empty={
-                    <Empty icon={<Icon name="diff" size={20} />} title={loading ? "Consultando o GitHub…" : "Nenhum PR aberto"}>
-                      {loading
-                        ? `Lendo os repositórios pela CLI do gh — faltam ${faltam}.`
-                        : "Nenhum dos repositórios do GitHub tem pull request aberto agora."}
-                    </Empty>
-                  }
-                />
-                {pr && (
-                  <div className="ui-card gt-action">
-                    <StatusDot tone="info" />
-                    <span className="gt-grow">
-                      #{pr.number} {pr.title} · <span className="ui-mut">{pr.repo.name_with_owner}</span>
-                    </span>
-                    <Btn variant="ghost" onClick={() => void api.systemOpenUrl(`${pr.repo.url}/pull/${pr.number}`)}>Abrir no navegador</Btn>
-                    <Btn onClick={() => askAgent(pr)} title="Abre uma conversa nova no projeto; o pedido vai para a área de transferência">
-                      Pedir ao agente para resolver
-                    </Btn>
-                  </div>
-                )}
-              </>
-            )}
-
-            {tab === "idle" && (
-              <>
-                <p className="ui-mut ui-sm gt-hint">
-                  Todos os repositórios, do mais parado para o mais recente. Os {PARADO_DIAS} dias são
-                  a linha de corte do contador da aba; a lista mostra o resto para a comparação fazer
-                  sentido.
-                </p>
-                <DataTable
-                  columns={idleCols}
-                  rows={inatividade}
-                  rowKey={(r) => r.path}
-                  filterText={(r) => r.path}
-                  filterLabel="Filtrar repositórios"
-                  empty={
-                    <Empty icon={<Icon name="history" size={20} />} title="Nenhum repositório para medir">
-                      A idade vem do último commit de cada projeto da pasta raiz.
-                    </Empty>
-                  }
-                />
-                {parados.length === 0 && inatividade.length > 0 && (
-                  <p className="ui-mut ui-sm">
-                    Nenhum projeto passou de {PARADO_DIAS} dias sem commit.
-                  </p>
-                )}
-              </>
-            )}
-
-            {tab === "conns" && (
-              <>
-                <p className="ui-desc gt-hint">
-                  O Argus pergunta a cada CLI se ela está na máquina e se tem login — e é só isso
-                  que ele lê. Nenhuma credencial passa por aqui: o que a CLI responder com a
-                  palavra "token" é descartado antes de qualquer leitura.
-                </p>
-                {conns.error && <p className="gt-err-in ui-sm">{conns.error}</p>}
-                {conns.list === null && !conns.error && <p className="ui-mut ui-sm">Consultando as CLIs…</p>}
-                <div className="gt-conn-grid">
-                  {conns.list?.map((c) => (
-                    <ConnCard key={c.id} c={c} />
-                  ))}
-                </div>
-                {/*
-                  * Login direto (OAuth) ainda não existe, e dizer isso aqui é melhor do que
-                  * deixar o usuário procurar o botão. A regra que impedia mudou em 30/11
-                  * (ver "Cofre de credenciais" no PROXIMOS_PASSOS.md); o que falta agora é o
-                  * cofre, não a permissão.
-                  */}
-                <div className="ui-card">
-                  <div className="ui-card-h">Entrar com Google ou GitHub</div>
-                  <p className="ui-desc">
-                    Ainda não dá. Até 30/11 a regra do projeto proibia o Argus de guardar
-                    credencial, e por isso toda conexão passa por uma CLI que faz o próprio login.
-                    A regra mudou: o caminho agora é o cofre (chave no keyring do Windows, o
-                    agente nunca vê o segredo), e com ele entram o OAuth do Google e do GitHub —
-                    e os serviços que não têm CLI nenhuma, por MCP.
-                  </p>
-                  <p className="ui-mut ui-sm">Desenho e ordem em PROXIMOS_PASSOS.md › Cofre de credenciais.</p>
-                </div>
-              </>
-            )}
+            {tab === "repos" && <AbaRepos gitProjects={gitProjects} statuses={statuses} repos={repos} agora={agora} />}
+            {tab === "prs" && <AbaPrs prs={prs} loading={loading} faltam={faltam} selPr={selPr} setSelPr={setSelPr} />}
+            {tab === "idle" && <AbaInatividade inatividade={inatividade} parados={parados} statuses={statuses} />}
+            {tab === "conns" && <AbaConexoes conns={conns} />}
           </div>
         )}
 
         {tab !== "changes" && (
-          <AreaStatus>
-            <StatusDot tone={gh?.logged_in ? "ok" : gh ? "warn" : undefined} />
-            <span>{!gh ? "GitHub: verificando…" : gh.logged_in ? `GitHub conectado${gh.account ? ` · ${gh.account}` : ""}` : gh.installed ? "GitHub não conectado" : "CLI gh não instalada"}</span>
-            <span className="ui-sp" />
-            {parados.length > 0 && <span>{parados.length} parado{parados.length === 1 ? "" : "s"} há {PARADO_DIAS}+ dias</span>}
-            <span>{ghRepos} de {gitProjects.length} repositórios no GitHub</span>
-          </AreaStatus>
+          <RodapeGit gh={conns.list?.find((c) => c.id === "gh")} parados={parados.length} ghRepos={gitProjects.filter((p) => ehRepo(repos[p])).length} total={gitProjects.length} />
         )}
       </div>
     </div>
+  );
+}
+
+function SemGit() {
+  return (
+    <div className="gt-body">
+      <Empty
+        icon={<Icon name="diff" size={20} />}
+        title="Nenhum projeto com git na pasta raiz"
+        action={<Btn onClick={() => void useApp.getState().pickRoot()}>Abrir pasta raiz</Btn>}
+      >
+        Com a pasta aberta, aqui ficam os repositórios, os pull requests, o que está parado há
+        tempo demais e as alterações que o agente fez — prontas para revisar antes de virar
+        commit.
+      </Empty>
+    </div>
+  );
+}
+
+function RodapeGit({ gh, parados, ghRepos, total }: { gh: Connection | undefined; parados: number; ghRepos: number; total: number }) {
+  const estado = !gh
+    ? "GitHub: verificando…"
+    : gh.logged_in
+      ? `GitHub conectado${gh.account ? ` · ${gh.account}` : ""}`
+      : gh.installed
+        ? "GitHub não conectado"
+        : "CLI gh não instalada";
+  return (
+    <AreaStatus>
+      <StatusDot tone={gh?.logged_in ? "ok" : gh ? "warn" : undefined} />
+      <span>{estado}</span>
+      <span className="ui-sp" />
+      {parados > 0 && <span>{parados} parado{parados === 1 ? "" : "s"} há {PARADO_DIAS}+ dias</span>}
+      <span>{ghRepos} de {total} repositórios no GitHub</span>
+    </AreaStatus>
+  );
+}
+
+/** Célula do GitHub: consultando, não é GitHub, erro ou o nome do repositório. */
+function CelulaGithub({ r }: { r: Repo }) {
+  if (r === undefined) return <span className="ui-mut">consultando…</span>;
+  if (r === null) return <span className="ui-mut">não é GitHub</span>;
+  if (typeof r === "string") return <Chip tone="bad" title={r}>erro</Chip>;
+  return <>{r.name_with_owner}</>;
+}
+
+/** Branch atual + aviso quando difere da padrão do repositório. */
+function CelulaBranch({ s, r }: { s: ProjectStatus | null | undefined; r: Repo }) {
+  const padrao = ehRepo(r) ? r.default_branch : null;
+  const fora = padrao != null && s?.branch != null && s.branch !== padrao;
+  return (
+    <span className="ui-mono" title={padrao ? `branch padrão do repositório: ${padrao}` : undefined}>
+      {s?.branch ?? "HEAD destacado"}
+      {fora && <span className="ui-mut"> ≠ {padrao}</span>}
+    </span>
+  );
+}
+
+function CelulaRemoto({ s }: { s: ProjectStatus | null | undefined }) {
+  if (!s) return <>—</>;
+  if (!s.ahead && !s.behind) return <Chip tone="ok">em dia</Chip>;
+  return (
+    <span className="gt-chips">
+      {s.ahead > 0 && <Chip tone="info">{s.ahead} à frente</Chip>}
+      {s.behind > 0 && <Chip tone="warn">{s.behind} atrás</Chip>}
+    </span>
+  );
+}
+
+function CelulaUltimo({ c, agora }: { c: CommitInfo | null | undefined; agora: number }) {
+  if (!c) return <span className="ui-mut">sem commit</span>;
+  const dias = Math.floor((agora - c.time * 1000) / DIA_MS);
+  return (
+    <span className={dias >= PARADO_DIAS ? "ui-mut" : undefined} title={`${dataHora(c.time)} · ${c.message.split("\n")[0]}`}>
+      {haQuanto(dias)}
+    </span>
+  );
+}
+
+/** Repositórios: a antiga tabela de repos com as colunas que eram de "Branches locais". */
+function AbaRepos({ gitProjects, statuses, repos, agora }: { gitProjects: Path[]; statuses: Statuses; repos: Repos; agora: number }) {
+  const repoCols: Column<Path>[] = [
+    { key: "name", header: "Projeto", render: (p) => baseName(p) },
+    { key: "gh", header: "GitHub", render: (p) => <CelulaGithub r={repos[p]} /> },
+    { key: "branch", header: "Branch", render: (p) => <CelulaBranch s={statuses[p]} r={repos[p]} /> },
+    { key: "sync", header: "Remoto", render: (p) => <CelulaRemoto s={statuses[p]} /> },
+    { key: "chg", header: "Alterados", right: true, render: (p) => statuses[p]?.changed_files.length ?? 0 },
+    {
+      key: "prs",
+      header: "PRs",
+      right: true,
+      render: (p) => {
+        const r = repos[p];
+        return ehRepo(r) ? r.pull_requests.length : "—";
+      },
+    },
+    { key: "when", header: "Última alteração", right: true, render: (p) => <CelulaUltimo c={statuses[p]?.last_commit} agora={agora} /> },
+    {
+      key: "open",
+      header: "",
+      right: true,
+      render: (p) => {
+        const r = repos[p];
+        return ehRepo(r) ? (
+          <Btn variant="ghost" small onClick={(e) => (e.stopPropagation(), void api.systemOpenUrl(r.url))}>Abrir</Btn>
+        ) : null;
+      },
+    },
+  ];
+  return <DataTable columns={repoCols} rows={gitProjects} rowKey={(p) => p} filterText={(p) => p} filterLabel="Filtrar repositórios" />;
+}
+
+const PR_COLS: Column<PrRow>[] = [
+  { key: "pr", header: "PR", render: (r) => `#${r.number} ${r.title}` },
+  { key: "repo", header: "Repositório", render: (r) => r.repo.name_with_owner.split("/").pop() },
+  { key: "branch", header: "Branch", render: () => <span className="ui-mut" title={NO_DATA}>—</span> },
+  { key: "checks", header: "Checks", render: () => <Chip title={NO_DATA}>—</Chip> },
+  { key: "rev", header: "Revisão", render: () => <Chip title={NO_DATA}>—</Chip> },
+  { key: "upd", header: "Atualizado", render: () => <span className="ui-mut" title={NO_DATA}>—</span> },
+];
+
+function askAgent(r: PrRow) {
+  const text = `Resolva os comentários de revisão do PR #${r.number} (${r.title}) em ${r.repo.url}/pull/${r.number}. Use \`gh pr view ${r.number} --comments\` para ler a revisão.`;
+  void navigator.clipboard?.writeText(text).catch(() => {});
+  useWorkbench.getState().openNewChat(r.project);
+}
+
+function AbaPrs({
+  prs,
+  loading,
+  faltam,
+  selPr,
+  setSelPr,
+}: {
+  prs: PrRow[];
+  loading: boolean;
+  faltam: number;
+  selPr: string | null;
+  setSelPr: (k: string) => void;
+}) {
+  const pr = prs.find((r) => r.key === selPr) ?? null;
+  return (
+    <>
+      <DataTable
+        columns={PR_COLS}
+        rows={prs}
+        rowKey={(r) => r.key}
+        filterText={(r) => `#${r.number} ${r.title} ${r.repo.name_with_owner}`}
+        filterLabel="Filtrar PRs"
+        selected={selPr}
+        onRowClick={(r) => setSelPr(r.key)}
+        empty={
+          <Empty icon={<Icon name="diff" size={20} />} title={loading ? "Consultando o GitHub…" : "Nenhum PR aberto"}>
+            {loading
+              ? `Lendo os repositórios pela CLI do gh — faltam ${faltam}.`
+              : "Nenhum dos repositórios do GitHub tem pull request aberto agora."}
+          </Empty>
+        }
+      />
+      {pr && (
+        <div className="ui-card gt-action">
+          <StatusDot tone="info" />
+          <span className="gt-grow">
+            #{pr.number} {pr.title} · <span className="ui-mut">{pr.repo.name_with_owner}</span>
+          </span>
+          <Btn variant="ghost" onClick={() => void api.systemOpenUrl(`${pr.repo.url}/pull/${pr.number}`)}>Abrir no navegador</Btn>
+          <Btn onClick={() => askAgent(pr)} title="Abre uma conversa nova no projeto; o pedido vai para a área de transferência">
+            Pedir ao agente para resolver
+          </Btn>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AbaInatividade({ inatividade, parados, statuses }: { inatividade: IdleRow[]; parados: IdleRow[]; statuses: Statuses }) {
+  const idleCols: Column<IdleRow>[] = [
+    { key: "name", header: "Projeto", render: (r) => baseName(r.path) },
+    {
+      key: "idade",
+      // "Ociosidade" e não "Parado há": a coluna também mostra "hoje", e
+      // "Parado há: hoje" seria a tabela se contradizendo.
+      header: "Ociosidade",
+      render: (r) => <Chip tone={tomDaIdade(r.dias)}>{r.dias == null ? "sem commit" : haQuanto(r.dias)}</Chip>,
+    },
+    { key: "data", header: "Última alteração", render: (r) => <span className="ui-mut">{r.commit ? dataHora(r.commit.time) : "—"}</span> },
+    { key: "msg", header: "Último commit", render: (r) => <span className="ellipsis gt-last">{r.commit?.message.split("\n")[0] ?? "—"}</span> },
+    { key: "autor", header: "Autor", render: (r) => <span className="ui-mut">{r.commit?.author ?? "—"}</span> },
+    { key: "branch", header: "Branch", render: (r) => <span className="ui-mono">{statuses[r.path]?.branch ?? "HEAD destacado"}</span> },
+    {
+      key: "pend",
+      header: "Não commitado",
+      right: true,
+      render: (r) => {
+        const n = statuses[r.path]?.changed_files.length ?? 0;
+        // Parado há meses *com* alteração solta na pasta é o caso que merece o olho.
+        return n === 0 ? <span className="ui-mut">—</span> : <Chip tone="warn">{n}</Chip>;
+      },
+    },
+  ];
+  return (
+    <>
+      <p className="ui-mut ui-sm gt-hint">
+        Todos os repositórios, do mais parado para o mais recente. Os {PARADO_DIAS} dias são
+        a linha de corte do contador da aba; a lista mostra o resto para a comparação fazer
+        sentido.
+      </p>
+      <DataTable
+        columns={idleCols}
+        rows={inatividade}
+        rowKey={(r) => r.path}
+        filterText={(r) => r.path}
+        filterLabel="Filtrar repositórios"
+        empty={
+          <Empty icon={<Icon name="history" size={20} />} title="Nenhum repositório para medir">
+            A idade vem do último commit de cada projeto da pasta raiz.
+          </Empty>
+        }
+      />
+      {parados.length === 0 && inatividade.length > 0 && (
+        <p className="ui-mut ui-sm">
+          Nenhum projeto passou de {PARADO_DIAS} dias sem commit.
+        </p>
+      )}
+    </>
+  );
+}
+
+function AbaConexoes({ conns }: { conns: ReturnType<typeof useConnections> }) {
+  return (
+    <>
+      <p className="ui-desc gt-hint">
+        O Argus pergunta a cada CLI se ela está na máquina e se tem login — e é só isso
+        que ele lê. Nenhuma credencial passa por aqui: o que a CLI responder com a
+        palavra "token" é descartado antes de qualquer leitura.
+      </p>
+      {conns.error && <p className="gt-err-in ui-sm">{conns.error}</p>}
+      {conns.list === null && !conns.error && <p className="ui-mut ui-sm">Consultando as CLIs…</p>}
+      <div className="gt-conn-grid">
+        {conns.list?.map((c) => (
+          <ConnCard key={c.id} c={c} />
+        ))}
+      </div>
+      {/*
+        * Login direto (OAuth) ainda não existe, e dizer isso aqui é melhor do que
+        * deixar o usuário procurar o botão. A regra que impedia mudou em 30/11
+        * (ver "Cofre de credenciais" no PROXIMOS_PASSOS.md); o que falta agora é o
+        * cofre, não a permissão.
+        */}
+      <div className="ui-card">
+        <div className="ui-card-h">Entrar com Google ou GitHub</div>
+        <p className="ui-desc">
+          Ainda não dá. Até 30/11 a regra do projeto proibia o Argus de guardar
+          credencial, e por isso toda conexão passa por uma CLI que faz o próprio login.
+          A regra mudou: o caminho agora é o cofre (chave no keyring do Windows, o
+          agente nunca vê o segredo), e com ele entram o OAuth do Google e do GitHub —
+          e os serviços que não têm CLI nenhuma, por MCP.
+        </p>
+        <p className="ui-mut ui-sm">Desenho e ordem em PROXIMOS_PASSOS.md › Cofre de credenciais.</p>
+      </div>
+    </>
   );
 }

@@ -14,6 +14,11 @@ body,
   overflow: hidden;
 }
 
+/* Ver `repintar` em Ilha.tsx: muda a camada inteira por dois quadros. */
+.ilha-repinta .ilha {
+  opacity: 0.999;
+}
+
 body {
   font: var(--font-ui);
   color: var(--text);
@@ -691,5 +696,17 @@ body {
 @media (prefers-reduced-transparency: reduce) {
   .ilha--spatial {
     --ilha-fundo: var(--bg);
+  }
+}
+
+/* Pedido recolhido: a compacta lembra que há pergunta ou permissão esperando. */
+.ilha-selo--pedido {
+  background: var(--accent);
+  color: var(--on-accent);
+  animation: ilha-pulso 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ilha-selo--pedido {
+    animation: none;
   }
 }

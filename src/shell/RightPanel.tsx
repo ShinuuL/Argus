@@ -35,8 +35,8 @@ function useChangeCount(taskId: TaskId | null, project: Path | null): number {
 
 /**
  * Inspetor da área de conversas (Ctrl+.): Alterações (diff com Aplicar e
- * Descartar), Arquivos, Agentes e Pendências (check-list do markdown do projeto). O mapa grande abre pelo botão do próprio
- * Mapa de agentes (um só ícone de expandir no canto).
+ * Descartar), Arquivos, Agentes e Pendências (check-list do markdown do projeto). O mapa
+ * compacto de agentes fica no pé da barra esquerda (`MapaLateral`); o grande abre numa aba.
  * Servidores também aparece aqui, ao lado de Agentes (a área própria continua na barra de ícones).
  */
 export function RightPanel({ ctx }: { ctx: ActiveContext }) {

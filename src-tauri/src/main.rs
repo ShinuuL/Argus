@@ -36,6 +36,9 @@ fn webkit_sem_dmabuf() {}
 /// `ARGUS_WAYLAND=1` mantém o Wayland nativo (a ilha perde posição e topo).
 /// Marca que o `GDK_BACKEND` foi posto pelo Argus, para tirar depois.
 static BACKEND_POSTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A janela ficou no Wayland nativo. Ali posição de janela e do ponteiro não
+/// valem (o compositor não informa), e a ilha não deve decidir nada por elas.
+pub(crate) static WAYLAND_NATIVO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
 fn backend_da_ilha() {
@@ -46,6 +49,8 @@ fn backend_da_ilha() {
         std::env::set_var("GDK_BACKEND", "x11");
         BACKEND_POSTO.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    let x11 = std::env::var("GDK_BACKEND").is_ok_and(|v| v.split(',').next().is_some_and(|b| b.trim() == "x11"));
+    WAYLAND_NATIVO.store(wayland && !x11, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -112,6 +117,16 @@ fn main() {
                     }
                 }
             });
+            // Skill `caracterizar` (testes que congelam o comportamento), mesma regra.
+            std::thread::spawn(|| {
+                for (dir, r) in argus_core::caracterizacao::instalar() {
+                    match r {
+                        Ok(argus_core::caracterizacao::Instalacao::EmDia) => {}
+                        Ok(estado) => eprintln!("skill caracterizar em {}: {estado:?}", dir.display()),
+                        Err(e) => eprintln!("skill caracterizar em {}: {e}", dir.display()),
+                    }
+                }
+            });
             events::start_orchestrator_forwarder(&handle);
             events::start_servers_forwarder(&handle);
             commands::runs::start_watcher(&handle);
@@ -172,6 +187,10 @@ fn main() {
             // agentes e tarefas
             agents::agents_providers,
             agents::agents_login_status,
+            agents::claude_pasta_confiada,
+            agents::claude_confiar_pasta,
+            agents::caracterizacao_aprovar,
+            agents::caracterizacao_conferir,
             agents::agents_login_command,
             agents::agents_models,
             agents::workmode_get,
@@ -186,7 +205,9 @@ fn main() {
             agents::permissions_allow_denied,
             agents::task_set_model,
             agents::task_set_title,
+            agents::task_restore_auto_title,
             agents::task_retitle,
+            agents::task_shell,
             agents::rate_limits,
             agents::mural_list,
             agents::notify_user,
@@ -374,6 +395,13 @@ fn main() {
             ilha::ilha_reposicionar,
             ilha::ilha_manter_no_topo,
             ilha::ilha_aplicar_geometria,
+            ilha::ilha_mover,
+            ilha::ilha_cursor_dentro,
+            // mapa de qualidade e arquivos HTML (melhorias)
+            qualidade::qualidade_varrer,
+            qualidade::qualidade_escolher_pasta,
+            qualidade::html_salvar,
+            qualidade::html_abrir,
             // sistema
             system::system_usage,
             system::system_open_url,

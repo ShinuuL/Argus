@@ -50,9 +50,13 @@ pub struct TaskRecord {
     /// `false` no título posto à mão, que nunca é sobrescrito sozinho.
     #[serde(default)]
     pub title_auto: bool,
+    /// Último título gerado pelo titler, guardado quando o usuário põe um nome
+    /// à mão: "Voltar ao nome automático" devolve este.
+    #[serde(default)]
+    pub titulo_automatico: Option<String>,
 }
 
-const TASK_COLS: &str = "id, project, provider, prompt, state, created_at, workdir, session_id, model, mode, provider_state, handoff, context, access, archived, fork_of, title, title_auto";
+const TASK_COLS: &str = "id, project, provider, prompt, state, created_at, workdir, session_id, model, mode, provider_state, handoff, context, access, archived, fork_of, title, title_auto, titulo_automatico";
 
 /// Pendência registrada no celular, do jeito que ela chega pela rede.
 ///
@@ -382,6 +386,8 @@ impl Db {
             // 1 = título gerado pelo titler. Os títulos de antes da coluna ficam
             // como manuais: sem saber a origem, o seguro é não sobrescrever.
             "title_auto INTEGER NOT NULL DEFAULT 0",
+            // Último título do titler, para voltar a ele depois de um nome à mão.
+            "titulo_automatico TEXT",
         ] {
             let name = col.split_whitespace().next().unwrap();
             let exists: bool = conn
@@ -463,8 +469,12 @@ impl Db {
 
     /// Título da sessão. `None` volta a tarefa a "sem título próprio", e quem
     /// mostra cai no texto do primeiro pedido.
-    pub fn set_task_title(&self, id: i64, title: Option<&str>, auto: bool) -> rusqlite::Result<()> {
-        self.c().execute("UPDATE tasks SET title=?2, title_auto=?3 WHERE id=?1", params![id, title, auto as i64])?;
+    /// `automatico` é o último título do titler (ver `TaskRecord::titulo_automatico`).
+    pub fn set_task_title(&self, id: i64, title: Option<&str>, auto: bool, automatico: Option<&str>) -> rusqlite::Result<()> {
+        self.c().execute(
+            "UPDATE tasks SET title=?2, title_auto=?3, titulo_automatico=?4 WHERE id=?1",
+            params![id, title, auto as i64, automatico],
+        )?;
         Ok(())
     }
 
@@ -1063,6 +1073,7 @@ fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
         fork_of: r.get(15)?,
         title: r.get(16)?,
         title_auto: r.get::<_, Option<i64>>(17)?.unwrap_or(0) != 0,
+        titulo_automatico: r.get(18)?,
     })
 }
 
@@ -1333,7 +1344,7 @@ mod tests {
         {
             let db = Db::open(&arquivo).unwrap();
             let id = db.insert_task(None, "/p", "claude", "x", "done").unwrap();
-            db.set_task_title(id, Some("Cálculo do ICMS STCálculo do ICMS"), true).unwrap();
+            db.set_task_title(id, Some("Cálculo do ICMS STCálculo do ICMS"), true, Some("Cálculo do ICMS STCálculo do ICMS")).unwrap();
         }
         let db = Db::open(&arquivo).unwrap();
         let t: String = db.c().query_row("SELECT title FROM tasks", [], |r| r.get(0)).unwrap();

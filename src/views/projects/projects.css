@@ -37,6 +37,7 @@
 .pj-session.unread { color: var(--text); font-weight: 600; }
 .pj-session.closed .pj-session-title { text-decoration: line-through; text-decoration-color: var(--border-strong); }
 .pj-session-title { flex: 1; min-width: 0; }
+.pj-rename { flex: 1; min-width: 0; padding: 1px 5px; background: var(--bg); border: 1px solid var(--accent); border-radius: var(--radius); color: var(--text); font: inherit; }
 .pj-provider { display: none; }
 
 /*
@@ -112,3 +113,13 @@
   .pj-belt path { animation: cv-belt-fade 2s ease-in-out infinite !important; stroke-dashoffset: 0 !important; transform: none !important; }
   .pj-belt path:nth-child(2) { display: none; }
 }
+
+/* Mapa de agentes da sessão em foco, no pé da barra (antes ficava no inspetor).
+   Ocupa no máximo 40% da altura e rola sozinho; a lista de sessões fica com o resto. */
+.pj-mapa.ap-map { flex: none; max-height: 40%; min-height: 0; border-top: 1px solid var(--border); padding: var(--space-2) 8px var(--space-2); }
+.pj-mapa .ap-head { align-items: center; }
+.pj-mapa-t { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 4px; padding: 2px 0; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.pj-mapa-t > svg { flex: none; margin-top: 2px; color: var(--text-2); }
+.pj-mapa-t:hover h3 { color: var(--accent-text); }
+.pj-mapa-t:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
+.pj-mapa-corpo { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }

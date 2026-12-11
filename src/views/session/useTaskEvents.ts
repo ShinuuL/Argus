@@ -60,6 +60,121 @@ export interface TaskEvents {
 }
 
 /**
+ * Rascunho do texto e do raciocínio. Os deltas chegam token a token: cada um
+ * viraria um redesenho da conversa inteira. Eles se juntam aqui e saem num
+ * `setState` por quadro.
+ */
+function criarRascunho(setDraft: (f: (d: string) => string) => void, setThinking: (v: string | ((d: string) => string)) => void) {
+  let textBuf = "";
+  let thinkBuf = "";
+  let thinkingOpen = false;
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    if (textBuf) {
+      const t = textBuf;
+      textBuf = "";
+      setDraft((d) => d + t);
+    }
+    if (thinkBuf) {
+      const t = thinkBuf;
+      thinkBuf = "";
+      setThinking((d) => d + t);
+    }
+  };
+  const schedule = () => {
+    if (!frame) frame = requestAnimationFrame(flush);
+  };
+  return {
+    raciocinio(delta: string) {
+      thinkingOpen = true;
+      thinkBuf += delta;
+      schedule();
+    },
+    texto(delta: string) {
+      // O raciocínio some quando começa o texto: uma vez só, não a cada token.
+      if (thinkingOpen || thinkBuf) {
+        thinkBuf = "";
+        thinkingOpen = false;
+        setThinking("");
+      }
+      textBuf += delta;
+      schedule();
+    },
+    /** Bloco fechado: o que ainda não saiu não deve reaparecer depois. */
+    descartar() {
+      textBuf = "";
+      thinkBuf = "";
+      thinkingOpen = false;
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    },
+  };
+}
+
+/** Início e fim de subagente vistos ao vivo. */
+function marcarHorario(raw: AgentEvent, setTimes: (f: (t: SubagentTimes) => SubagentTimes) => void) {
+  const { event } = unwrap(raw);
+  const now = Date.now();
+  if ("SubagentStart" in event) {
+    const id = event.SubagentStart.id;
+    setTimes((t) => ({ ...t, [id]: { startedAt: now, endedAt: null } }));
+  } else if ("SubagentEnd" in event) {
+    const id = event.SubagentEnd.id;
+    setTimes((t) => ({ ...t, [id]: { startedAt: t[id]?.startedAt ?? null, endedAt: now } }));
+  }
+}
+
+/** Horários gravados no core por baixo dos vistos ao vivo (o ao vivo vence). */
+function juntarHorarios(t: SubagentTimes, rows: BackendTime[]): SubagentTimes {
+  const next = { ...t };
+  for (const r of rows) {
+    const cur = next[r.id];
+    next[r.id] = {
+      startedAt: cur?.startedAt ?? r.started_at * 1000,
+      endedAt: cur?.endedAt ?? (r.ended_at == null ? null : r.ended_at * 1000),
+    };
+  }
+  return next;
+}
+
+/** Setters de estado que os eventos ao vivo atualizam fora da lista. */
+interface EstadoAoVivo {
+  setProgress: (f: (cur: Record<string, SubagentProgress>) => Record<string, SubagentProgress>) => void;
+  setCompacting: (v: string | null) => void;
+  /** Avisa que a compactação acabou (vence uma resposta atrasada de `taskCompacting`). */
+  fimDaCompactacao: () => void;
+}
+
+/**
+ * Eventos que só mudam estado e não entram na conversa. Devolve true quando o
+ * evento foi consumido aqui.
+ */
+function consumirEstado(event: AgentEvent, e: EstadoAoVivo): boolean {
+  // Texto parcial: acumula no rascunho, fora da lista de eventos.
+  if ("SubagentProgress" in event) {
+    const p = event.SubagentProgress;
+    e.setProgress((cur) => ({ ...cur, [p.id]: p }));
+    return true;
+  }
+  // Começo e fim da compactação: só a pílula de estado usa, e o evento não
+  // entra na conversa (o `Compacted` é que vira linha no histórico).
+  if ("Compacting" in event) {
+    e.setCompacting(event.Compacting.reason);
+    return true;
+  }
+  // Fim do resumo. O `Result` é a rede de segurança: se a CLI não imprimir o
+  // `compact_boundary`, o fim do turno de compactação encerra o aviso.
+  if ("Compacted" in event || "Result" in event) {
+    e.fimDaCompactacao();
+    e.setCompacting(null);
+  }
+  // Limite do plano: vive no popover de uso, não na conversa. Na lista de
+  // eventos ele aparecia como a linha solta "(evento RateLimit)".
+  return "RateLimit" in event;
+}
+
+/**
  * `active` = turno em andamento. Quando ele termina, o histórico é relido para
  * a tela ficar igual ao que foi gravado.
  */
@@ -103,65 +218,12 @@ export function useTaskEvents(taskId: TaskId | null, active: boolean): TaskEvent
       })
       .catch(() => undefined);
 
-    // Os deltas chegam token a token: cada um viraria um redesenho da conversa
-    // inteira. Eles se juntam aqui e saem num `setState` por quadro.
-    let textBuf = "";
-    let thinkBuf = "";
-    let thinkingOpen = false;
-    let frame = 0;
-    const flush = () => {
-      frame = 0;
-      if (textBuf) {
-        const t = textBuf;
-        textBuf = "";
-        setDraft((d) => d + t);
-      }
-      if (thinkBuf) {
-        const t = thinkBuf;
-        thinkBuf = "";
-        setThinking((d) => d + t);
-      }
-    };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(flush);
-    };
-    /** Bloco fechado: o que ainda não saiu não deve reaparecer depois. */
-    const dropBuffers = () => {
-      textBuf = "";
-      thinkBuf = "";
-      thinkingOpen = false;
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-    };
-
-    const stamp = (raw: AgentEvent) => {
-      const { event } = unwrap(raw);
-      const now = Date.now();
-      if ("SubagentStart" in event) {
-        const id = event.SubagentStart.id;
-        setTimes((t) => ({ ...t, [id]: { startedAt: now, endedAt: null } }));
-      } else if ("SubagentEnd" in event) {
-        const id = event.SubagentEnd.id;
-        setTimes((t) => ({ ...t, [id]: { startedAt: t[id]?.startedAt ?? null, endedAt: now } }));
-      }
-    };
+    const rascunho = criarRascunho(setDraft, setThinking);
+    const estado: EstadoAoVivo = { setProgress, setCompacting, fimDaCompactacao: () => (compactEnded = true) };
 
     const loadTimes = () =>
       invoke<BackendTime[]>("task_subagent_times", { id: taskId }).then(
-        (rows) => {
-          if (!alive) return;
-          setTimes((t) => {
-            const next = { ...t };
-            for (const r of rows) {
-              const cur = next[r.id];
-              next[r.id] = {
-                startedAt: cur?.startedAt ?? r.started_at * 1000,
-                endedAt: cur?.endedAt ?? (r.ended_at == null ? null : r.ended_at * 1000),
-              };
-            }
-            return next;
-          });
-        },
+        (rows) => alive && setTimes((t) => juntarHorarios(t, rows)),
         // Comando ainda não registrado: ficam só os horários vistos ao vivo.
         () => undefined,
       );
@@ -194,51 +256,16 @@ export function useTaskEvents(taskId: TaskId | null, active: boolean): TaskEvent
       if (!alive) return;
       // Limite do plano chega sem o modelo ter feito nada: não é sinal de vida.
       if (!("RateLimit" in event)) lastEventAt.current = Date.now();
-      // Texto parcial: acumula no rascunho, fora da lista de eventos.
-      if ("SubagentProgress" in event) {
-        const p = event.SubagentProgress;
-        setProgress((cur) => ({ ...cur, [p.id]: p }));
-        return;
-      }
-      // Começo e fim da compactação: só a pílula de estado usa, e o evento não
-      // entra na conversa (o `Compacted` é que vira linha no histórico).
-      if ("Compacting" in event) {
-        setCompacting(event.Compacting.reason);
-        return;
-      }
-      // Fim do resumo. O `Result` é a rede de segurança: se a CLI não imprimir o
-      // `compact_boundary`, o fim do turno de compactação encerra o aviso.
-      if ("Compacted" in event || "Result" in event) {
-        compactEnded = true;
-        setCompacting(null);
-      }
-      // Limite do plano: vive no popover de uso, não na conversa. Na lista de
-      // eventos ele aparecia como a linha solta "(evento RateLimit)".
-      if ("RateLimit" in event) return;
-      if ("ThinkingDelta" in event) {
-        thinkingOpen = true;
-        thinkBuf += event.ThinkingDelta;
-        schedule();
-        return;
-      }
-      if ("TextDelta" in event) {
-        // O raciocínio some quando começa o texto: uma vez só, não a cada token.
-        if (thinkingOpen || thinkBuf) {
-          thinkBuf = "";
-          thinkingOpen = false;
-          setThinking("");
-        }
-        textBuf += event.TextDelta;
-        schedule();
-        return;
-      }
+      if (consumirEstado(event, estado)) return;
+      if ("ThinkingDelta" in event) return rascunho.raciocinio(event.ThinkingDelta);
+      if ("TextDelta" in event) return rascunho.texto(event.TextDelta);
       // Qualquer evento do agente principal fecha o bloco que estava sendo gerado.
       if (!("Scoped" in event)) {
-        dropBuffers();
+        rascunho.descartar();
         setDraft("");
         setThinking("");
       }
-      stamp(event);
+      marcarHorario(event, setTimes);
       if (pending) pending.push(event);
       else setEvents((cur) => [...cur, event]);
     });
@@ -249,7 +276,7 @@ export function useTaskEvents(taskId: TaskId | null, active: boolean): TaskEvent
 
     return () => {
       alive = false;
-      dropBuffers();
+      rascunho.descartar();
       void off.then((f) => f());
       void offLag.then((f) => f());
     };

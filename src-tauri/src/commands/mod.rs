@@ -18,6 +18,7 @@ pub mod memory;
 pub mod metrics;
 pub mod monitor;
 pub mod pty;
+pub mod qualidade;
 pub mod remote;
 pub mod runs;
 pub mod schedules;

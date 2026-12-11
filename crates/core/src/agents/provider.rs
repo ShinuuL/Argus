@@ -168,6 +168,14 @@ pub enum AgentEvent {
     /// Aviso da CLI que vale mostrar: nova tentativa na API, hook que falhou,
     /// notificação. `level`: "info", "warn" ou "err".
     Notice { level: String, text: String },
+    /// Um hook disparou (claude `hook_response`, com `--include-hook-events`
+    /// todos os eventos vêm, não só o `SessionStart`). `name` é o que a CLI
+    /// mostra ("PreToolUse:Bash"), `event` o evento ("PreToolUse"), `outcome`
+    /// "success", "error" ou "cancelled", e `detail` o começo da saída.
+    Hook { name: String, event: String, outcome: String, code: Option<i64>, detail: String },
+    /// Conferência da caracterização depois do turno (`crate::caracterizacao`):
+    /// o Argus rodou os testes do projeto e comparou esperado com atual.
+    Caracterizacao(crate::caracterizacao::Resultado),
     /// Lista corrente de trabalho em segundo plano informada pela CLI (claude
     /// `background_tasks_changed`): só o tamanho interessa. Não vai ao histórico
     /// nem à interface: serve ao orquestrador para não matar a CLI com trabalho
@@ -408,6 +416,8 @@ impl AgentEvent {
             AgentEvent::RateLimit { .. } => "RateLimit",
             AgentEvent::ThinkingDelta(_) => "ThinkingDelta",
             AgentEvent::Notice { .. } => "Notice",
+            AgentEvent::Hook { .. } => "Hook",
+            AgentEvent::Caracterizacao(_) => "Caracterizacao",
             AgentEvent::SubagentProgress { .. } => "SubagentProgress",
             AgentEvent::ToolUse { .. } => "ToolUse",
             AgentEvent::Thinking(_) => "Thinking",

@@ -88,7 +88,42 @@ export interface AppState {
   clearInstall(): void;
 }
 
-export const useApp = create<AppState>()((set, get) => ({
+/** Cópia de `r` sem a chave `k` (o mesmo objeto, se ela não estava lá). */
+function semChave<T>(r: Record<TaskId, T>, k: TaskId): Record<TaskId, T> {
+  if (!(k in r)) return r;
+  const out = { ...r };
+  delete out[k];
+  return out;
+}
+
+/** `r` com `k` = `v`, ou sem `k` quando `v` é null. */
+function comChave<T>(r: Record<TaskId, T>, k: TaskId, v: T | null | undefined): Record<TaskId, T> {
+  if (v == null) return semChave(r, k);
+  return { ...r, [k]: v };
+}
+
+/**
+ * Lista nova de projetos: o status já conhecido dos que continuam fica, e a
+ * seleção só sobrevive se o projeto ainda estiver lá.
+ */
+function comProjetos(s: AppState, projects: Project[]): Pick<AppState, "projects" | "statuses" | "selected"> {
+  return {
+    projects,
+    statuses: Object.fromEntries(projects.filter((p) => p.path in s.statuses).map((p) => [p.path, s.statuses[p.path]])),
+    selected: projects.some((p) => samePath(p.path, s.selected)) ? s.selected : null,
+  };
+}
+
+/** Roda uma leitura e põe o erro na barra do app se ela falhar. */
+async function tentar(set: (p: Partial<AppState>) => void, f: () => Promise<void>): Promise<void> {
+  try {
+    await f();
+  } catch (e) {
+    set({ error: errorMessage(e) });
+  }
+}
+
+const INICIAL = {
   ready: false,
   error: null,
   root: null,
@@ -107,113 +142,56 @@ export const useApp = create<AppState>()((set, get) => ({
   unread: {},
   attention: {},
   subagentOf: {},
+} satisfies Partial<AppState>;
+
+export const useApp = create<AppState>()((set, get) => ({
+  ...INICIAL,
 
   markUnread: (task) => set((s) => (s.unread[task] ? s : { unread: { ...s.unread, [task]: true } })),
-  markSeen: (task) =>
-    set((s) => {
-      if (!s.unread[task]) return s;
-      const unread = { ...s.unread };
-      delete unread[task];
-      return { unread };
-    }),
-  setAttention: (task, what) =>
-    set((s) => {
-      if ((s.attention[task] ?? null) === what) return s;
-      const attention = { ...s.attention };
-      if (what == null) delete attention[task];
-      else attention[task] = what;
-      return { attention };
-    }),
-  selectSubagent: (task, subagent) =>
-    set((s) => {
-      const subagentOf = { ...s.subagentOf };
-      if (subagent) subagentOf[task] = subagent;
-      else delete subagentOf[task];
-      return { subagentOf };
-    }),
+  markSeen: (task) => set((s) => (s.unread[task] ? { unread: semChave(s.unread, task) } : s)),
+  setAttention: (task, what) => set((s) => ((s.attention[task] ?? null) === what ? s : { attention: comChave(s.attention, task, what) })),
+  selectSubagent: (task, subagent) => set((s) => ({ subagentOf: comChave({ ...s.subagentOf }, task, subagent || null) })),
   setError: (error) => set({ error }),
 
-  pickRoot: async () => {
-    try {
+  pickRoot: () =>
+    tentar(set, async () => {
       const dir = await api.workspacePickRoot();
       if (dir) await get().openRoot(dir);
-    } catch (e) {
-      set({ error: errorMessage(e) });
-    }
-  },
-
-  openRoot: async (path) => {
-    try {
-      get().applyRoot(await api.workspaceOpenRoot(path));
-    } catch (e) {
-      set({ error: errorMessage(e) });
-    }
-  },
-
-  applyRoot: (info) =>
-    set((s) => ({
-      root: info.root,
-      projects: info.projects,
-      // Mantém o status já conhecido dos projetos que continuam na lista.
-      statuses: Object.fromEntries(
-        info.projects.filter((p) => p.path in s.statuses).map((p) => [p.path, s.statuses[p.path]]),
-      ),
-      selected: info.projects.some((p) => samePath(p.path, s.selected)) ? s.selected : null,
-      error: info.watch_error,
-    })),
-
-  setProjects: (info) =>
-    set((s) => {
-      if (!samePath(info.root, s.root)) return s;
-      return {
-        projects: info.projects,
-        statuses: Object.fromEntries(
-          info.projects.filter((p) => p.path in s.statuses).map((p) => [p.path, s.statuses[p.path]]),
-        ),
-        selected: info.projects.some((p) => samePath(p.path, s.selected)) ? s.selected : null,
-      };
     }),
+
+  openRoot: (path) => tentar(set, async () => get().applyRoot(await api.workspaceOpenRoot(path))),
+
+  applyRoot: (info) => set((s) => ({ root: info.root, ...comProjetos(s, info.projects), error: info.watch_error })),
+
+  setProjects: (info) => set((s) => (samePath(info.root, s.root) ? comProjetos(s, info.projects) : s)),
 
   refreshRoot: async () => {
     if (!get().root) return;
-    try {
+    await tentar(set, async () => {
       const info = await api.workspaceRefresh();
       if (info) get().setProjects(info);
-    } catch (e) {
-      set({ error: errorMessage(e) });
-    }
+    });
   },
 
   forgetTask: (task) =>
-    set((s) => {
-      const drop = <T,>(r: Record<TaskId, T>) => {
-        if (!(task in r)) return r;
-        const out = { ...r };
-        delete out[task];
-        return out;
-      };
-      return {
-        tasks: s.tasks.filter((t) => t.id !== task),
-        unread: drop(s.unread),
-        attention: drop(s.attention),
-        autowork: drop(s.autowork),
-        subagentOf: drop(s.subagentOf),
-      };
-    }),
+    set((s) => ({
+      tasks: s.tasks.filter((t) => t.id !== task),
+      unread: semChave(s.unread, task),
+      attention: semChave(s.attention, task),
+      autowork: semChave(s.autowork, task),
+      subagentOf: semChave(s.subagentOf, task),
+    })),
 
   select: (selected) => set({ selected }),
 
   setStatus: (path, status) => set((s) => ({ statuses: { ...s.statuses, [path]: status } })),
 
-  refreshTasks: async () => {
-    try {
+  refreshTasks: () =>
+    tentar(set, async () => {
       const tasks = await api.tasksList();
       tasks.sort((a, b) => b.id - a.id);
       set({ tasks });
-    } catch (e) {
-      set({ error: errorMessage(e) });
-    }
-  },
+    }),
 
   refreshToday: async () => {
     try {

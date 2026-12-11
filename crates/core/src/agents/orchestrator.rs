@@ -143,6 +143,10 @@ pub struct Task {
     /// o posto à mão nunca é trocado sozinho.
     #[serde(default)]
     pub title_auto: bool,
+    /// Último título do titler, guardado quando o usuário põe um nome à mão:
+    /// "Voltar ao nome automático" devolve este.
+    #[serde(default)]
+    pub titulo_automatico: Option<String>,
     /// Elenco do Enxame desta conversa. Vazio = conversa comum, e nada muda:
     /// o `--agents` não é passado e a CLI fica com os subagentes dela.
     #[serde(default)]
@@ -362,11 +366,16 @@ where
         if v.get("resets_at").and_then(|r| r.as_u64()).is_some_and(|r| r <= now) {
             continue;
         }
-        let provider = k
+        // Chave sem provedor (`ratelimit.x`) não é de ninguém: a interface
+        // mostraria uma janela sem dono.
+        let Some(provider) = k
             .strip_prefix("ratelimit.")
             .and_then(|rest| rest.split_once('.'))
             .map(|(p, _)| p.to_string())
-            .unwrap_or_default();
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
         out.push((provider, v));
     }
     out
@@ -521,6 +530,9 @@ pub enum OrchestratorError {
     InvalidModel(String),
     #[error("git falhou: {0}")]
     Git(String),
+    /// Caminho vindo da tela recusado antes de chegar ao git.
+    #[error("caminho inválido: {0}")]
+    CaminhoInvalido(String),
     #[error("banco de dados: {0}")]
     Db(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -569,6 +581,29 @@ struct Inner {
     /// quem abre a conversa no meio dela pergunta aqui, senão via o silêncio
     /// como "N min sem resposta".
     compacting: Mutex<HashMap<TaskId, String>>,
+    /// Conversas com um "!comando" rodando. O estado da tarefa não muda (não é
+    /// turno do agente), mas um pedido ou outro "!" no meio pareariam a saída
+    /// com o bloco errado; então os dois esperam este acabar.
+    shell_voo: Mutex<std::collections::HashSet<TaskId>>,
+    /// Como o turno em andamento está terminando, para o `tarefa.terminou` da
+    /// trilha: `Completed` só diz que o processo acabou, não se o agente
+    /// concluiu, parou com erro (`error_max_turns`, `is_error`) ou foi barrado.
+    fim_turno: Mutex<HashMap<TaskId, FimTurno>>,
+    /// Conferência de caracterização rodando, por conversa (para interromper:
+    /// soltar a tarefa encerra o comando e o que ele abriu).
+    /// A geração identifica a conferência: a que foi interrompida (ou trocada
+    /// por outra) não grava recado nem cartão quando termina.
+    carac_voo: Mutex<HashMap<TaskId, (u64, tokio::task::AbortHandle)>>,
+    /// Próxima geração de conferência (ver `carac_voo`).
+    carac_geracao: AtomicU64,
+    /// Resultado da última conferência que precisa ir com o próximo pedido.
+    carac_recado: Mutex<HashMap<TaskId, String>>,
+    /// Pedido de ativar já mostrado, por conversa, com a digital do registro:
+    /// não repete a cada turno, mas repete se o comando mudou.
+    carac_pedida: Mutex<HashMap<TaskId, String>>,
+    /// Conferência interrompida por pedido novo: roda no fim do turno seguinte
+    /// mesmo que ele não mexa em arquivo.
+    carac_pendente: Mutex<std::collections::HashSet<TaskId>>,
     tx: broadcast::Sender<OrchestratorEvent>,
     next_id: AtomicU64,
     db: Option<Arc<Db>>,
@@ -729,11 +764,72 @@ fn git_key(project: Option<&Path>, level: &str) -> String {
 }
 
 /// Chave das preferências de modo de trabalho no banco (geral, ou de um projeto).
+/// Minúsculas só no Windows, onde `C:\Dev` e `c:\dev` são a mesma pasta; no
+/// Linux e no macOS `/Proj` e `/proj` são pastas diferentes.
 fn mode_key(project: Option<&Path>) -> String {
     match project {
-        Some(p) => format!("work_mode:{}", p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()),
+        Some(p) => {
+            let c = p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
+            format!("work_mode:{}", if cfg!(windows) { c.to_lowercase() } else { c })
+        }
         None => "work_mode".to_string(),
     }
+}
+
+/// A pasta com o nome todo em minúsculas é outra pasta de verdade (Linux:
+/// `/x/Proj` e `/x/proj` lado a lado). No macOS, sem diferença de caixa no
+/// disco, as duas levam à mesma pasta e a resposta é não.
+fn outra_pasta_em_minusculas(project: &Path) -> bool {
+    let minus = PathBuf::from(project.to_string_lossy().to_lowercase());
+    if minus == project || !minus.exists() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(project), std::fs::metadata(&minus)) {
+            (Ok(a), Ok(b)) => (a.dev(), a.ino()) != (b.dev(), b.ino()),
+            _ => true,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Até 10/12/2026 a chave por projeto era gravada toda em minúsculas também
+/// fora do Windows. Migra uma vez a chave antiga para a nova, quando a antiga
+/// não pode ser de outra pasta (`/x/proj` existindo ao lado de `/x/Proj`: aí a
+/// antiga é dela e fica onde está). Depois da migração, leitura e gravação só
+/// usam a chave nova.
+fn migrar_pref(db: &Db, chave: &str, project: Option<&Path>) {
+    let antiga = chave.to_lowercase();
+    if antiga == chave || db.get_setting(chave).ok().flatten().is_some() {
+        return;
+    }
+    let Some(p) = project else { return };
+    if outra_pasta_em_minusculas(p) {
+        return;
+    }
+    if let Ok(Some(v)) = db.get_setting(&antiga) {
+        if db.set_setting(chave, Some(&v)).is_ok() {
+            let _ = db.set_setting(&antiga, None);
+        }
+    }
+}
+
+/// Lê uma preferência por projeto (migrando a chave antiga, se for o caso).
+fn ler_pref(db: &Db, chave: &str, project: Option<&Path>) -> Option<String> {
+    migrar_pref(db, chave, project);
+    db.get_setting(chave).ok().flatten()
+}
+
+/// Grava uma preferência por projeto. A migração vem antes: senão, "apagar"
+/// (`None`) deixaria a chave antiga valendo por baixo na próxima leitura.
+fn gravar_pref(db: &Db, chave: &str, project: Option<&Path>, valor: Option<&str>) -> rusqlite::Result<()> {
+    migrar_pref(db, chave, project);
+    db.set_setting(chave, valor)
 }
 
 #[derive(Clone)]
@@ -793,6 +889,7 @@ impl Orchestrator {
                                 fork_of: r.fork_of.map(|v| v as u64),
                                 title: r.title.clone(),
                                 title_auto: r.title_auto,
+                                titulo_automatico: r.titulo_automatico.clone(),
                                 // O elenco vive enquanto o app está aberto: um
                                 // brief retomado depois de reiniciar seguraria
                                 // terreno de subagente que não existe mais.
@@ -828,6 +925,13 @@ impl Orchestrator {
                 painel: super::segundo_plano::Painel::com_banco(db.clone()),
                 tool_voo: Mutex::new(HashMap::new()),
                 compacting: Mutex::new(HashMap::new()),
+                shell_voo: Mutex::new(std::collections::HashSet::new()),
+                fim_turno: Mutex::new(HashMap::new()),
+                carac_voo: Mutex::new(HashMap::new()),
+                carac_geracao: AtomicU64::new(0),
+                carac_recado: Mutex::new(HashMap::new()),
+                carac_pedida: Mutex::new(HashMap::new()),
+                carac_pendente: Mutex::new(std::collections::HashSet::new()),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
@@ -925,14 +1029,14 @@ impl Orchestrator {
     /// um projeto. None = nunca escolhida.
     pub fn work_mode_setting(&self, project: Option<&Path>) -> Option<WorkMode> {
         let db = self.inner.db.as_ref()?;
-        db.get_setting(&mode_key(project)).ok().flatten().as_deref().and_then(WorkMode::parse)
+        ler_pref(db, &mode_key(project), project).as_deref().and_then(WorkMode::parse)
     }
 
     /// Grava a preferência de modo de trabalho (None apaga: volta a valer a geral
     /// ou, na geral, o padrão "Isolado"). Sem banco, não faz nada.
     pub fn set_work_mode_setting(&self, project: Option<&Path>, mode: Option<WorkMode>) -> Result<(), OrchestratorError> {
         if let Some(db) = &self.inner.db {
-            db.set_setting(&mode_key(project), mode.map(WorkMode::as_str))?;
+            gravar_pref(db, &mode_key(project), project, mode.map(WorkMode::as_str))?;
         }
         Ok(())
     }
@@ -941,7 +1045,7 @@ impl Orchestrator {
     /// (`project` = None) ou a de um projeto. None = segue o padrão.
     pub fn git_setting(&self, project: Option<&Path>, level: &str) -> Option<bool> {
         let db = self.inner.db.as_ref()?;
-        match db.get_setting(&git_key(project, level)).ok().flatten().as_deref() {
+        match ler_pref(db, &git_key(project, level), project).as_deref() {
             Some("on") => Some(true),
             Some("off") => Some(false),
             _ => None,
@@ -951,7 +1055,7 @@ impl Orchestrator {
     /// Grava a preferência de um nível de git (None apaga). Sem banco, não faz nada.
     pub fn set_git_setting(&self, project: Option<&Path>, level: &str, on: Option<bool>) -> Result<(), OrchestratorError> {
         if let Some(db) = &self.inner.db {
-            db.set_setting(&git_key(project, level), on.map(|b| if b { "on" } else { "off" }))?;
+            gravar_pref(db, &git_key(project, level), project, on.map(|b| if b { "on" } else { "off" }))?;
         }
         Ok(())
     }
@@ -973,13 +1077,13 @@ impl Orchestrator {
     /// um projeto. None = segue a geral / o padrão ("Auto").
     pub fn permission_mode_setting(&self, project: Option<&Path>) -> Option<crate::permissions::PermissionMode> {
         let db = self.inner.db.as_ref()?;
-        db.get_setting(&perm_key(project)).ok().flatten().as_deref().and_then(crate::permissions::PermissionMode::parse)
+        ler_pref(db, &perm_key(project), project).as_deref().and_then(crate::permissions::PermissionMode::parse)
     }
 
     /// Grava a preferência de modo de permissão (None apaga). Sem banco, não faz nada.
     pub fn set_permission_mode_setting(&self, project: Option<&Path>, mode: Option<crate::permissions::PermissionMode>) -> Result<(), OrchestratorError> {
         if let Some(db) = &self.inner.db {
-            db.set_setting(&perm_key(project), mode.map(|m| m.as_str()))?;
+            gravar_pref(db, &perm_key(project), project, mode.map(|m| m.as_str()))?;
         }
         Ok(())
     }
@@ -1046,6 +1150,7 @@ impl Orchestrator {
             others: HashMap::new(),
             title: None,
             title_auto: false,
+            titulo_automatico: None,
             elenco: Vec::new(),
         };
         if let Some(db) = &self.inner.db {
@@ -1168,6 +1273,22 @@ impl Orchestrator {
             ref s if s.is_active() => return Err(OrchestratorError::Busy),
             TaskState::Applied | TaskState::Discarded => return Err(OrchestratorError::Closed),
             _ => {}
+        }
+        if self.inner.shell_voo.lock().unwrap().contains(&id) {
+            return Err(OrchestratorError::Busy);
+        }
+        // Conferência do turno anterior ainda rodando: o resultado chegaria no
+        // meio deste turno e o recado iria no seguinte, sobre código que já
+        // mudou. Interrompe e confere de novo no fim deste turno.
+        if self.parar_caracterizacao(id) {
+            self.inner.carac_pendente.lock().unwrap().insert(id);
+            self.gravar_avulso(
+                id,
+                AgentEvent::Notice {
+                    level: "info".into(),
+                    text: "Conferência da caracterização interrompida pelo pedido novo; ela roda de novo no fim deste turno.".into(),
+                },
+            );
         }
         // Depois de uma troca de provedor a sessão pode não existir ainda: o turno
         // abre uma nova e leva o resumo da conversa.
@@ -1319,6 +1440,26 @@ impl Orchestrator {
         self.grava_titulo(id, title, false)
     }
 
+    /// "Voltar ao nome automático": devolve o último título do titler, guardado
+    /// quando o usuário pôs um nome à mão. `false` quando a conversa nunca teve
+    /// um (o título fica vazio e quem chamou pode pedir um ao titler).
+    pub fn voltar_titulo_automatico(&self, id: TaskId) -> Result<bool, OrchestratorError> {
+        let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
+        if t.title_auto && t.title.is_some() {
+            return Ok(true);
+        }
+        match t.titulo_automatico {
+            Some(nome) => {
+                self.grava_titulo(id, Some(&nome), true)?;
+                Ok(true)
+            }
+            None => {
+                self.grava_titulo(id, None, false)?;
+                Ok(false)
+            }
+        }
+    }
+
     /// Grava o título e de onde ele veio. `auto` = gerado pelo titler.
     fn grava_titulo(&self, id: TaskId, title: Option<&str>, auto: bool) -> Result<(), OrchestratorError> {
         let auto = auto && title.is_some_and(|t| !t.trim().is_empty());
@@ -1326,14 +1467,22 @@ impl Orchestrator {
             let chars: Vec<char> = t.chars().collect();
             if chars.len() > TITLE_MAX { chars[..TITLE_MAX].iter().collect() } else { t.to_string() }
         });
-        {
+        let automatico = {
             let mut tasks = self.inner.tasks.lock().unwrap();
             let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+            // O último nome do titler fica guardado: o novo, se é dele; senão o
+            // que estava valendo (se era dele) ou o que já estava guardado.
+            if auto {
+                t.titulo_automatico = title.clone();
+            } else if t.title_auto && t.title.is_some() {
+                t.titulo_automatico = t.title.clone();
+            }
             t.title = title.clone();
             t.title_auto = auto;
-        }
+            t.titulo_automatico.clone()
+        };
         if let Some(db) = &self.inner.db {
-            db.set_task_title(id as i64, title.as_deref(), auto)?;
+            db.set_task_title(id as i64, title.as_deref(), auto, automatico.as_deref())?;
         }
         Ok(())
     }
@@ -1682,12 +1831,59 @@ impl Orchestrator {
     /// Cancela (mata o processo, ou retira da fila).
     pub fn cancel(&self, id: TaskId) -> Result<(), OrchestratorError> {
         let n = self.inner.cancels.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::UnknownTask(id))?;
+        // Cancelar também para a conferência da caracterização em voo.
+        self.parar_caracterizacao(id);
         // Pedido, não feito: o cancelamento é cooperativo, e o turno só vira
         // `Cancelled` quando o processo confirmar, no `finish`. Os subagentes
         // não são cancelados junto — a cascata é decisão de quem chama.
         self.inner.painel.cancelamento_pedido(id);
         n.notify_one();
         Ok(())
+    }
+
+    /// Roda um comando digitado com "!" (modo bash da CLI) na pasta da
+    /// conversa, sem passar pela IA. Entra no chat como um bloco de comando
+    /// (`ToolUse` + `ToolResult`), sem `User`: um `User` a mais deslocaria a
+    /// numeração dos pontos de retorno, que conta os pedidos.
+    pub async fn shell_do_usuario(&self, id: TaskId, comando: &str) -> Result<bool, OrchestratorError> {
+        use super::shell_usuario;
+        let comando = comando.trim();
+        let cwd = {
+            let tasks = self.inner.tasks.lock().unwrap();
+            let t = tasks.get(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+            // Com o turno rodando, a saída se misturaria às ferramentas do agente.
+            if t.state.is_active() {
+                return Err(OrchestratorError::Busy);
+            }
+            t.workdir.clone().unwrap_or_else(|| t.project.clone())
+        };
+        // Um "!" por vez na conversa; a marca sai mesmo se o futuro for largado.
+        if !self.inner.shell_voo.lock().unwrap().insert(id) {
+            return Err(OrchestratorError::Busy);
+        }
+        struct Libera<'a>(&'a Mutex<std::collections::HashSet<TaskId>>, TaskId);
+        impl Drop for Libera<'_> {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().remove(&self.1);
+            }
+        }
+        let _libera = Libera(&self.inner.shell_voo, id);
+        let usar = AgentEvent::ToolUse {
+            name: shell_usuario::ferramenta().into(),
+            input: serde_json::json!({ "command": comando, "description": "Rodado por você com ! (sem a IA)" }),
+        };
+        self.gravar_avulso(id, usar);
+        let saida = shell_usuario::rodar(&cwd, comando, shell_usuario::TEMPO_MAX).await;
+        self.gravar_avulso(id, AgentEvent::ToolResult { ok: saida.ok, output: saida.output });
+        Ok(saida.ok)
+    }
+
+    /// Grava e transmite um evento fora de um turno do agente.
+    fn gravar_avulso(&self, id: TaskId, ev: AgentEvent) {
+        if let Some(db) = &self.inner.db {
+            let _ = db.insert_event(id as i64, ev.kind(), &json(&ev));
+        }
+        let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
     }
 
     fn provider(&self, id: &str) -> Result<Arc<dyn AgentProvider>, OrchestratorError> {
@@ -1967,57 +2163,16 @@ impl Orchestrator {
     /// Grava (se houver banco) e transmite um evento do agente. `turn` identifica
     /// o turno nas linhas de consumo (um turno com dois modelos grava duas linhas).
     fn record(&self, id: TaskId, task: &Task, turn: i64, ev: AgentEvent) {
-        // Mural: toda ferramenta de arquivo que passa aqui vira anotação, sem
-        // pedir nada à CLI. É o que alimenta o aviso do próximo turno.
-        if let AgentEvent::ToolUse { name, input } = ev.inner() {
-            if let Some((claim, conflicts)) = crate::mural::global().note(id as i64, ev.subagent_id(), name, input, crate::mural::agora()) {
-                let _ = self.inner.tx.send(OrchestratorEvent::Mural { claim, conflicts });
-            }
-        }
+        self.anotar_mural(id, &ev);
         audit_agent_event(id, task, &ev);
+        self.anotar_fim_turno(id, &ev);
         self.enxame_brief(id, task, &ev);
         self.inner.painel.aplicar(id, &ev, crate::mural::agora());
-        // Chamada em voo do turno principal: `ToolUse` abre, `ToolResult`
-        // fecha, `Result` zera. Só o agente principal conta — subagente que
-        // morre é o caso do `bg_live`, e um `Scoped` traz `subagent_id`.
-        if ev.subagent_id().is_none() {
-            match ev.inner() {
-                AgentEvent::ToolUse { .. } => {
-                    *self.inner.tool_voo.lock().unwrap().entry(id).or_default() += 1;
-                }
-                AgentEvent::ToolResult { .. } => {
-                    let mut m = self.inner.tool_voo.lock().unwrap();
-                    if let Some(n) = m.get_mut(&id) {
-                        *n = n.saturating_sub(1);
-                    }
-                }
-                // Fim do turno: o que não devolveu até aqui não devolve mais.
-                AgentEvent::Result { .. } => {
-                    self.inner.tool_voo.lock().unwrap().remove(&id);
-                }
-                _ => {}
-            }
-        }
-        // Contagem do trabalho em segundo plano, antes de qualquer `return` dos
-        // ramos abaixo. `BackgroundTasks` para aqui: não é histórico nem tela.
-        match ev.inner() {
-            AgentEvent::BackgroundTasks { live } => {
-                self.inner.bg_live.lock().unwrap().entry(id).or_default().listed = *live;
-                return;
-            }
-            // O fim de um subagente solto só chega pelo `task_notification`, que
-            // pode cair num turno seguinte: é exatamente o trabalho que não se
-            // pode matar no meio.
-            AgentEvent::SubagentDetached { id: sub } => {
-                self.inner.bg_live.lock().unwrap().entry(id).or_default().detached.insert(sub.clone());
-            }
-            AgentEvent::SubagentEnd { id: sub, .. } => {
-                let mut m = self.inner.bg_live.lock().unwrap();
-                if let Some(w) = m.get_mut(&id) {
-                    w.detached.remove(sub);
-                }
-            }
-            _ => {}
+        self.contar_em_voo(id, &ev);
+        // Antes de qualquer `return` dos ramos abaixo. `BackgroundTasks` para
+        // aqui: não é histórico nem tela.
+        if !self.contar_segundo_plano(id, &ev) {
+            return;
         }
         match &ev {
             AgentEvent::Session(s) => {
@@ -2117,6 +2272,79 @@ impl Orchestrator {
             let _ = db.insert_event_sub(id as i64, ev.kind(), &json(&ev), ev.subagent_id());
         }
         let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+    }
+
+    /// Mural: toda ferramenta de arquivo que passa por `record` vira anotação,
+    /// sem pedir nada à CLI. É o que alimenta o aviso do próximo turno.
+    fn anotar_mural(&self, id: TaskId, ev: &AgentEvent) {
+        if let AgentEvent::ToolUse { name, input } = ev.inner() {
+            if let Some((claim, conflicts)) = crate::mural::global().note(id as i64, ev.subagent_id(), name, input, crate::mural::agora()) {
+                let _ = self.inner.tx.send(OrchestratorEvent::Mural { claim, conflicts });
+            }
+        }
+    }
+
+    /// Como o turno vai terminando, para a trilha e a caracterização.
+    fn anotar_fim_turno(&self, id: TaskId, ev: &AgentEvent) {
+        if let Some(f) = self.inner.fim_turno.lock().unwrap().get_mut(&id) {
+            // Mexer em arquivo vale de qualquer agente; o resto, só do principal.
+            if let AgentEvent::ToolUse { name, .. } = ev.inner() {
+                f.mexeu |= mexe_em_arquivo(name);
+            }
+            if ev.subagent_id().is_none() {
+                f.anotar(ev.inner());
+            }
+        }
+    }
+
+    /// Chamada em voo do turno principal: `ToolUse` abre, `ToolResult`
+    /// fecha, `Result` zera. Só o agente principal conta — subagente que
+    /// morre é o caso do `bg_live`, e um `Scoped` traz `subagent_id`.
+    fn contar_em_voo(&self, id: TaskId, ev: &AgentEvent) {
+        if ev.subagent_id().is_some() {
+            return;
+        }
+        match ev.inner() {
+            AgentEvent::ToolUse { .. } => {
+                *self.inner.tool_voo.lock().unwrap().entry(id).or_default() += 1;
+            }
+            AgentEvent::ToolResult { .. } => {
+                let mut m = self.inner.tool_voo.lock().unwrap();
+                if let Some(n) = m.get_mut(&id) {
+                    *n = n.saturating_sub(1);
+                }
+            }
+            // Fim do turno: o que não devolveu até aqui não devolve mais.
+            AgentEvent::Result { .. } => {
+                self.inner.tool_voo.lock().unwrap().remove(&id);
+            }
+            _ => {}
+        }
+    }
+
+    /// Contagem do trabalho em segundo plano. `false` = o evento acaba aqui
+    /// (`BackgroundTasks`), sem ir ao histórico nem à tela.
+    fn contar_segundo_plano(&self, id: TaskId, ev: &AgentEvent) -> bool {
+        match ev.inner() {
+            AgentEvent::BackgroundTasks { live } => {
+                self.inner.bg_live.lock().unwrap().entry(id).or_default().listed = *live;
+                return false;
+            }
+            // O fim de um subagente solto só chega pelo `task_notification`, que
+            // pode cair num turno seguinte: é exatamente o trabalho que não se
+            // pode matar no meio.
+            AgentEvent::SubagentDetached { id: sub } => {
+                self.inner.bg_live.lock().unwrap().entry(id).or_default().detached.insert(sub.clone());
+            }
+            AgentEvent::SubagentEnd { id: sub, .. } => {
+                let mut m = self.inner.bg_live.lock().unwrap();
+                if let Some(w) = m.get_mut(&id) {
+                    w.detached.remove(sub);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     /// Define o elenco do Enxame desta conversa. Vale do próximo turno em
@@ -3379,7 +3607,17 @@ impl Orchestrator {
         // que outro está no mesmo arquivo. Fora de turno de comando (`/compact`),
         // que não é conversa, e só quando há alguém mais no campo.
         let com_mural;
-        let aviso = if prompt.starts_with('/') { None } else { crate::mural::global().aviso(id as i64, crate::mural::agora()) };
+        let aviso = if prompt.starts_with('/') {
+            None
+        } else {
+            // Diferença da caracterização do turno anterior vai na frente, junto do mural.
+            let carac = self.inner.carac_recado.lock().unwrap().remove(&id);
+            let mural = crate::mural::global().aviso(id as i64, crate::mural::agora());
+            match (carac, mural) {
+                (Some(c), Some(m)) => Some(format!("{c}\n\n{m}")),
+                (c, m) => c.or(m),
+            }
+        };
         let prompt = match aviso {
             Some(aviso) => {
                 com_mural = format!("{aviso}\n\n{prompt}");
@@ -3642,6 +3880,9 @@ impl Orchestrator {
     /// Commita no worktree, faz merge da branch no projeto e remove o worktree.
     pub async fn apply(&self, id: TaskId) -> Result<(), OrchestratorError> {
         self.discard_host(id);
+        // A conferência roda dentro do worktree que vai sair (e no Windows o
+        // processo dela prende a pasta).
+        self.esquecer_caracterizacao(id);
         let wt = self.worktree_of(id)?;
         let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
         // Pasta já removida numa tentativa anterior: só faltam o merge e a branch.
@@ -3666,6 +3907,9 @@ impl Orchestrator {
     /// Remove o worktree e a branch sem aplicar.
     pub async fn discard(&self, id: TaskId) -> Result<(), OrchestratorError> {
         self.discard_host(id);
+        // A conferência roda dentro do worktree que vai sair (e no Windows o
+        // processo dela prende a pasta).
+        self.esquecer_caracterizacao(id);
         let wt = self.worktree_of(id)?;
         let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
         let branch = branch_name(id);
@@ -3683,6 +3927,7 @@ impl Orchestrator {
     pub async fn delete(&self, id: TaskId) -> Result<(), OrchestratorError> {
         let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
         self.discard_host(id);
+        self.esquecer_caracterizacao(id);
         if t.state.is_active() {
             let _ = self.cancel(id);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
@@ -3743,10 +3988,37 @@ impl Orchestrator {
     }
 
     fn set_state(&self, id: TaskId, st: TaskState) {
-        let ctx = self.inner.tasks.lock().unwrap().get_mut(&id).map(|t| {
-            t.state = st.clone();
-            (t.project.to_string_lossy().into_owned(), t.provider.clone(), t.session_id.clone())
-        });
+        let (ctx, vizinhas, pastas) = {
+            let mut tasks = self.inner.tasks.lock().unwrap();
+            let ctx = tasks.get_mut(&id).map(|t| {
+                t.state = st.clone();
+                (t.project.to_string_lossy().into_owned(), t.provider.clone(), t.session_id.clone())
+            });
+            let pastas = tasks.get(&id).map(|t| (t.project.clone(), t.workdir.clone().unwrap_or_else(|| t.project.clone())));
+            let vizinhas = if st == TaskState::Running { diretas_na_mesma_pasta(&tasks, id) } else { Vec::new() };
+            (ctx, vizinhas, pastas)
+        };
+        // Duas conversas no modo Direto da mesma pasta editam os mesmos
+        // arquivos sem saber uma da outra (tarefas 165 e 166 da auditoria de
+        // 09/12/2026). Não impede: avisa no chat e deixa na trilha.
+        if !vizinhas.is_empty() {
+            let lista = vizinhas.iter().map(|v| format!("#{v}")).collect::<Vec<_>>().join(", ");
+            let texto = format!(
+                "Outra conversa ({lista}) está rodando no modo Direto nesta mesma pasta. As duas podem editar os mesmos arquivos ao mesmo tempo; para trabalhar em paralelo, use o modo Isolado."
+            );
+            self.gravar_avulso(id, AgentEvent::Notice { level: "warn".into(), text: texto });
+            let (project, provider, _) = ctx.clone().unwrap_or_default();
+            crate::audit::log(
+                crate::audit::Event::new(crate::audit::ActorType::System, crate::audit::Origin::Module, "tarefa.concorrente")
+                    .actor(ATOR_ORQUESTRADOR)
+                    .task(id as i64)
+                    .resource("tarefa", id.to_string())
+                    .project(project)
+                    .result(crate::audit::Outcome::Partial)
+                    .detail("provedor", provider)
+                    .detail("outras", lista),
+            );
+        }
         if let Some(db) = &self.inner.db {
             let _ = db.update_task_state(id as i64, &st.to_db());
         }
@@ -3758,8 +4030,129 @@ impl Orchestrator {
             TaskState::Running => self.inner.painel.turno_comecou(id, crate::mural::agora()),
             _ => {}
         }
-        self.audit_state(id, &st, ctx);
+        // O fim do turno é colhido entre o `Running` e o estado final.
+        let fim = match st {
+            TaskState::Queued => None,
+            TaskState::Running => {
+                let marca = pastas.as_ref().and_then(|(_, w)| crate::caracterizacao::marca_do_esperado(w));
+                self.inner.fim_turno.lock().unwrap().insert(id, FimTurno { marca_esperado: marca, ..Default::default() });
+                None
+            }
+            _ => self.inner.fim_turno.lock().unwrap().remove(&id),
+        };
+        let pendente = matches!(st, TaskState::Completed) && self.inner.carac_pendente.lock().unwrap().remove(&id);
+        let conferir = matches!(st, TaskState::Completed) && (pendente || fim.as_ref().is_some_and(|f| f.mexeu));
+        // Os quatro provedores fecham o turno com `Result`. Processo que saiu
+        // bem sem ele (resposta cortada, stream interrompido) virava um
+        // "Concluída" igual aos outros; agora o chat diz.
+        if matches!(st, TaskState::Completed) && fim.as_ref().is_some_and(|f| f.ok.is_none()) {
+            self.gravar_avulso(id, AgentEvent::Notice { level: "warn".into(), text: AVISO_SEM_RESULTADO.into() });
+        }
+        self.audit_state(id, &st, ctx, fim.as_ref());
         self.emit_state(id, st);
+        if conferir {
+            if let Some((projeto, workdir)) = pastas {
+                self.conferir_caracterizacao(id, projeto, workdir, fim.and_then(|f| f.marca_esperado), false);
+            }
+        }
+    }
+
+    /// Conferência da caracterização (`crate::caracterizacao`) depois de um
+    /// turno que mexeu em arquivo ou rodou comando. Roda fora do turno; o
+    /// resultado entra no chat e, se há algo a corrigir, vai com o próximo
+    /// pedido. Uma por conversa de cada vez. `pedida_pelo_usuario` (botões do
+    /// cartão): o pedido de ativar aparece mesmo que já tenha sido mostrado.
+    fn conferir_caracterizacao(&self, id: TaskId, projeto: PathBuf, workdir: PathBuf, marca: Option<String>, pedida_pelo_usuario: bool) {
+        // Sem registro, nada a fazer (e nada de tarefa assíncrona à toa).
+        if !workdir.join(crate::caracterizacao::CONFIG).is_file() {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(task = id, "caracterização: sem runtime tokio, conferência não iniciada");
+            return;
+        };
+        let mut voo = self.inner.carac_voo.lock().unwrap();
+        if voo.contains_key(&id) {
+            return;
+        }
+        let this = self.clone();
+        let geracao = self.inner.carac_geracao.fetch_add(1, Ordering::Relaxed);
+        let h = rt.spawn(async move {
+            let r = crate::caracterizacao::conferir(&projeto, &workdir, marca.as_deref()).await;
+            let r = {
+                // O recado é gravado com `carac_voo` preso: um pedido novo que
+                // chega agora ou já levou a conferência daqui (`parar_caracterizacao`,
+                // e aí nada é gravado) ou espera e acha o recado pronto. Sem
+                // isso, o recado podia cair depois de o pedido ser montado e ir
+                // só no turno seguinte.
+                let mut voo = this.inner.carac_voo.lock().unwrap();
+                if voo.get(&id).map(|(g, _)| *g) != Some(geracao) {
+                    return;
+                }
+                voo.remove(&id);
+                let Some(r) = r else { return };
+                if r.estado == "aprovar" {
+                    let mut pedida = this.inner.carac_pedida.lock().unwrap();
+                    if !pedida_pelo_usuario && pedida.get(&id) == Some(&r.digital) {
+                        return;
+                    }
+                    pedida.insert(id, r.digital.clone());
+                }
+                let mut m = this.inner.carac_recado.lock().unwrap();
+                match r.recado() {
+                    Some(t) => m.insert(id, t),
+                    None => m.remove(&id),
+                };
+                r
+            };
+            this.gravar_avulso(id, AgentEvent::Caracterizacao(r));
+        });
+        voo.insert(id, (geracao, h.abort_handle()));
+    }
+
+    /// Interrompe a conferência em voo da conversa (pedido novo, cancelar,
+    /// aplicar, descartar, excluir). Devolve se havia uma.
+    fn parar_caracterizacao(&self, id: TaskId) -> bool {
+        match self.inner.carac_voo.lock().unwrap().remove(&id) {
+            Some((_, h)) => {
+                h.abort();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Encerra tudo o que a caracterização guarda da conversa (ela acabou).
+    fn esquecer_caracterizacao(&self, id: TaskId) {
+        self.parar_caracterizacao(id);
+        self.inner.carac_recado.lock().unwrap().remove(&id);
+        self.inner.carac_pendente.lock().unwrap().remove(&id);
+        self.inner.carac_pedida.lock().unwrap().remove(&id);
+    }
+
+    /// Botão "Conferir de novo" do cartão.
+    pub fn conferir_caracterizacao_agora(&self, id: TaskId) -> Result<(), OrchestratorError> {
+        let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
+        // Turno rodando: a conferência sai no fim dele. Outra conferência
+        // rodando: o resultado dela já vem.
+        if t.state.is_active() || self.inner.carac_voo.lock().unwrap().contains_key(&id) {
+            return Err(OrchestratorError::Busy);
+        }
+        let workdir = t.workdir.clone().unwrap_or_else(|| t.project.clone());
+        self.conferir_caracterizacao(id, t.project, workdir, None, true);
+        Ok(())
+    }
+
+    /// Botão "Ativar" do cartão: aprova o comando registrado e já confere.
+    pub fn aprovar_caracterizacao(&self, id: TaskId, digital: &str) -> Result<(), String> {
+        let t = self.task(id).ok_or_else(|| format!("conversa {id} não existe"))?;
+        if t.state.is_active() || self.inner.carac_voo.lock().unwrap().contains_key(&id) {
+            return Err("A conversa está ocupada (turno ou conferência rodando). Tente de novo quando terminar.".into());
+        }
+        let workdir = t.workdir.clone().unwrap_or_else(|| t.project.clone());
+        crate::caracterizacao::aprovar(&t.project, &workdir, digital)?;
+        self.conferir_caracterizacao(id, t.project, workdir, None, true);
+        Ok(())
     }
 
     /// Estado da conversa nos três ciclos de vida separados: o turno, o
@@ -3780,12 +4173,12 @@ impl Orchestrator {
     /// é só o instante antes de `Running`, e registrá-lo dobraria a trilha sem
     /// dizer nada. O que vai é começo, fim, falha, cancelamento e o destino do
     /// worktree (aplicado/descartado), que é o 3º item do 7.2.
-    fn audit_state(&self, id: TaskId, st: &TaskState, ctx: Option<(String, String, Option<String>)>) {
+    fn audit_state(&self, id: TaskId, st: &TaskState, ctx: Option<(String, String, Option<String>)>, fim: Option<&FimTurno>) {
         use crate::audit::{ActorType, Decision, Event, Origin, Outcome};
         let (action, result) = match st {
             TaskState::Queued => return,
             TaskState::Running => ("tarefa.iniciou", Outcome::Success),
-            TaskState::Completed => ("tarefa.terminou", Outcome::Success),
+            TaskState::Completed => ("tarefa.terminou", fim.map_or(Outcome::Success, FimTurno::resultado)),
             TaskState::Cancelled => ("tarefa.cancelou", Outcome::Partial),
             TaskState::Failed(_) => ("tarefa.falhou", Outcome::Failure),
             TaskState::Applied => ("worktree.aplicou", Outcome::Success),
@@ -3793,6 +4186,7 @@ impl Orchestrator {
         };
         let (project, provider, session) = ctx.unwrap_or_default();
         let mut e = Event::new(ActorType::System, Origin::Module, action)
+            .actor(ATOR_ORQUESTRADOR)
             .task(id as i64)
             .resource("tarefa", id.to_string())
             .decision(Decision::NotApplicable)
@@ -3808,6 +4202,12 @@ impl Orchestrator {
         // orquestrador montou ("código de saída 1"), nunca saída de comando.
         if let TaskState::Failed(msg) = st {
             e = e.detail("motivo", msg.clone());
+        }
+        if let (TaskState::Completed, Some(f)) = (st, fim) {
+            e = e.detail("fim", f.fim()).detail("negacoes", f.negacoes as i64);
+            if f.hooks_com_erro > 0 {
+                e = e.detail("hooks_com_erro", f.hooks_com_erro as i64);
+            }
         }
         crate::audit::log(e);
     }
@@ -3842,6 +4242,106 @@ fn comando_de(input: &serde_json::Value) -> Option<String> {
         }
     }
     None
+}
+
+/// Outras conversas no modo Direto rodando agora na mesma pasta que `id`
+/// (que também precisa estar no Direto). Isolado tem worktree próprio e fica
+/// de fora.
+fn diretas_na_mesma_pasta(tasks: &HashMap<TaskId, Task>, id: TaskId) -> Vec<TaskId> {
+    let Some(t) = tasks.get(&id).filter(|t| t.mode == WorkMode::Direct) else { return Vec::new() };
+    let mut v: Vec<TaskId> = tasks
+        .values()
+        .filter(|o| o.id != id && o.mode == WorkMode::Direct && o.state == TaskState::Running && o.project == t.project)
+        .map(|o| o.id)
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// Ator dos eventos que o próprio orquestrador registra (início e fim de
+/// tarefa). Sem ele a trilha mostrava `system:?`.
+const ATOR_ORQUESTRADOR: &str = "orquestrador";
+
+/// Aviso do turno que terminou sem `Result` do agente principal.
+const AVISO_SEM_RESULTADO: &str =
+    "O agente encerrou o turno sem mandar o resultado final; a resposta pode ter ficado incompleta.";
+
+/// Motivo de negação quando a CLI não manda um (ver `audit_agent_event`).
+const MOTIVO_SEM_REGRA: &str = "fora das permissões da conversa";
+
+/// O que o turno do agente principal informou até o estado final.
+#[derive(Debug, Default, Clone)]
+struct FimTurno {
+    /// `ok` do último `Result`; `None` = o turno acabou sem `Result`.
+    ok: Option<bool>,
+    negacoes: u32,
+    hooks_com_erro: u32,
+    /// Algum agente editou arquivo ou rodou comando: vale conferir a caracterização.
+    mexeu: bool,
+    /// Assinatura do esperado da caracterização no começo do turno.
+    marca_esperado: Option<String>,
+    /// Subagentes em primeiro plano ainda rodando (`SubagentStart` sem `SubagentEnd`/`SubagentDetached`).
+    /// Enquanto houver, os hooks de ferramenta são deles: a mensagem `hook_response`
+    /// da CLI não diz de quem é.
+    subagentes: std::collections::HashSet<String>,
+}
+
+/// Hook que falhou: resultado de erro, ou código de saída diferente de 0 mesmo
+/// com a CLI dizendo "success" (ela informa o resultado do hook para o fluxo,
+/// não se o script deu certo). Cancelado não é erro.
+fn hook_com_erro(outcome: &str, code: Option<i64>) -> bool {
+    outcome != "cancelled" && (outcome != "success" || code.is_some_and(|c| c != 0))
+}
+
+/// Ferramenta que pode mudar arquivo: as de edição e as de comando.
+fn mexe_em_arquivo(tool: &str) -> bool {
+    roda_comando(tool)
+        || matches!(
+            tool.to_ascii_lowercase().as_str(),
+            "edit" | "write" | "multiedit" | "notebookedit" | "apply_patch" | "patch" | "write_file" | "replace" | "edit_file" | "create_file"
+        )
+}
+
+impl FimTurno {
+    fn anotar(&mut self, ev: &AgentEvent) {
+        match ev {
+            AgentEvent::Result { ok, .. } => self.ok = Some(*ok),
+            AgentEvent::Denied { .. } => self.negacoes += 1,
+            AgentEvent::SubagentStart { id, .. } => {
+                self.subagentes.insert(id.clone());
+            }
+            AgentEvent::SubagentEnd { id, .. } | AgentEvent::SubagentDetached { id } => {
+                self.subagentes.remove(id);
+            }
+            AgentEvent::Hook { event, outcome, code, .. } if hook_com_erro(outcome, *code) => {
+                let do_subagente = event.starts_with("Subagent")
+                    || (!self.subagentes.is_empty() && matches!(event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure"));
+                if !do_subagente {
+                    self.hooks_com_erro += 1
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Como o turno acabou, para o detalhe `fim`.
+    fn fim(&self) -> &'static str {
+        match (self.ok, self.negacoes) {
+            (Some(false), _) => "erro_do_agente",
+            (None, _) => "sem_resultado",
+            (Some(true), 0) => "concluiu",
+            (Some(true), _) => "concluiu_com_negacoes",
+        }
+    }
+
+    fn resultado(&self) -> crate::audit::Outcome {
+        use crate::audit::Outcome;
+        match self.fim() {
+            "concluiu" => Outcome::Success,
+            "erro_do_agente" => Outcome::Failure,
+            _ => Outcome::Partial,
+        }
+    }
 }
 
 /// Ação da trilha para uma negação: `comando.bloqueado` quando o comando casa
@@ -3893,8 +4393,31 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
             if let Some(r) = regra {
                 e = e.detail("regra", r.trim());
             }
-            if let Some(m) = reason {
-                e = e.detail("motivo", m.clone());
+            // Sem motivo próprio, a negação veio da regra de permissões da
+            // conversa: no modo sem terminal a CLI não tem a quem perguntar e
+            // nega o que não está liberado (no claude, `decision_reason_type`
+            // "rule" ou nenhum `permission_denied`; no codex, `declined`).
+            let motivo = reason.clone().unwrap_or_else(|| MOTIVO_SEM_REGRA.to_string());
+            e = e.detail("motivo", motivo);
+            crate::audit::log(e);
+        }
+        AgentEvent::Hook { name, event, outcome, code, .. } => {
+            // Hook na trilha sem a saída: ela é do script do projeto e pode
+            // trazer qualquer coisa. Ficam o evento, o nome, o resultado e o
+            // código, que bastam para contar quem rodou e quem falhou.
+            let res = match outcome.as_str() {
+                "success" => Outcome::Success,
+                "cancelled" => Outcome::Partial,
+                _ => Outcome::Failure,
+            };
+            let mut e = base("hook.executou")
+                .resource("hook", if name.is_empty() { event.clone() } else { name.clone() })
+                .decision(Decision::NotApplicable)
+                .result(res)
+                .detail("evento", event.clone())
+                .detail("resultado_hook", outcome.clone());
+            if let Some(c) = code {
+                e = e.detail("codigo", *c);
             }
             crate::audit::log(e);
         }
@@ -4094,7 +4617,7 @@ fn safe_rel(path: &str) -> Result<String, OrchestratorError> {
         || p.contains(':')
         || p.split('/').any(|c| c == ".." || c.is_empty());
     if bad {
-        return Err(OrchestratorError::Git(format!("caminho inválido: {path}")));
+        return Err(OrchestratorError::CaminhoInvalido(path.to_string()));
     }
     Ok(p)
 }
@@ -4348,8 +4871,75 @@ fn ultima_troca(hist: &[AgentEvent]) -> Option<(String, String)> {
     Some((pedido, resposta))
 }
 
+/// Caracterização do orquestrador (`testes/orquestrador/`), à parte dos testes.
+#[cfg(test)]
+#[path = "orquestrador_carac.rs"]
+mod carac;
+
 #[cfg(test)]
 mod tests {
+    /// `/x/Proj` sem preferência própria não herda a de `/x/proj` quando as
+    /// duas pastas existem, e gravar nela não apaga a da outra.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn preferencia_antiga_de_outra_pasta_nao_e_migrada() {
+        // Pasta base toda em minúsculas: o `tempdir` sorteia maiúsculas no nome,
+        // e a chave antiga é o caminho inteiro em minúsculas.
+        let base = std::env::temp_dir().join(format!("argus-pref-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let maius = base.join("Proj");
+        let minus = base.join("proj");
+        std::fs::create_dir_all(&maius).unwrap();
+        std::fs::create_dir_all(&minus).unwrap();
+        struct Limpa(PathBuf);
+        impl Drop for Limpa {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _limpa = Limpa(base.clone());
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let k_minus = super::mode_key(Some(&minus));
+        let k_maius = super::mode_key(Some(&maius));
+        assert_eq!(k_minus, k_maius.to_lowercase());
+        db.set_setting(&k_minus, Some("direct")).unwrap();
+        assert_eq!(super::ler_pref(&db, &k_maius, Some(&maius)), None);
+        super::gravar_pref(&db, &k_maius, Some(&maius), Some("isolated")).unwrap();
+        super::gravar_pref(&db, &k_maius, Some(&maius), None).unwrap();
+        assert_eq!(super::ler_pref(&db, &k_minus, Some(&minus)).as_deref(), Some("direct"));
+
+        // Sem a pasta em minúsculas, a chave antiga é desta pasta: migra uma vez.
+        std::fs::remove_dir(&minus).unwrap();
+        assert_eq!(super::ler_pref(&db, &k_maius, Some(&maius)).as_deref(), Some("direct"));
+        assert_eq!(db.get_setting(&k_minus).unwrap(), None);
+    }
+
+    /// Hook com código ≠ 0 conta como erro mesmo com "success"; hook de
+    /// subagente (SubagentStop, ou de ferramenta com subagente rodando) não conta.
+    #[test]
+    fn hooks_que_contam_no_fim_do_turno() {
+        let hook = |event: &str, outcome: &str, code: Option<i64>| AgentEvent::Hook {
+            name: format!("{event}:x"),
+            event: event.into(),
+            outcome: outcome.into(),
+            code,
+            detail: String::new(),
+        };
+        let mut f = super::FimTurno::default();
+        f.anotar(&hook("PreToolUse", "success", Some(2)));
+        f.anotar(&hook("PreToolUse", "success", Some(0)));
+        f.anotar(&hook("Stop", "cancelled", Some(1)));
+        f.anotar(&hook("Stop", "error", None));
+        assert_eq!(f.hooks_com_erro, 2);
+        f.anotar(&hook("SubagentStop", "error", Some(1)));
+        f.anotar(&AgentEvent::SubagentStart { id: "t1".into(), parent: None, description: String::new(), subagent_type: String::new(), prompt: String::new() });
+        f.anotar(&hook("PostToolUse", "error", Some(1)));
+        assert_eq!(f.hooks_com_erro, 2);
+        f.anotar(&AgentEvent::SubagentEnd { id: "t1".into(), ok: true, result: String::new() });
+        f.anotar(&hook("PostToolUse", "error", Some(1)));
+        assert_eq!(f.hooks_com_erro, 3);
+    }
+
     #[test]
     fn negacao_nociva_vira_comando_bloqueado() {
         let (acao, regra) = super::acao_da_negacao("git push --force origin main");
@@ -4357,6 +4947,74 @@ mod tests {
         assert!(regra.is_some());
         assert_eq!(super::acao_da_negacao("git status"), ("ferramenta.negada", None));
         assert_eq!(super::acao_da_negacao(""), ("ferramenta.negada", None));
+    }
+
+    #[test]
+    fn avisa_so_conversa_direta_na_mesma_pasta() {
+        let t = |id: u64, pasta: &str, mode: WorkMode, state: TaskState| Task {
+            id,
+            project: PathBuf::from(pasta),
+            provider: "claude".into(),
+            prompt: String::new(),
+            state,
+            workdir: None,
+            session_id: None,
+            turns: 1,
+            model: None,
+            mode,
+            handoff: false,
+            context: None,
+            access: Default::default(),
+            archived: false,
+            fork_of: None,
+            others: HashMap::new(),
+            title: None,
+            title_auto: false,
+            titulo_automatico: None,
+            elenco: Vec::new(),
+        };
+        let mut m = HashMap::new();
+        for x in [
+            t(1, "/p", WorkMode::Direct, TaskState::Running),
+            t(2, "/p", WorkMode::Direct, TaskState::Running),
+            t(3, "/p", WorkMode::Isolated, TaskState::Running),
+            t(4, "/p", WorkMode::Direct, TaskState::Completed),
+            t(5, "/q", WorkMode::Direct, TaskState::Running),
+            t(6, "/p", WorkMode::Isolated, TaskState::Running),
+        ] {
+            m.insert(x.id, x);
+        }
+        assert_eq!(super::diretas_na_mesma_pasta(&m, 2), vec![1]);
+        assert!(super::diretas_na_mesma_pasta(&m, 5).is_empty());
+        // Quem está no Isolado não é avisado.
+        assert!(super::diretas_na_mesma_pasta(&m, 6).is_empty());
+    }
+
+    #[test]
+    fn fim_do_turno_distingue_erro_negacao_e_sucesso() {
+        use crate::audit::Outcome;
+        let res = |ok| AgentEvent::Result { ok, summary: String::new(), cost: None };
+        let neg = AgentEvent::Denied { tool: "Bash".into(), command: "x".into(), reason: None };
+        let mut f = super::FimTurno::default();
+        assert_eq!(f.fim(), "sem_resultado");
+        f.anotar(&res(true));
+        assert_eq!((f.fim(), f.resultado()), ("concluiu", Outcome::Success));
+        f.anotar(&neg);
+        assert_eq!((f.fim(), f.resultado()), ("concluiu_com_negacoes", Outcome::Partial));
+        f.anotar(&res(false));
+        assert_eq!((f.fim(), f.resultado()), ("erro_do_agente", Outcome::Failure));
+        let hook = |outcome: &str| AgentEvent::Hook {
+            name: "PreToolUse:Bash".into(),
+            event: "PreToolUse".into(),
+            outcome: outcome.into(),
+            code: Some(2),
+            detail: String::new(),
+        };
+        // Código 2 com "success" também é erro do hook (achado de 10/12/2026).
+        f.anotar(&hook("success"));
+        f.anotar(&hook("cancelled"));
+        f.anotar(&hook("error"));
+        assert_eq!(f.hooks_com_erro, 2);
     }
 
     use super::*;
@@ -4553,6 +5211,35 @@ mod tests {
         assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Meu nome"));
     }
 
+    /// "Voltar ao nome automático" devolve o nome que o titler tinha dado, mesmo
+    /// depois de reabrir o banco; sem nome do titler, fica vazio e avisa.
+    #[tokio::test]
+    async fn voltar_ao_nome_automatico_devolve_o_do_titler() {
+        let dir = tempfile::tempdir().unwrap();
+        let dbp = dir.path().join("t.db");
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
+        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        let automatico = espera_titulo(&o, id).await.expect("titler não deu nome");
+        assert!(o.task(id).unwrap().title_auto);
+        o.set_title(id, Some("Meu nome")).unwrap();
+        assert_eq!(o.task(id).unwrap().titulo_automatico.as_deref(), Some(automatico.as_str()));
+        drop(o);
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
+        assert!(o.voltar_titulo_automatico(id).unwrap());
+        let t = o.task(id).unwrap();
+        assert_eq!((t.title.as_deref(), t.title_auto), (Some(automatico.as_str()), true));
+
+        // Conversa que nunca teve nome do titler: fica sem título e avisa.
+        let id2 = o.submit(dir.path(), "fake-titler", "outra").unwrap();
+        assert_eq!(wait_final(&o, id2).await, TaskState::Completed);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        o.set_title(id2, Some("Só à mão")).unwrap();
+        o.inner.tasks.lock().unwrap().get_mut(&id2).unwrap().titulo_automatico = None;
+        assert!(!o.voltar_titulo_automatico(id2).unwrap());
+        assert_eq!(o.task(id2).unwrap().title, None);
+    }
+
     /// Título posto à mão não é trocado pelo automático.
     #[tokio::test]
     async fn titulo_manual_vence_o_automatico() {
@@ -4567,6 +5254,48 @@ mod tests {
         // Vazio apaga e a sessão volta a não ter título próprio.
         o.set_title(id, Some("   ")).unwrap();
         assert_eq!(o.task(id).unwrap().title, None);
+    }
+
+    /// Conferência da caracterização: a que perdeu a vaga (pedido novo levou ela
+    /// depois do último ponto de espera) não grava cartão nem recado; o pedido
+    /// de ativar não repete sozinho, mas repete quando o usuário pede.
+    #[tokio::test]
+    async fn conferencia_interrompida_nao_grava_e_botao_repete_o_pedido() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("p");
+        std::fs::create_dir_all(proj.join(".argus")).unwrap();
+        // Projeto não aprovado: a conferência só pede para ativar, sem rodar nada.
+        std::fs::write(proj.join(crate::caracterizacao::CONFIG), r#"{"comando":"true","esperado":"e.txt"}"#).unwrap();
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        let id = o.submit(&proj, "fake-titler", "oi").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        let cartoes = |o: &Orchestrator| o.history(id).iter().filter(|e| matches!(e, AgentEvent::Caracterizacao(_))).count();
+        async fn pousa(o: &Orchestrator, id: TaskId) {
+            for _ in 0..200 {
+                if !o.inner.carac_voo.lock().unwrap().contains_key(&id) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("conferência não terminou");
+        }
+        let base = cartoes(&o);
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false);
+        // Como `parar_caracterizacao` chegando tarde demais para o `abort`.
+        o.inner.carac_voo.lock().unwrap().remove(&id);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(cartoes(&o), base, "conferência interrompida gravou cartão");
+        assert!(!o.inner.carac_recado.lock().unwrap().contains_key(&id));
+
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false);
+        pousa(&o, id).await;
+        assert_eq!(cartoes(&o), base + 1);
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false);
+        pousa(&o, id).await;
+        assert_eq!(cartoes(&o), base + 1, "pedido de ativar repetiu sozinho");
+        o.conferir_caracterizacao_agora(id).unwrap();
+        pousa(&o, id).await;
+        assert_eq!(cartoes(&o), base + 2, "\"Conferir de novo\" não mostrou o pedido");
     }
 
     /// Provider ACP falso: um script devolve `initialize` e um erro em
@@ -4923,7 +5652,8 @@ mod tests {
         // janela informada pelo `result`; sobrevive ao reinício.
         let c = o.task(id).unwrap().context.expect("contexto salvo");
         assert_eq!((c.total(), c.window), (40538, Some(1_000_000)));
-        let kinds: Vec<&str> = o.history(id).iter().map(|e| e.kind()).collect();
+        // Os hooks da fixture também vão ao histórico; aqui interessa o resto.
+        let kinds: Vec<&str> = o.history(id).iter().map(|e| e.kind()).filter(|k| *k != "Hook").collect();
         assert_eq!(
             kinds,
             ["User", "Session", "ToolUse", "SubagentStart", "ToolUse", "ToolResult", "SubagentStats", "SubagentEnd", "Text", "Usage", "Result"]
@@ -4944,7 +5674,7 @@ mod tests {
         // A coluna do banco separa principal e subagente.
         let recs = o.db().unwrap().list_events(id as i64).unwrap();
         assert_eq!(recs.iter().filter(|r| r.subagent.as_deref() == Some(SUB)).count(), 5);
-        assert_eq!(recs.iter().filter(|r| r.subagent.is_none()).count(), 6);
+        assert_eq!(recs.iter().filter(|r| r.subagent.is_none() && r.kind != "Hook").count(), 6);
     }
 
     fn stdin_echo_args() -> Vec<String> {
@@ -5542,6 +6272,28 @@ mod tests {
         }
         assert!(got);
         assert!(o.submit(dir.path(), "nope", "x").is_err());
+    }
+
+    /// Enquanto um "!comando" roda, nem pedido nem outro "!" entram na conversa;
+    /// quando ele acaba, a conversa volta a aceitar os dois.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_do_usuario_segura_a_conversa_enquanto_roda() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ola")))]);
+        let id = o.submit(dir.path(), "fake", "x").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        let o2 = o.clone();
+        let longo = tokio::spawn(async move { o2.shell_do_usuario(id, "sleep 0.5").await });
+        while !o.inner.shell_voo.lock().unwrap().contains(&id) {
+            tokio::task::yield_now().await;
+        }
+        assert!(matches!(o.reply(id, "y"), Err(OrchestratorError::Busy)));
+        assert!(matches!(o.shell_do_usuario(id, "echo b").await, Err(OrchestratorError::Busy)));
+        assert!(longo.await.unwrap().unwrap());
+        assert!(o.shell_do_usuario(id, "echo b").await.unwrap());
+        let r = o.reply(id, "y");
+        assert!(!matches!(r, Err(OrchestratorError::Busy)), "{r:?}");
     }
 
     #[tokio::test]

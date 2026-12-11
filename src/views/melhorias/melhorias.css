@@ -1,0 +1,37 @@
+/* Módulo de melhorias: editor à esquerda, texto para a IA (ou HTML) à direita. */
+.mh-page { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.mh-acoes { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.mh-faixa { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text-2); font-size: var(--fs-2); overflow-wrap: anywhere; }
+.mh-faixa.err { border-color: color-mix(in srgb, var(--err) 40%, var(--border)); color: var(--err); }
+.mh-fechar { margin-left: auto; flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: inherit; cursor: pointer; }
+.mh-fechar:hover { background: var(--surface-2); }
+.mh-corpo { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0; border-top: 1px solid var(--border); }
+@media (max-width: 980px) { .mh-corpo { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(320px, auto); overflow: auto; } }
+.mh-editor { min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.mh-campo { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-2); color: var(--text-2); }
+.mh-campo > span { font-weight: 600; }
+.mh-campo input, .mh-campo textarea { width: 100%; box-sizing: border-box; color: var(--text); font-size: var(--fs-3); }
+.mh-campo textarea { resize: vertical; line-height: 1.5; }
+.mh-item { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); }
+.mh-item.soltando { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.mh-item-h { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mh-num { flex: none; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-1); font-weight: 700; }
+.mh-item-h select { flex: none; }
+.mh-titulo { flex: 1; min-width: 0; font-weight: 600; color: var(--text); }
+.mh-sobe { transform: rotate(-90deg); }
+.mh-prints { display: flex; flex-wrap: wrap; gap: 8px; }
+.mh-print { position: relative; margin: 0; width: 168px; display: flex; flex-direction: column; gap: 4px; }
+.mh-print img { width: 100%; height: 104px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); }
+.mh-print input { font-size: var(--fs-1); padding: 4px 6px; }
+.mh-tirar { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; }
+.mh-tirar:hover { background: var(--surface-2); }
+.mh-anexar { width: 168px; min-height: 104px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-2); cursor: pointer; text-align: center; }
+.mh-anexar small { color: var(--text-dim); font-size: var(--fs-1); }
+.mh-anexar:hover { border-color: var(--accent); color: var(--text); }
+.mh-anexar:focus-visible, .mh-tirar:focus-visible, .mh-fechar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mh-novo { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
+.mh-saida { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg); }
+.mh-saida-h { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+
+.mh-texto { flex: 1; min-height: 0; margin: 0; padding: 16px; overflow: auto; font: var(--font-mono); font-size: var(--fs-2); line-height: 1.55; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mh-html { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }

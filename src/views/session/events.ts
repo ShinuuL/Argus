@@ -2,7 +2,7 @@
  * Funções puras sobre a lista de eventos de uma tarefa: separar o chat
  * principal do chat de cada subagente, montar a árvore e somar o consumo.
  */
-import { variantOf, type AgentEvent, type ModelPrice, type Pricing, type SubagentInfo, type TokenUsage } from "@/api";
+import { variantOf, type AgentEvent, type Caracterizacao, type ModelPrice, type Pricing, type SubagentInfo, type TokenUsage } from "@/api";
 import { splitPrompt } from "@/views/chat/attachments";
 
 /**
@@ -79,6 +79,12 @@ export type ChatEntry =
   | { type: "denied"; tool: string; command: string; reason?: string | null }
   /** Aviso da CLI: nova tentativa na API, hook com falha, notificação. */
   | { type: "alert"; level: "info" | "warn" | "err"; text: string }
+  /** Hook que disparou: nome ("PreToolUse:Bash"), evento, resultado e o começo da saída. */
+  | { type: "hook"; name: string; event: string; outcome: string; code: number | null; detail: string }
+  /** Pasta ainda não confiada no Claude Code: o cartão oferece confiar, como o diálogo da CLI. */
+  | { type: "trust"; folder: string; text: string }
+  /** Conferência da caracterização que o Argus fez depois do turno. */
+  | { type: "carac"; r: Caracterizacao }
   | { type: "unknown"; kind: string };
 
 /** Ferramentas que criam subagente: o `SubagentStart` já vira o cartão. */
@@ -94,6 +100,16 @@ export function unwrap(event: AgentEvent): { owner: string | null; event: AgentE
     cur = cur.Scoped.event;
   }
   return { owner, event: cur };
+}
+
+/**
+ * Pasta do aviso "this workspace has not been trusted ... set
+ * projects["<pasta>"].hasTrustDialogAccepted" da CLI; null em outro texto.
+ */
+export function untrustedFolder(line: string): string | null {
+  if (!line.includes("has not been trusted")) return null;
+  const m = /projects\["([^"]+)"\]/.exec(line);
+  return m ? m[1] : null;
 }
 
 function pushNotice(out: ChatEntry[], line: string): void {
@@ -156,13 +172,23 @@ export function chatEntries(events: AgentEvent[], owner: string | null): ChatEnt
     }
     // Um turno novo descarta saídas que nunca vieram (turno interrompido).
     // A resposta de um cartão abre turno igual, então limpa igual.
-    if ("User" in event || "AskAnswered" in event) pending.length = 0;
+    // Fim de turno também zera: um turno cancelado deixa ferramenta sem saída, e a
+    // saída de um "!" rodado depois seria pendurada nela.
+    if ("User" in event || "AskAnswered" in event || "Result" in event) pending.length = 0;
     if ("AskAnswered" in event) {
       out.push({ type: "answer", ...event.AskAnswered });
       continue;
     }
     if ("Denied" in event) {
       out.push({ type: "denied", ...event.Denied });
+      continue;
+    }
+    if ("Hook" in event) {
+      out.push({ type: "hook", ...event.Hook });
+      continue;
+    }
+    if ("Caracterizacao" in event) {
+      out.push({ type: "carac", r: event.Caracterizacao });
       continue;
     }
     if ("Notice" in event) {
@@ -204,7 +230,14 @@ export function chatEntries(events: AgentEvent[], owner: string | null): ChatEnt
       out.push({ type: "result", ok: event.Result.ok, summary: event.Result.summary });
     }
     else if ("Usage" in event) out.push({ type: "usage", usage: event.Usage });
-    else if ("Raw" in event) pushNotice(out, event.Raw);
+    else if ("Raw" in event) {
+      const folder = untrustedFolder(event.Raw);
+      if (folder == null) pushNotice(out, event.Raw);
+      else if (!seenAlerts.has(`trust:${folder}`)) {
+        seenAlerts.add(`trust:${folder}`);
+        out.push({ type: "trust", folder, text: event.Raw.replace(/^\s*\[stderr\]\s*/, "").trim() });
+      }
+    }
     // Eventos que não são conversa: id de sessão, ocupação do contexto, limite
     // do plano e o aviso de compactação em andamento. Cada um tem o seu lugar
     // na interface (pílula, popover); no meio do chat viravam "(evento …)".
@@ -441,4 +474,45 @@ export function stepsLabel(items: ChatEntry[]): string {
   const subs = items.filter((e) => e.type === "subagent").length;
   const label = steps === 1 ? "1 passo" : `${steps} passos`;
   return subs > 0 ? `${label} · ${subs === 1 ? "1 subagente" : `${subs} subagentes`}` : label;
+}
+
+/** Itens que o grupo "N passos" recolhe: o comando e a saída dele, raciocínio, uso e hook que passou. */
+const FOLDABLE = new Set<ChatEntry["type"]>(["tool", "subagent", "thinking", "usage"]);
+const foldable = (e: ChatEntry) => FOLDABLE.has(e.type) || (e.type === "hook" && e.outcome === "success");
+
+export type StepSegment =
+  | { fold: true; start: number; items: ChatEntry[] }
+  | { fold: false; index: number; entry: ChatEntry };
+
+/**
+ * Divide os passos em trechos recolhíveis (ferramentas seguidas) e itens que
+ * ficam sempre à vista (texto do agente, avisos, negações). Antes o grupo
+ * inteiro recolhia, e recolher um bloco de comandos escondia junto o texto e
+ * os avisos entre eles.
+ *
+ * Um trecho vira grupo quando tem ao menos uma ferramenta ou subagente, mesmo
+ * que seja uma só: se a primeira ficasse avulsa e a segunda criasse o grupo, o
+ * bloco remontaria no meio do turno (fechando o que estava aberto). Trecho só
+ * de raciocínio, uso ou hook fica avulso, em vez de virar "0 passos".
+ */
+export function foldRuns(items: ChatEntry[]): StepSegment[] {
+  const out: StepSegment[] = [];
+  let run: { start: number; items: ChatEntry[] } | null = null;
+  const flush = () => {
+    if (!run) return;
+    if (run.items.some((e) => e.type === "tool" || e.type === "subagent")) out.push({ fold: true, start: run.start, items: run.items });
+    else run.items.forEach((entry, k) => out.push({ fold: false, index: run!.start + k, entry }));
+    run = null;
+  };
+  items.forEach((entry, i) => {
+    if (foldable(entry)) {
+      if (!run) run = { start: i, items: [] };
+      run.items.push(entry);
+    } else {
+      flush();
+      out.push({ fold: false, index: i, entry });
+    }
+  });
+  flush();
+  return out;
 }

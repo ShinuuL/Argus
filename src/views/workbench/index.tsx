@@ -21,6 +21,8 @@ import BuildsView from "@/views/builds";
 import ConnectionsView from "@/views/connections";
 import DepsView from "@/views/deps";
 import { PreviewPage } from "@/views/preview";
+import { QualidadePage } from "@/views/qualidade";
+import { MelhoriasPage } from "@/views/melhorias";
 import DevicesView from "@/views/devices";
 import MetricsView from "@/views/metrics";
 import MirrorTab from "@/views/mirror";
@@ -71,6 +73,8 @@ const PAGE_ICONS: Record<PageId, IconName> = {
   remote: "phone",
   settings: "gear",
   preview: "eye",
+  qualidade: "crosshair",
+  melhorias: "pencil",
 };
 
 function TabIcon({ kind, task }: { kind: TabKind; task: Task | undefined }) {
@@ -250,6 +254,8 @@ function Page({ page: raw }: { page: PageId }) {
   if (page === "metrics") return <MetricsView />;
   if (page === "devices") return <DevicesView />;
   if (page === "preview") return <PreviewPage />;
+  if (page === "qualidade") return <QualidadePage />;
+  if (page === "melhorias") return <MelhoriasPage />;
   return (
     <div className="page scroll">
       <div className="page-col">

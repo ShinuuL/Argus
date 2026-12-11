@@ -153,6 +153,22 @@ O APK assinado é gerado por `gerar-apk.ps1` com keystore fora do repositório.
 `gen/android` é regenerável: o script repõe o bloco de assinatura no
 `build.gradle.kts` quando encontra `key.properties`.
 
+## Caracterização do orquestrador
+
+`testes/orquestrador/esperado.txt` fotografa o que o orquestrador faz hoje
+(funções puras e dois turnos gravados do claude), uma verificação por linha.
+O programa é `crates/core/src/agents/orquestrador_carac.rs`; o Argus roda
+`cargo test -q -p argus-core --lib caracterizacao_do_orquestrador -- --ignored`
+no fim de cada turno que mexer em arquivo (`.argus/caracterizacao.json`) e
+compara com o esperado.
+
+- Diferença em `testes/orquestrador/esperado.txt` é comportamento que mudou:
+  pare, mostre a diferença e pergunte antes de seguir.
+- Nunca editar `testes/orquestrador/esperado.txt` à mão; só atualizar com
+  pedido do usuário, copiando o `atual.txt` por cima.
+- Antes de declarar pronta uma mudança no orquestrador, rodar a
+  caracterização sem diferenças.
+
 ## Convenções
 
 - Texto de interface, mensagens de erro e documentação em pt-BR. Termos

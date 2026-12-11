@@ -30,7 +30,7 @@ export type TabKind =
   /** Telas que abrem como aba pelo rodapé da barra esquerda. */
   | { type: "page"; page: PageId };
 
-export type PageId = "deps" | "builds" | "connections" | "devices" | "metrics" | "remote" | "settings" | "preview";
+export type PageId = "deps" | "builds" | "connections" | "devices" | "metrics" | "remote" | "settings" | "preview" | "qualidade" | "melhorias";
 
 /**
  * "providers" era uma aba própria; hoje é a seção Provedores de Configurações.
@@ -39,7 +39,7 @@ export type PageId = "deps" | "builds" | "connections" | "devices" | "metrics" |
 export type LegacyPageId = "providers";
 
 /** Seções da tela de Configurações. */
-export type SettingsSection = "theme" | "agents" | "providers" | "imagens" | "updates" | "project";
+export type SettingsSection = "theme" | "agents" | "providers" | "imagens" | "updates" | "project" | "subagentes" | "mcp";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "theme", label: "Tema" },
@@ -73,6 +73,8 @@ export const PAGES: { id: PageId; label: string; short: string; title: string }[
   { id: "remote", label: "Remoto", short: "Remoto", title: "Acesso remoto pelo celular" },
   { id: "settings", label: "Configurações", short: "Config.", title: "Configurações: tema, agentes, provedores e projetos" },
   { id: "preview", label: "Prévia", short: "Prévia", title: "Prévia do app do projeto e dos mockups, com tela de celular" },
+  { id: "qualidade", label: "Mapa de qualidade", short: "Qualidade", title: "Mapa de qualidade do código: varredura determinística do projeto" },
+  { id: "melhorias", label: "Melhorias", short: "Melhorias", title: "Editor de pedidos de melhoria com prints, formatado para a IA" },
 ];
 
 export interface WbTab {
@@ -292,10 +294,79 @@ export interface WorkbenchState {
   setDrag(tab: number | null): void;
 }
 
+/** Primeira aba que passa em `pred`, com o grupo dela. */
+function acharAba(groups: Group[], pred: (t: WbTab) => boolean): { gid: number; tab: number } | null {
+  for (const g of groups) {
+    const tab = g.tabs.find(pred);
+    if (tab) return { gid: g.id, tab: tab.id };
+  }
+  return null;
+}
+
+/** Troca cada aba por `f(aba)` em todos os grupos. */
+function mapearAbas(groups: Group[], f: (t: WbTab) => WbTab): Group[] {
+  return groups.map((g) => ({ ...g, tabs: g.tabs.map(f) }));
+}
+
+/** Conversa aberta para pôr à vista: a do projeto, de preferência; senão a primeira. */
+function escolherConversa(groups: Group[], project: Path | null): { gid: number; tab: number } | null {
+  const tasks = useApp.getState().tasks;
+  let pick: { gid: number; tab: number; match: boolean } | null = null;
+  for (const g of groups)
+    for (const t of g.tabs) {
+      const k = t.kind;
+      if (k.type !== "chat") continue;
+      const proj = k.task != null ? tasks.find((x) => x.id === k.task)?.project : k.project;
+      const match = !!project && !!proj && samePath(proj, project);
+      if (!pick || (match && !pick.match)) pick = { gid: g.id, tab: t.id, match };
+    }
+  return pick;
+}
+
+/** Arquivo modificado que só esta aba mostra (fechar perderia as alterações). */
+function arquivoSoNestaAba(s: WorkbenchState, gid: number, tab: number): Path | null {
+  const kind = s.groups.find((g) => g.id === gid)?.tabs.find((t) => t.id === tab)?.kind;
+  if (kind?.type !== "file" || !s.isDirty(kind.path)) return null;
+  const path = kind.path;
+  const elsewhere = s.groups.some((g) => g.tabs.some((t) => t.id !== tab && t.kind.type === "file" && samePath(t.kind.path, path)));
+  return elsewhere ? null : path;
+}
+
+/** Novo grupo ao lado do de índice `gi`, com uma cópia da aba ativa (terminal não se copia). */
+function dividir(s: WorkbenchState, gi: number): Partial<WorkbenchState> {
+  if (s.groups.length >= MAX_GROUPS) return s;
+  const gid = s.nextId;
+  const tid = s.nextId + 1;
+  const copy = activeTab(s.groups[gi]);
+  const tabs: WbTab[] = copy && copy.kind.type !== "terminal" ? [{ id: tid, kind: copy.kind, preview: false }] : [];
+  const group: Group = { id: gid, tabs, active: tabs[0]?.id ?? null };
+  return {
+    groups: [...s.groups.slice(0, gi + 1), group, ...s.groups.slice(gi + 1)],
+    activeGroup: gid,
+    nextId: s.nextId + 2,
+  };
+}
+
+/** Fecha a aba; se o grupo ativo sumiu, o foco vai para o vizinho do fechado. */
+function fechar(s: WorkbenchState, gid: number, tab: number): Partial<WorkbenchState> {
+  const groups = closeTabIn(s.groups, gid, tab);
+  const activeGroup = groups.some((g) => g.id === s.activeGroup)
+    ? s.activeGroup
+    : groups[Math.min(Math.max(0, s.groups.findIndex((g) => g.id === gid)), groups.length - 1)].id;
+  return { groups, activeGroup };
+}
+
+const ABAS_DE_SESSAO = new Set(["chat", "agentmap", "diff"]);
+
 export const useWorkbench = create<WorkbenchState>()((set, get) => {
   const activeIndex = () => {
     const s = get();
     return Math.max(0, s.groups.findIndex((g) => g.id === s.activeGroup));
+  };
+  /** Foca uma aba já aberta, na área de conversa. */
+  const focar = (achada: { gid: number; tab: number }) => {
+    toChat();
+    get().activate(achada.gid, achada.tab);
   };
 
   return {
@@ -316,28 +387,19 @@ export const useWorkbench = create<WorkbenchState>()((set, get) => {
     },
     openFile: (path, preview = false) => get().open({ type: "file", path }, preview),
     openSession: (task) => {
-      toChat();
-      const s = get();
       // Já aberta em algum grupo: foca lá em vez de duplicar.
-      for (const g of s.groups) {
-        const tab = g.tabs.find((t) => t.kind.type === "chat" && t.kind.task === task);
-        if (tab) return s.activate(g.id, tab.id);
-      }
-      s.open({ type: "chat", task, project: null });
+      const achada = acharAba(get().groups, (t) => t.kind.type === "chat" && t.kind.task === task);
+      if (achada) return focar(achada);
+      toChat();
+      get().open({ type: "chat", task, project: null });
     },
     openAgentMap: (task) => get().open({ type: "agentmap", task }),
     openDiff: (task) => get().open({ type: "diff", task }),
     openMirror: (preview = false) => {
       // Já aberta em algum grupo: foca lá em vez de abrir outra.
-      const s = get();
-      for (const g of s.groups) {
-        const tab = g.tabs.find((t) => t.kind.type === "mirror");
-        if (tab) {
-          toChat();
-          return s.activate(g.id, tab.id);
-        }
-      }
-      s.open({ type: "mirror" }, preview);
+      const achada = acharAba(get().groups, (t) => t.kind.type === "mirror");
+      if (achada) return focar(achada);
+      get().open({ type: "mirror" }, preview);
     },
     openNewChat: (project = null) => {
       toChat();
@@ -354,37 +416,15 @@ export const useWorkbench = create<WorkbenchState>()((set, get) => {
       const s = get();
       const activeChat = s.groups.some((g) => g.tabs.find((t) => t.id === g.active)?.kind.type === "chat");
       if (activeChat) return toChat();
-      const tasks = useApp.getState().tasks;
-      let pick: { gid: number; tab: number; match: boolean } | null = null;
-      for (const g of s.groups)
-        for (const t of g.tabs) {
-          const k = t.kind;
-          if (k.type !== "chat") continue;
-          const proj = k.task != null ? tasks.find((x) => x.id === k.task)?.project : k.project;
-          const match = !!project && !!proj && samePath(proj, project);
-          if (!pick || (match && !pick.match)) pick = { gid: g.id, tab: t.id, match };
-        }
-      if (pick) {
-        toChat();
-        return s.activate(pick.gid, pick.tab);
-      }
+      const pick = escolherConversa(s.groups, project);
+      if (pick) return focar(pick);
       s.openNewChat(project);
     },
     bindChat: (tab, task) =>
-      set((s) => ({
-        groups: s.groups.map((g) => ({
-          ...g,
-          tabs: g.tabs.map((t) => (t.id === tab && t.kind.type === "chat" ? { ...t, kind: { ...t.kind, task } } : t)),
-        })),
-      })),
+      set((s) => ({ groups: mapearAbas(s.groups, (t) => (t.id === tab && t.kind.type === "chat" ? { ...t, kind: { ...t.kind, task } } : t)) })),
     setChatProject: (tab, project) =>
       set((s) => ({
-        groups: s.groups.map((g) => ({
-          ...g,
-          tabs: g.tabs.map((t) =>
-            t.id === tab && t.kind.type === "chat" && t.kind.task == null ? { ...t, kind: { ...t.kind, project } } : t,
-          ),
-        })),
+        groups: mapearAbas(s.groups, (t) => (t.id === tab && t.kind.type === "chat" && t.kind.task == null ? { ...t, kind: { ...t.kind, project } } : t)),
       })),
     openPage: (page) => {
       if (page === "providers") return get().openSettings("providers");
@@ -419,16 +459,11 @@ export const useWorkbench = create<WorkbenchState>()((set, get) => {
       if (get().activeGroup !== gid) set({ activeGroup: gid });
     },
 
-    pin: (tab) =>
-      set((s) => ({
-        groups: s.groups.map((g) => ({ ...g, tabs: g.tabs.map((t) => (t.id === tab ? { ...t, preview: false } : t)) })),
-      })),
+    pin: (tab) => set((s) => ({ groups: mapearAbas(s.groups, (t) => (t.id === tab ? { ...t, preview: false } : t)) })),
     pinFile: (path) => {
       const isPreview = (t: WbTab) => t.preview && t.kind.type === "file" && samePath(t.kind.path, path);
       if (!get().groups.some((g) => g.tabs.some(isPreview))) return;
-      set((s) => ({
-        groups: s.groups.map((g) => ({ ...g, tabs: g.tabs.map((t) => (isPreview(t) ? { ...t, preview: false } : t)) })),
-      }));
+      set((s) => ({ groups: mapearAbas(s.groups, (t) => (isPreview(t) ? { ...t, preview: false } : t)) }));
     },
 
     setDirty: (path, dirty) =>
@@ -439,19 +474,11 @@ export const useWorkbench = create<WorkbenchState>()((set, get) => {
       }),
     isDirty: (path) => get().dirty.some((p) => samePath(p, path)),
 
-    closeTab: (gid, tab) =>
-      set((s) => {
-        const groups = closeTabIn(s.groups, gid, tab);
-        const activeGroup = groups.some((g) => g.id === s.activeGroup)
-          ? s.activeGroup
-          : groups[Math.min(Math.max(0, s.groups.findIndex((g) => g.id === gid)), groups.length - 1)].id;
-        return { groups, activeGroup };
-      }),
+    closeTab: (gid, tab) => set((s) => fechar(s, gid, tab)),
 
     closeSessionTabs: (task) => {
       const found = get().groups.flatMap((g) =>
-        g.tabs
-          .filter((t) => (t.kind.type === "chat" || t.kind.type === "agentmap" || t.kind.type === "diff") && t.kind.task === task).map((t) => [g.id, t.id] as const),
+        g.tabs.filter((t) => ABAS_DE_SESSAO.has(t.kind.type) && (t.kind as { task?: TaskId | null }).task === task).map((t) => [g.id, t.id] as const),
       );
       found.forEach(([gid, tab]) => {
         if (get().groups.some((g) => g.id === gid)) get().closeTab(gid, tab);
@@ -459,21 +486,11 @@ export const useWorkbench = create<WorkbenchState>()((set, get) => {
     },
 
     requestCloseTab: async (gid, tab) => {
-      const s = get();
-      const kind = s.groups.find((g) => g.id === gid)?.tabs.find((t) => t.id === tab)?.kind;
-      if (kind?.type === "file" && s.isDirty(kind.path)) {
-        const path = kind.path;
-        const elsewhere = s.groups.some((g) =>
-          g.tabs.some((t) => t.id !== tab && t.kind.type === "file" && samePath(t.kind.path, path)),
-        );
-        if (!elsewhere) {
-          const discard = await api.systemConfirm(
-            "Alterações não salvas",
-            `${path} tem alterações não salvas. Fechar e descartar?`,
-          );
-          if (!discard) return false;
-          get().setDirty(path, false);
-        }
+      const path = arquivoSoNestaAba(get(), gid, tab);
+      if (path) {
+        const discard = await api.systemConfirm("Alterações não salvas", `${path} tem alterações não salvas. Fechar e descartar?`);
+        if (!discard) return false;
+        get().setDirty(path, false);
       }
       get().closeTab(gid, tab);
       return true;
@@ -496,22 +513,7 @@ export const useWorkbench = create<WorkbenchState>()((set, get) => {
         return { groups: s.groups.map((g, i) => (i === gi ? cycleIn(g, back) : g)) };
       }),
 
-    splitActive: () =>
-      set((s) => {
-        if (s.groups.length >= MAX_GROUPS) return s;
-        const gi = activeIndex();
-        const gid = s.nextId;
-        const tid = s.nextId + 1;
-        const copy = activeTab(s.groups[gi]);
-        const tabs: WbTab[] =
-          copy && copy.kind.type !== "terminal" ? [{ id: tid, kind: copy.kind, preview: false }] : [];
-        const group: Group = { id: gid, tabs, active: tabs[0]?.id ?? null };
-        return {
-          groups: [...s.groups.slice(0, gi + 1), group, ...s.groups.slice(gi + 1)],
-          activeGroup: gid,
-          nextId: s.nextId + 2,
-        };
-      }),
+    splitActive: () => set((s) => dividir(s, activeIndex())),
 
     moveTab: (tab, toGid, before = null) =>
       set((s) => {

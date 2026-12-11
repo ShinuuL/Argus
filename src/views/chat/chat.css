@@ -95,7 +95,12 @@ button.chat-sub:hover { background: var(--bg-hover); }
 .chat-md-table table { border-collapse: collapse; font-size: var(--fs-2); }
 .chat-md-table th, .chat-md-table td {
   padding: 4px 8px; text-align: left; vertical-align: top; border: 1px solid var(--border-control);
+  /* O balão herda `overflow-wrap: anywhere`, que deixa a coluna curta com 1
+     letra de largura ("Pa/sta", "fisc/al") quando outra célula tem um caminho
+     longo. Aqui palavra não quebra no meio; quem quebra é o código. */
+  overflow-wrap: break-word; word-break: normal;
 }
+.chat-md-table td code { overflow-wrap: anywhere; }
 .chat-md-table th { background: var(--bg-raised); color: var(--text-strong); }
 
 .chat-code { margin: 0 0 8px; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; background: var(--surface-2); }

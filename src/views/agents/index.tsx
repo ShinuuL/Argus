@@ -31,10 +31,33 @@ export function useProviders(): ProviderInfo[] {
   return providers;
 }
 
+/**
+ * Status de login de cada provedor (`undefined` = verificando). Relê na
+ * abertura e sempre que um terminal termina (ex.: a CLI concluiu o login).
+ */
+function useLoginStatus(providers: ProviderInfo[]) {
+  const [login, setLogin] = useState<Record<string, LoginStatus | undefined>>({});
+  const refresh = useCallback(() => {
+    setLogin({});
+    for (const p of providers) {
+      api.agentsLoginStatus(p.id).then(
+        (st) => setLogin((cur) => ({ ...cur, [p.id]: st })),
+        () => setLogin((cur) => ({ ...cur, [p.id]: "Unknown" })),
+      );
+    }
+  }, [providers]);
+
+  useEffect(() => {
+    refresh();
+    return onAnyPtyExit(() => refresh());
+  }, [refresh]);
+
+  return { login, refresh };
+}
+
 export default function ProvidersView() {
   const providers = useProviders();
-  /** `undefined` = verificando. */
-  const [login, setLogin] = useState<Record<string, LoginStatus | undefined>>({});
+  const { login, refresh } = useLoginStatus(providers);
   const [error, setError] = useState<string | null>(null);
   const openTerminal = useTerminals((s) => s.open);
   const requestInstall = useApp((s) => s.requestInstall);
@@ -58,22 +81,6 @@ export default function ProvidersView() {
     }
   };
 
-  const refresh = useCallback(() => {
-    setLogin({});
-    for (const p of providers) {
-      api.agentsLoginStatus(p.id).then(
-        (st) => setLogin((cur) => ({ ...cur, [p.id]: st })),
-        () => setLogin((cur) => ({ ...cur, [p.id]: "Unknown" })),
-      );
-    }
-  }, [providers]);
-
-  // Na abertura e sempre que um terminal termina (ex.: a CLI concluiu o login).
-  useEffect(() => {
-    refresh();
-    return onAnyPtyExit(() => refresh());
-  }, [refresh]);
-
   const doLogin = async (p: ProviderInfo) => {
     try {
       const command = await api.agentsLoginCommand(p.id);
@@ -92,49 +99,9 @@ export default function ProvidersView() {
       </p>
       <div className="ag-list">
         {providers.length === 0 && <span className="muted small">Nenhum provedor disponível.</span>}
-        {providers.map((p) => {
-          const st = login[p.id];
-          const { label, tone } = loginStatusLabel(st);
-          return (
-            <div key={p.id} className="ag-card">
-              <Icon name="bot" size={22} />
-              <div className="ag-card-main">
-                <b>{p.display_name}</b>
-                <span className="small muted">CLI: {p.id}</span>
-              </div>
-              <span className={`ag-status ${tone}`}>
-                <span className="ag-status-dot" aria-hidden="true" />
-                {label}
-              </span>
-              {p.id === "claude" && st !== "NotInstalled" && st !== undefined && (
-                <button
-                  title="Roda `claude update` num terminal: confere se há versão nova e instala. Turnos em andamento seguem com a versão atual."
-                  onClick={() => openTerminal({ title: "Atualizar a CLI do Claude", cwd: defaultCwd(), command: { program: "claude", args: ["update"] } })}
-                >
-                  Atualizar CLI
-                </button>
-              )}
-              {st === "NotInstalled" ? (
-                <button title="Mostra o comando de instalação e pede confirmação antes de executar" onClick={() => void doInstall(p)}>
-                  Instalar...
-                </button>
-              ) : st === "LoggedIn" ? (
-                <button className="ag-relogin" title={`Abre o login da CLI ${p.id} num terminal para trocar de conta`} onClick={() => void doLogin(p)}>
-                  Trocar de conta
-                </button>
-              ) : (
-                <button
-                  className="primary"
-                  disabled={st === undefined}
-                  title={`Abre o login da CLI ${p.id} num terminal`}
-                  onClick={() => void doLogin(p)}
-                >
-                  Fazer login
-                </button>
-              )}
-            </div>
-          );
-        })}
+        {providers.map((p) => (
+          <CartaoProvedor key={p.id} p={p} st={login[p.id]} onInstall={() => void doInstall(p)} onLogin={() => void doLogin(p)} />
+        ))}
       </div>
       <div className="row">
         <button onClick={refresh}>
@@ -145,6 +112,56 @@ export default function ProvidersView() {
         <div className="err small" role="alert">
           {error}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Um provedor: status do login e a ação que cabe (instalar, login, trocar de conta). */
+function CartaoProvedor({
+  p,
+  st,
+  onInstall,
+  onLogin,
+}: {
+  p: ProviderInfo;
+  st: LoginStatus | undefined;
+  onInstall: () => void;
+  onLogin: () => void;
+}) {
+  const openTerminal = useTerminals((s) => s.open);
+  const { label, tone } = loginStatusLabel(st);
+  return (
+    <div className="ag-card">
+      <Icon name="bot" size={22} />
+      <div className="ag-card-main">
+        <b>{p.display_name}</b>
+        <span className="small muted">CLI: {p.id}</span>
+      </div>
+      <span className={`ag-status ${tone}`}>
+        <span className="ag-status-dot" aria-hidden="true" />
+        {label}
+      </span>
+      {p.id === "claude" && st !== "NotInstalled" && st !== undefined && (
+        <button
+          title="Roda `claude update` num terminal: confere se há versão nova e instala. Turnos em andamento seguem com a versão atual."
+          onClick={() => openTerminal({ title: "Atualizar a CLI do Claude", cwd: defaultCwd(), command: { program: "claude", args: ["update"] } })}
+        >
+          Atualizar CLI
+        </button>
+      )}
+      {st === "NotInstalled" ? (
+        <button title="Mostra o comando de instalação e pede confirmação antes de executar" onClick={onInstall}>
+          Instalar...
+        </button>
+      ) : st === "LoggedIn" ? (
+        <button className="ag-relogin" title={`Abre o login da CLI ${p.id} num terminal para trocar de conta`} onClick={onLogin}>
+          Trocar de conta
+        </button>
+      ) : (
+        <button className="primary" disabled={st === undefined} title={`Abre o login da CLI ${p.id} num terminal`} onClick={onLogin}>
+          Fazer login
+        </button>
       )}
     </div>
   );

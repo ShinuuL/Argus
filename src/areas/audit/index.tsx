@@ -92,51 +92,16 @@ function alvo(r: AuditRecord): string {
   return r.project_id ? baseName(r.project_id) : "";
 }
 
-export default function AuditArea() {
-  const [period, setPeriod] = useState<Period>("7");
-  const [q, setQ] = useState("");
-  const [busca, setBusca] = useState("");
-  const [origin, setOrigin] = useState("");
-  const [actorType, setActorType] = useState("");
-  const [action, setAction] = useState("");
-  const [decision, setDecision] = useState("");
-  const [result, setResult] = useState("");
-  const [project, setProject] = useState("");
-
+/**
+ * Lista paginada da trilha para um filtro. A geração (`vivo`) descarta a
+ * resposta de um filtro que já foi trocado; "carregar mais" usa a mesma.
+ */
+function useTrilha(filtro: AuditFilter, setErro: (e: string | null) => void) {
   const [rows, setRows] = useState<AuditRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [next, setNext] = useState<number | null>(null);
   const [carregando, setCarregando] = useState(true);
-  const [erro, setErro] = useState<string | null>(null);
   const [sel, setSel] = useState<AuditRecord | null>(null);
-  const [facets, setFacets] = useState<AuditFacets | null>(null);
-  const [integridade, setIntegridade] = useState<AuditIntegrity | null>(null);
-  const [conferindo, setConferindo] = useState(false);
-  const [aviso, setAviso] = useState<string | null>(null);
-  const alertas = useAuditAlerts((s) => s.lista);
-  const dispensarAlertas = useAuditAlerts((s) => s.dispensar);
-
-  // A busca livre vai para o banco com atraso: cada tecla seria uma varredura
-  // com LIKE nos dois lados em cima da trilha inteira.
-  useEffect(() => {
-    const t = setTimeout(() => setBusca(q.trim()), 300);
-    return () => clearTimeout(t);
-  }, [q]);
-
-  const filtro: AuditFilter = useMemo(
-    () => ({
-      from: periodStart(period),
-      q: busca || null,
-      origin: origin || null,
-      actor_type: actorType || null,
-      action: action || null,
-      decision: decision || null,
-      result: result || null,
-      project_id: project || null,
-      limit: PAGE,
-    }),
-    [period, busca, origin, actorType, action, decision, result, project],
-  );
 
   // Identidade do filtro: `filtro` é objeto novo a cada render do memo, e o
   // efeito abaixo precisa de uma chave estável para não recarregar sozinho.
@@ -168,12 +133,6 @@ export default function AuditArea() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chave]);
 
-  // As facetas são de toda a trilha, não do filtro: refazê-las a cada tecla
-  // esvaziaria o seletor justamente quando o filtro não casa com nada.
-  useEffect(() => {
-    api.auditFacets().then(setFacets, () => undefined);
-  }, []);
-
   const mais = useCallback(() => {
     if (next == null) return;
     const geracao = vivo.current;
@@ -185,8 +144,143 @@ export default function AuditArea() {
       },
       (e) => setErro(errorMessage(e)),
     );
-  }, [filtro, next]);
+  }, [filtro, next, setErro]);
 
+  return { rows, total, next, carregando, sel, setSel, mais };
+}
+
+/** Os campos de filtro da tela, com o valor padrão de cada um. */
+interface Filtros {
+  period: Period;
+  q: string;
+  origin: string;
+  actorType: string;
+  action: string;
+  decision: string;
+  result: string;
+  project: string;
+}
+
+const SEM_FILTRO: Filtros = {
+  period: "7",
+  q: "",
+  origin: "",
+  actorType: "",
+  action: "",
+  decision: "",
+  result: "",
+  project: "",
+};
+
+/** Separadores de dia: a timeline do 7.4 se lê por dia, não por linha solta. */
+function comDias(rows: AuditRecord[]): { dia: string | null; r: AuditRecord }[] {
+  const out: { dia: string | null; r: AuditRecord }[] = [];
+  let ultimo = "";
+  for (const r of rows) {
+    const k = diaChave(r.occurred_at);
+    out.push({ dia: k === ultimo ? null : diaCompleto(r.occurred_at), r });
+    ultimo = k;
+  }
+  return out;
+}
+
+/** O filtro que vai para o banco. Campo vazio = sem filtro. */
+function paraFiltro(f: Filtros, busca: string): AuditFilter {
+  return {
+    from: periodStart(f.period),
+    q: busca || null,
+    origin: f.origin || null,
+    actor_type: f.actorType || null,
+    action: f.action || null,
+    decision: f.decision || null,
+    result: f.result || null,
+    project_id: f.project || null,
+    limit: PAGE,
+  };
+}
+
+/** Algum filtro fora do padrão (período de 7 dias e o resto vazio). */
+function estaFiltrando(f: Filtros, busca: string): boolean {
+  return !!(busca || f.origin || f.actorType || f.action || f.decision || f.result || f.project) || f.period !== "7";
+}
+
+export default function AuditArea() {
+  const [f, setF] = useState<Filtros>(SEM_FILTRO);
+  const [busca, setBusca] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const [integridade, setIntegridade] = useState<AuditIntegrity | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  // A busca livre vai para o banco com atraso: cada tecla seria uma varredura
+  // com LIKE nos dois lados em cima da trilha inteira.
+  useEffect(() => {
+    const t = setTimeout(() => setBusca(f.q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [f.q]);
+
+  const filtro: AuditFilter = useMemo(
+    () => paraFiltro(f, busca),
+    // O texto cru (`f.q`) fica de fora: quem entra no filtro é a `busca`, com atraso.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [f.period, busca, f.origin, f.actorType, f.action, f.decision, f.result, f.project],
+  );
+
+  const { rows, total, next, carregando, sel, setSel, mais } = useTrilha(filtro, setErro);
+
+  const limpar = useCallback(() => setF(SEM_FILTRO), []);
+
+  const filtrando = estaFiltrando(f, busca);
+
+  return (
+    <div className="ui-area">
+      <div className="ui-area-main">
+        <AreaHeader
+          title="Auditoria"
+          sub={total > 0 ? `${total.toLocaleString("pt-BR")} eventos no filtro` : undefined}
+          actions={<AcoesTrilha filtro={filtro} setErro={setErro} setAviso={setAviso} setIntegridade={setIntegridade} />}
+        >
+          <Seg<Period> label="Período" value={f.period} onChange={(period) => setF((v) => ({ ...v, period }))} options={PERIODS} />
+        </AreaHeader>
+
+        <BarraFiltros f={f} setF={setF} filtrando={filtrando} onLimpar={limpar} />
+        <Avisos erro={erro} setErro={setErro} aviso={aviso} integridade={integridade} />
+
+        <ListaTrilha
+          rows={rows}
+          total={total}
+          next={next}
+          carregando={carregando}
+          filtrando={filtrando}
+          sel={sel}
+          setSel={setSel}
+          onLimpar={limpar}
+          onMais={mais}
+        />
+
+        <AreaStatus>
+          <span>
+            {rows.length.toLocaleString("pt-BR")} de {total.toLocaleString("pt-BR")} · só leitura
+          </span>
+        </AreaStatus>
+      </div>
+      {sel && <Detalhe r={sel} onClose={() => setSel(null)} />}
+    </div>
+  );
+}
+
+/** Conferir integridade e exportar o que casa com os filtros. */
+function AcoesTrilha({
+  filtro,
+  setErro,
+  setAviso,
+  setIntegridade,
+}: {
+  filtro: AuditFilter;
+  setErro: (e: string | null) => void;
+  setAviso: (a: string | null) => void;
+  setIntegridade: (i: AuditIntegrity) => void;
+}) {
+  const [conferindo, setConferindo] = useState(false);
   const conferir = useCallback(() => {
     setConferindo(true);
     api.auditVerify().then(
@@ -199,7 +293,7 @@ export default function AuditArea() {
         setConferindo(false);
       },
     );
-  }, []);
+  }, [setErro, setIntegridade]);
 
   const exportar = useCallback(
     (formato: "jsonl" | "csv") => {
@@ -216,161 +310,187 @@ export default function AuditArea() {
         (e) => setErro(errorMessage(e)),
       );
     },
-    [filtro],
+    [filtro, setAviso, setErro],
   );
 
-  const limpar = useCallback(() => {
-    setQ("");
-    setOrigin("");
-    setActorType("");
-    setAction("");
-    setDecision("");
-    setResult("");
-    setProject("");
-    setPeriod("7");
-  }, []);
-
-  const filtrando = !!(busca || origin || actorType || action || decision || result || project) || period !== "7";
-
-  // Separadores de dia: a timeline do 7.4 se lê por dia, não por linha solta.
-  const comDias = useMemo(() => {
-    const out: { dia: string | null; r: AuditRecord }[] = [];
-    let ultimo = "";
-    for (const r of rows) {
-      const k = diaChave(r.occurred_at);
-      out.push({ dia: k === ultimo ? null : diaCompleto(r.occurred_at), r });
-      ultimo = k;
-    }
-    return out;
-  }, [rows]);
-
   return (
-    <div className="ui-area">
-      <div className="ui-area-main">
-        <AreaHeader
-          title="Auditoria"
-          sub={total > 0 ? `${total.toLocaleString("pt-BR")} eventos no filtro` : undefined}
-          actions={
-            <div className="ad-acoes">
-              <Registro />
-              <Btn variant="ghost" small onClick={conferir} disabled={conferindo}>
-                {conferindo ? "Conferindo…" : "Conferir integridade"}
-              </Btn>
-              <Btn variant="ghost" small onClick={() => exportar("jsonl")} title="Exporta o que casa com os filtros atuais">
-                <Download size={13} aria-hidden="true" /> JSONL
-              </Btn>
-              <Btn variant="ghost" small onClick={() => exportar("csv")} title="Exporta o que casa com os filtros atuais">
-                <Download size={13} aria-hidden="true" /> CSV
+    <div className="ad-acoes">
+      <Registro />
+      <Btn variant="ghost" small onClick={conferir} disabled={conferindo}>
+        {conferindo ? "Conferindo…" : "Conferir integridade"}
+      </Btn>
+      <Btn variant="ghost" small onClick={() => exportar("jsonl")} title="Exporta o que casa com os filtros atuais">
+        <Download size={13} aria-hidden="true" /> JSONL
+      </Btn>
+      <Btn variant="ghost" small onClick={() => exportar("csv")} title="Exporta o que casa com os filtros atuais">
+        <Download size={13} aria-hidden="true" /> CSV
+      </Btn>
+    </div>
+  );
+}
+
+/** A timeline com separadores de dia, o estado vazio e o "carregar mais". */
+function ListaTrilha({
+  rows,
+  total,
+  next,
+  carregando,
+  filtrando,
+  sel,
+  setSel,
+  onLimpar,
+  onMais,
+}: {
+  rows: AuditRecord[];
+  total: number;
+  next: number | null;
+  carregando: boolean;
+  filtrando: boolean;
+  sel: AuditRecord | null;
+  setSel: React.Dispatch<React.SetStateAction<AuditRecord | null>>;
+  onLimpar: () => void;
+  onMais: () => void;
+}) {
+  const dias = useMemo(() => comDias(rows), [rows]);
+  return (
+    <div className="ad-lista">
+      {rows.length === 0 && !carregando ? (
+        <Empty
+          icon={<ScrollText size={22} aria-hidden="true" />}
+          title={filtrando ? "Nenhum evento com esses filtros" : "A trilha está vazia"}
+          action={filtrando ? <Btn small onClick={onLimpar}>Limpar filtros</Btn> : undefined}
+        >
+          {filtrando
+            ? "Afrouxe o período ou tire um dos filtros."
+            : "A auditoria registra o que foi feito, por quem e sob qual autorização: conversas, comandos, permissões negadas, servidores e acesso remoto. Os eventos aparecem aqui conforme acontecem."}
+        </Empty>
+      ) : (
+        <>
+          {dias.map(({ dia, r }) => (
+            <div key={r.seq}>
+              {dia && <div className="ad-dia">{dia}</div>}
+              <Linha r={r} on={sel?.seq === r.seq} onClick={() => setSel((s) => (s?.seq === r.seq ? null : r))} />
+            </div>
+          ))}
+          {next != null && (
+            <div className="ad-mais">
+              <Btn variant="ghost" small onClick={onMais}>
+                Carregar mais {Math.min(PAGE, total - rows.length).toLocaleString("pt-BR")}
               </Btn>
             </div>
-          }
-        >
-          <Seg<Period> label="Período" value={period} onChange={setPeriod} options={PERIODS} />
-        </AreaHeader>
-
-        <div className="ad-filtros" role="search">
-          <input
-            className="ad-busca"
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Buscar por id de evento, correlação, sessão, comando…"
-            aria-label="Buscar na trilha"
-          />
-          <Sel label="Origem" value={origin} onChange={setOrigin} options={facets?.origins ?? []} rotulo={originLabel} />
-          <Sel label="Ator" value={actorType} onChange={setActorType} options={facets?.actor_types ?? []} rotulo={actorLabel} />
-          <Sel label="Ação" value={action} onChange={setAction} options={facets?.actions ?? []} rotulo={acaoLabel} />
-          <Sel
-            label="Decisão"
-            value={decision}
-            onChange={setDecision}
-            options={["allowed", "denied", "not_applicable"]}
-            rotulo={decisionLabel}
-          />
-          <Sel label="Resultado" value={result} onChange={setResult} options={["success", "failure", "partial"]} rotulo={resultLabel} />
-          <Sel label="Projeto" value={project} onChange={setProject} options={facets?.projects ?? []} rotulo={baseName} />
-          {filtrando && (
-            <Btn variant="ghost" small onClick={limpar}>
-              Limpar
-            </Btn>
           )}
+        </>
+      )}
+      {carregando && rows.length === 0 && <div className="ui-empty">Carregando…</div>}
+    </div>
+  );
+}
+
+/** Busca livre e seletores das facetas. */
+function BarraFiltros({
+  f,
+  setF,
+  filtrando,
+  onLimpar,
+}: {
+  f: Filtros;
+  setF: React.Dispatch<React.SetStateAction<Filtros>>;
+  filtrando: boolean;
+  onLimpar: () => void;
+}) {
+  const [facets, setFacets] = useState<AuditFacets | null>(null);
+  // As facetas são de toda a trilha, não do filtro: refazê-las a cada tecla
+  // esvaziaria o seletor justamente quando o filtro não casa com nada.
+  useEffect(() => {
+    api.auditFacets().then(setFacets, () => undefined);
+  }, []);
+  const campo =
+    <K extends keyof Filtros>(k: K) =>
+    (v: Filtros[K]) =>
+      setF((x) => ({ ...x, [k]: v }));
+  return (
+    <div className="ad-filtros" role="search">
+      <input
+        className="ad-busca"
+        type="search"
+        value={f.q}
+        onChange={(e) => campo("q")(e.target.value)}
+        placeholder="Buscar por id de evento, correlação, sessão, comando…"
+        aria-label="Buscar na trilha"
+      />
+      <Sel label="Origem" value={f.origin} onChange={campo("origin")} options={facets?.origins ?? []} rotulo={originLabel} />
+      <Sel label="Ator" value={f.actorType} onChange={campo("actorType")} options={facets?.actor_types ?? []} rotulo={actorLabel} />
+      <Sel label="Ação" value={f.action} onChange={campo("action")} options={facets?.actions ?? []} rotulo={acaoLabel} />
+      <Sel
+        label="Decisão"
+        value={f.decision}
+        onChange={campo("decision")}
+        options={["allowed", "denied", "not_applicable"]}
+        rotulo={decisionLabel}
+      />
+      <Sel label="Resultado" value={f.result} onChange={campo("result")} options={["success", "failure", "partial"]} rotulo={resultLabel} />
+      <Sel label="Projeto" value={f.project} onChange={campo("project")} options={facets?.projects ?? []} rotulo={baseName} />
+      {filtrando && (
+        <Btn variant="ghost" small onClick={onLimpar}>
+          Limpar
+        </Btn>
+      )}
+    </div>
+  );
+}
+
+/** Alertas de auditoria, erro, aviso de exportação e resultado da integridade. */
+function Avisos({
+  erro,
+  setErro,
+  aviso,
+  integridade,
+}: {
+  erro: string | null;
+  setErro: (e: string | null) => void;
+  aviso: string | null;
+  integridade: AuditIntegrity | null;
+}) {
+  const alertas = useAuditAlerts((s) => s.lista);
+  const dispensarAlertas = useAuditAlerts((s) => s.dispensar);
+  return (
+    <>
+      {alertas.length > 0 && (
+        <div className="ad-alertas" role="alert">
+          <ul>
+            {alertas.map((a) => (
+              <li key={a.tipo}>
+                <ShieldAlert size={14} aria-hidden="true" /> {a.mensagem}
+              </li>
+            ))}
+          </ul>
+          <Btn variant="ghost" small onClick={() => void dispensarAlertas().catch((e) => setErro(errorMessage(e)))}>
+            Dispensar
+          </Btn>
         </div>
-
-        {alertas.length > 0 && (
-          <div className="ad-alertas" role="alert">
-            <ul>
-              {alertas.map((a) => (
-                <li key={a.tipo}>
-                  <ShieldAlert size={14} aria-hidden="true" /> {a.mensagem}
-                </li>
-              ))}
-            </ul>
-            <Btn variant="ghost" small onClick={() => void dispensarAlertas().catch((e) => setErro(errorMessage(e)))}>
-              Dispensar
-            </Btn>
-          </div>
-        )}
-        {erro && <p className="ad-err">{erro}</p>}
-        {aviso && (
-          <p className="ad-aviso" role="status">
-            {aviso}
-          </p>
-        )}
-        {integridade && (
-          <p className={integridade.broken_at == null ? "ad-integra ok" : "ad-integra bad"} role="status">
-            {integridade.broken_at == null ? (
-              <>
-                <CircleCheck size={14} aria-hidden="true" /> Cadeia íntegra: {integridade.checked.toLocaleString("pt-BR")} eventos
-                conferidos. Isso pega alteração feita por fora do Argus; não é imutabilidade criptográfica.
-              </>
-            ) : (
-              <>
-                <ShieldAlert size={14} aria-hidden="true" /> {integridade.problem} ({integridade.checked.toLocaleString("pt-BR")}{" "}
-                eventos conferidos antes da quebra.)
-              </>
-            )}
-          </p>
-        )}
-
-        <div className="ad-lista">
-          {rows.length === 0 && !carregando ? (
-            <Empty
-              icon={<ScrollText size={22} aria-hidden="true" />}
-              title={filtrando ? "Nenhum evento com esses filtros" : "A trilha está vazia"}
-              action={filtrando ? <Btn small onClick={limpar}>Limpar filtros</Btn> : undefined}
-            >
-              {filtrando
-                ? "Afrouxe o período ou tire um dos filtros."
-                : "A auditoria registra o que foi feito, por quem e sob qual autorização: conversas, comandos, permissões negadas, servidores e acesso remoto. Os eventos aparecem aqui conforme acontecem."}
-            </Empty>
+      )}
+      {erro && <p className="ad-err">{erro}</p>}
+      {aviso && (
+        <p className="ad-aviso" role="status">
+          {aviso}
+        </p>
+      )}
+      {integridade && (
+        <p className={integridade.broken_at == null ? "ad-integra ok" : "ad-integra bad"} role="status">
+          {integridade.broken_at == null ? (
+            <>
+              <CircleCheck size={14} aria-hidden="true" /> Cadeia íntegra: {integridade.checked.toLocaleString("pt-BR")} eventos
+              conferidos. Isso pega alteração feita por fora do Argus; não é imutabilidade criptográfica.
+            </>
           ) : (
             <>
-              {comDias.map(({ dia, r }) => (
-                <div key={r.seq}>
-                  {dia && <div className="ad-dia">{dia}</div>}
-                  <Linha r={r} on={sel?.seq === r.seq} onClick={() => setSel((s) => (s?.seq === r.seq ? null : r))} />
-                </div>
-              ))}
-              {next != null && (
-                <div className="ad-mais">
-                  <Btn variant="ghost" small onClick={mais}>
-                    Carregar mais {Math.min(PAGE, total - rows.length).toLocaleString("pt-BR")}
-                  </Btn>
-                </div>
-              )}
+              <ShieldAlert size={14} aria-hidden="true" /> {integridade.problem} ({integridade.checked.toLocaleString("pt-BR")}{" "}
+              eventos conferidos antes da quebra.)
             </>
           )}
-          {carregando && rows.length === 0 && <div className="ui-empty">Carregando…</div>}
-        </div>
-
-        <AreaStatus>
-          <span>
-            {rows.length.toLocaleString("pt-BR")} de {total.toLocaleString("pt-BR")} · só leitura
-          </span>
-        </AreaStatus>
-      </div>
-      {sel && <Detalhe r={sel} onClose={() => setSel(null)} />}
-    </div>
+        </p>
+      )}
+    </>
   );
 }
 

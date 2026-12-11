@@ -5,7 +5,7 @@
  * com o chip "ramo"; no rodapé, "Selecionar" liga a seleção múltipla para
  * arquivar várias de uma vez e "Arquivadas" mostra o que foi guardado.
  */
-import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import {
   api,
   baseName,
@@ -20,6 +20,8 @@ import {
 } from "@/api";
 import { ContextMenu, type MenuItem } from "@/shell/ContextMenu";
 import { Icon } from "@/shell/icons";
+import { useActiveContext } from "@/shell/useActiveContext";
+import { MapaLateral } from "@/views/agentmap/AgentsPanel";
 import { activeTab, useApp, useLayout, useWorkbench } from "@/store";
 import { cancelTask, deleteClosedTasks, deleteTask, discardTask } from "@/views/session/actions";
 import { taskTitle } from "@/views/session/events";
@@ -130,9 +132,13 @@ interface SessionRowProps {
   /** Os ramos estão à vista. */
   open?: boolean;
   onToggleOpen?(id: number): void;
+  /** O título vira campo de texto (Renomear… do menu). */
+  renaming?: boolean;
+  /** Grava o nome novo; `null` sai da edição sem gravar. */
+  onRename?(id: number, value: string | null): void;
 }
 
-function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, branches, open: aberta, onToggleOpen }: SessionRowProps) {
+function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, branches, open: aberta, onToggleOpen, renaming, onRename }: SessionRowProps) {
   const unread = useApp((s) => !!s.unread[task.id]);
   const auto = useApp((s) => s.autowork[task.id]);
   const denied = useApp((s) => s.attention[task.id]);
@@ -205,7 +211,26 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, b
       ) : (
         <StatusDot tone={DOT_TONE[estado]} title={agentStateLabel(estado)} />
       )}
-      <span className="pj-session-title ellipsis">{taskTitle(task)}</span>
+      {renaming ? (
+        <input
+          autoFocus
+          className="pj-rename"
+          aria-label={`Novo nome da sessão #${task.id}`}
+          defaultValue={taskTitle(task)}
+          onClick={(e) => e.stopPropagation()}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={(e) => onRename?.(task.id, e.currentTarget.value)}
+          onKeyDown={(e) => {
+            // A linha abre a sessão com Enter/espaço: a tecla fica no campo.
+            e.stopPropagation();
+            if (e.key === "Enter") e.currentTarget.blur();
+            // Escape sai sem gravar; o `blur` que vem depois encontra a edição já fechada.
+            if (e.key === "Escape") onRename?.(task.id, null);
+          }}
+        />
+      ) : (
+        <span className="pj-session-title ellipsis">{taskTitle(task)}</span>
+      )}
       {/* A etiqueta "ramo" só aparece solta: aninhada, o recuo já diz isso. */}
       {task.fork_of != null && depth === 0 && (
         <span className="pj-tag fork" title={`Ramo da sessão #${task.fork_of}`}>
@@ -236,109 +261,83 @@ function SessionRow({ task, current, picking, picked, onToggle, onMenu, depth, b
   );
 }
 
-export default function ProjectsView() {
-  const root = useApp((s) => s.root);
-  const ready = useApp((s) => s.ready);
-  const projects = useApp((s) => s.projects);
-  const statuses = useApp((s) => s.statuses);
-  const chatDir = useApp((s) => s.chatDir);
-  const tasks = useApp((s) => s.tasks);
-  const selected = useApp((s) => s.selected);
-  const pickRoot = useApp((s) => s.pickRoot);
-  const currentTask = useWorkbench((s) => {
-    const kind = activeTab(s.groups.find((g) => g.id === s.activeGroup))?.kind;
-    return kind?.type === "chat" ? kind.task : null;
-  });
+/** Copia do conjunto com `id` trocado (entra se não estava, sai se estava). */
+function alternar(set: Set<number>, id: number): Set<number> {
+  const next = new Set(set);
+  if (!next.delete(id)) next.add(id);
+  return next;
+}
 
-  const [query, setQuery] = useState("");
-  /** Projetos recolhidos (por caminho); o padrão é expandido. */
-  const [collapsed, setCollapsed] = useState<Record<Path, boolean>>({});
-  const [hideClosed, setHideClosed] = useState(false);
-  /** Mostrar as sessões arquivadas (padrão: ficam escondidas da lista). */
-  const [showArchived, setShowArchived] = useState(false);
+const encerrada = (t: Task) => ["Applied", "Discarded"].includes(variantOf(t.state).kind);
+
+interface Linha {
+  project: Project;
+  sessions: Task[];
+  tree: SessionNode[];
+  total: number;
+}
+
+/** Projetos (e o chat geral) com as sessões que passam na busca e nos filtros. */
+function filtrarLinhas(
+  projects: Project[],
+  chatDir: Path | null,
+  tasks: Task[],
+  q: string,
+  hideClosed: boolean,
+  showArchived: boolean,
+): Linha[] {
+  // O chat geral entra como um grupo à parte, antes dos projetos.
+  const listed: Project[] = chatDir ? [{ name: "Chat geral", path: chatDir, kinds: [] }, ...projects] : projects;
+  return listed
+    .map((p: Project) => {
+      const all = tasks.filter((t) => samePath(t.project, p.path));
+      const nameHit = !q || p.name.toLowerCase().includes(q);
+      const sessions = all.filter((t) => {
+        if (hideClosed && encerrada(t)) return false;
+        if (!showArchived && t.archived) return false;
+        // Também o título exibido (posto à mão ou do titler), não só o pedido.
+        return nameHit || t.prompt.toLowerCase().includes(q) || (t.title ?? "").toLowerCase().includes(q) || `#${t.id}` === q;
+      });
+      return { project: p, sessions, tree: branchTree(sessions), total: all.length, show: nameHit || sessions.length > 0 };
+    })
+    .filter((r) => r.show);
+}
+
+const fail = (e: unknown) => useApp.getState().setError(errorMessage(e));
+
+/** Renomear uma sessão no lugar: qual está em edição e como gravar. */
+function useRenomear(tasks: Task[]) {
+  const [renaming, setRenamingState] = useState<number | null>(null);
+  // Ref além do estado: o Escape e o `blur` que vem logo depois chegam na mesma
+  // renderização, e só o primeiro pode valer (o Escape sai sem gravar).
+  const renamingRef = useRef<number | null>(null);
+  const setRenaming = (id: number | null) => {
+    renamingRef.current = id;
+    setRenamingState(id);
+  };
+  const commitRename = (id: number, value: string | null) => {
+    if (renamingRef.current !== id) return;
+    setRenaming(null);
+    const t = tasks.find((x) => x.id === id);
+    if (value == null || !t || value.trim() === taskTitle(t)) return;
+    void api
+      .taskSetTitle(id, value.trim())
+      .then(() => useApp.getState().refreshTasks())
+      .catch(fail);
+  };
+  return { renaming, setRenaming, commitRename };
+}
+
+/** Seleção múltipla de sessões e o arquivamento em lote. */
+function useSelecao(tasks: Task[]) {
   /** Modo de seleção múltipla (para arquivar várias de uma vez). */
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  /*
-   * Ramos recolhidos, por id da sessão de origem. O padrão é **aberto**: quem
-   * tem ramo tem poucos, e o motivo de aninhar era justamente poder ver o
-   * tronco e o ramo juntos. Guardar o que está fechado (e não o que está
-   * aberto) é o que faz uma sessão nova já nascer visível.
-   */
-  const [foldedBranches, setFoldedBranches] = useState<Set<number>>(new Set());
-  const toggleBranch = (id: number) =>
-    setFoldedBranches((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-
-  const q = query.trim().toLowerCase();
-  const rows = useMemo(() => {
-    // O chat geral entra como um grupo à parte, antes dos projetos.
-    const listed: Project[] = chatDir ? [{ name: "Chat geral", path: chatDir, kinds: [] }, ...projects] : projects;
-    return listed
-      .map((p: Project) => {
-        const all = tasks.filter((t) => samePath(t.project, p.path));
-        const nameHit = !q || p.name.toLowerCase().includes(q);
-        const sessions = all.filter((t) => {
-          const kind = variantOf(t.state).kind;
-          if (hideClosed && (kind === "Applied" || kind === "Discarded")) return false;
-          if (!showArchived && t.archived) return false;
-          return nameHit || t.prompt.toLowerCase().includes(q) || `#${t.id}` === q;
-        });
-        return { project: p, sessions, tree: branchTree(sessions), total: all.length, show: nameHit || sessions.length > 0 };
-      })
-      .filter((r) => r.show);
-  }, [projects, chatDir, tasks, q, hideClosed, showArchived]);
-
-  const allCollapsed = projects.length > 0 && projects.every((p) => collapsed[p.path]);
-  const toggleAll = () =>
-    setCollapsed(allCollapsed ? {} : Object.fromEntries(projects.map((p) => [p.path, true])));
-
-  const archivedCount = useMemo(() => tasks.filter((t) => t.archived).length, [tasks]);
-  const pickedTasks = tasks.filter((t) => picked.has(t.id));
-  const canArchive = pickedTasks.some((t) => !t.archived);
-  const canUnarchive = pickedTasks.some((t) => !!t.archived);
-
-  const fail = (e: unknown) => useApp.getState().setError(errorMessage(e));
-
-  /** Desenha a sessão e, se os ramos dela estiverem abertos, os ramos abaixo. */
-  const renderBranches = (nodes: SessionNode[], depth: number): JSX.Element[] =>
-    nodes.flatMap((n) => {
-      const aberta = !foldedBranches.has(n.task.id);
-      const linha = (
-        <SessionRow
-          key={n.task.id}
-          task={n.task}
-          current={n.task.id === currentTask}
-          picking={picking}
-          picked={picked.has(n.task.id)}
-          onToggle={togglePick}
-          onMenu={sessionMenu}
-          depth={depth}
-          branches={n.children.length}
-          open={aberta}
-          onToggleOpen={toggleBranch}
-        />
-      );
-      return aberta ? [linha, ...renderBranches(n.children, depth + 1)] : [linha];
-    });
-
-  const togglePick = (id: number) =>
-    setPicked((p) => {
-      const next = new Set(p);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
+  const togglePick = (id: number) => setPicked((p) => alternar(p, id));
   const leavePicking = () => {
     setPicking(false);
     setPicked(new Set());
   };
-
   /**
    * Arquiva/desarquiva as sessões marcadas. A lista é atualizada pelo
    * `refreshTasks` (o backend é a fonte da verdade); em caso de erro, a barra
@@ -358,78 +357,247 @@ export default function ProjectsView() {
       fail(e);
     }
   };
-
-  const sessionMenu = (e: MouseEvent, task: Task) => {
-    e.preventDefault();
-    const active = isTaskActive(task.state);
-    const kind = variantOf(task.state).kind;
-    const closed = kind === "Applied" || kind === "Discarded";
-    setMenu({
-      x: e.clientX,
-      y: e.clientY,
-      items: [
-        { label: "Abrir", onSelect: () => useWorkbench.getState().openSession(task.id) },
-        {
-          label: "Ver diff",
-          onSelect: () => {
-            useWorkbench.getState().openSession(task.id);
-            useLayout.getState().showChanges();
-          },
-        },
-        { label: "Cancelar o turno", disabled: !active, separator: true, onSelect: () => void cancelTask(task.id).catch(fail) },
-        {
-          label: "Gerar nome curto",
-          disabled: active,
-          onSelect: () => {
-            void api.taskRetitle(task.id).catch(fail);
-          },
-        },
-        {
-          label: "Descartar alterações…",
-          danger: true,
-          disabled: active || closed,
-          onSelect: () =>
-            void api
-              .systemConfirm("Descartar alterações", `Descartar as alterações da sessão #${task.id}? Isso não pode ser desfeito.`)
-              .then((ok) => (ok ? discardTask(task.id) : false))
-              .catch(fail),
-        },
-        {
-          label: task.archived ? "Desarquivar sessão" : "Arquivar sessão",
-          onSelect: () => void archiveIds([task.id], !task.archived),
-        },
-        {
-          label: "Excluir sessão…",
-          danger: true,
-          separator: true,
-          onSelect: () => void deleteTask(task).catch(fail),
-        },
-      ],
-    });
+  const pickedTasks = tasks.filter((t) => picked.has(t.id));
+  return {
+    picking,
+    setPicking,
+    picked,
+    togglePick,
+    leavePicking,
+    archiveIds,
+    canArchive: pickedTasks.some((t) => !t.archived),
+    canUnarchive: pickedTasks.some((t) => !!t.archived),
   };
+}
 
-  const projectMenu = (e: MouseEvent, p: Project) => {
+function newChat(project: Path) {
+  useApp.getState().select(project);
+  useWorkbench.getState().openNewChat(project);
+}
+
+/** Menu de contexto de uma sessão. */
+function itensDaSessao(task: Task, renomear: (id: number) => void, arquivar: (ids: number[], v: boolean) => void): MenuItem[] {
+  const active = isTaskActive(task.state);
+  const closed = encerrada(task);
+  return [
+    { label: "Abrir", onSelect: () => useWorkbench.getState().openSession(task.id) },
+    {
+      label: "Ver diff",
+      onSelect: () => {
+        useWorkbench.getState().openSession(task.id);
+        useLayout.getState().showChanges();
+      },
+    },
+    { label: "Renomear…", separator: true, onSelect: () => renomear(task.id) },
+    // Só com nome posto à mão: devolve o último nome do titler; se a conversa
+    // nunca teve um, pede ao titler (como "Gerar nome curto").
+    ...(task.title && !task.title_auto
+      ? [
+          {
+            label: "Voltar ao nome automático",
+            onSelect: () =>
+              void api
+                .taskRestoreAutoTitle(task.id)
+                .then((voltou) => (voltou || active ? undefined : api.taskRetitle(task.id)))
+                .then(() => useApp.getState().refreshTasks())
+                .catch(fail),
+          },
+        ]
+      : []),
+    { label: "Cancelar o turno", disabled: !active, separator: true, onSelect: () => void cancelTask(task.id).catch(fail) },
+    {
+      label: "Gerar nome curto",
+      disabled: active,
+      onSelect: () => {
+        void api.taskRetitle(task.id).catch(fail);
+      },
+    },
+    {
+      label: "Descartar alterações…",
+      danger: true,
+      disabled: active || closed,
+      onSelect: () =>
+        void api
+          .systemConfirm("Descartar alterações", `Descartar as alterações da sessão #${task.id}? Isso não pode ser desfeito.`)
+          .then((ok) => (ok ? discardTask(task.id) : false))
+          .catch(fail),
+    },
+    {
+      label: task.archived ? "Desarquivar sessão" : "Arquivar sessão",
+      onSelect: () => void arquivar([task.id], !task.archived),
+    },
+    {
+      label: "Excluir sessão…",
+      danger: true,
+      separator: true,
+      onSelect: () => void deleteTask(task).catch(fail),
+    },
+  ];
+}
+
+/** Menu de contexto de um projeto. */
+function itensDoProjeto(p: Project, tasks: Task[]): MenuItem[] {
+  const closedCount = tasks.filter((t) => samePath(t.project, p.path) && encerrada(t)).length;
+  return [
+    { label: "Nova conversa", disabled: !!p.missing, onSelect: () => newChat(p.path) },
+    {
+      label: "Copiar caminho da pasta",
+      onSelect: () => void navigator.clipboard.writeText(p.path).catch(fail),
+    },
+    {
+      label: "Mapa de qualidade",
+      disabled: !!p.missing,
+      onSelect: () => {
+        useApp.getState().select(p.path);
+        useLayout.getState().setArea("chat");
+        useWorkbench.getState().openPageTab("qualidade");
+      },
+    },
+    {
+      label: closedCount > 0 ? `Excluir encerradas (${closedCount})…` : "Excluir encerradas",
+      danger: true,
+      separator: true,
+      disabled: closedCount === 0,
+      onSelect: () => void deleteClosedTasks(p.path).catch(fail),
+    },
+    ...(p.missing ? [] : devServerMenuItems(p.path)),
+  ];
+}
+
+type Menu = { x: number; y: number; items: MenuItem[] };
+
+export default function ProjectsView() {
+  // Sessão da aba em foco: o mapa de agentes do pé da barra mostra a dela.
+  const mapaTask = useActiveContext().taskId;
+  const root = useApp((s) => s.root);
+  const projects = useApp((s) => s.projects);
+  const chatDir = useApp((s) => s.chatDir);
+  const tasks = useApp((s) => s.tasks);
+  const currentTask = useWorkbench((s) => {
+    const kind = activeTab(s.groups.find((g) => g.id === s.activeGroup))?.kind;
+    return kind?.type === "chat" ? kind.task : null;
+  });
+
+  const [query, setQuery] = useState("");
+  /** Projetos recolhidos (por caminho); o padrão é expandido. */
+  const [collapsed, setCollapsed] = useState<Record<Path, boolean>>({});
+  const [hideClosed, setHideClosed] = useState(false);
+  /** Mostrar as sessões arquivadas (padrão: ficam escondidas da lista). */
+  const [showArchived, setShowArchived] = useState(false);
+  const sel = useSelecao(tasks);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  /*
+   * Ramos recolhidos, por id da sessão de origem. O padrão é **aberto**: quem
+   * tem ramo tem poucos, e o motivo de aninhar era justamente poder ver o
+   * tronco e o ramo juntos. Guardar o que está fechado (e não o que está
+   * aberto) é o que faz uma sessão nova já nascer visível.
+   */
+  const [foldedBranches, setFoldedBranches] = useState<Set<number>>(new Set());
+  const toggleBranch = (id: number) => setFoldedBranches((prev) => alternar(prev, id));
+  const { renaming, setRenaming, commitRename } = useRenomear(tasks);
+
+  const q = query.trim().toLowerCase();
+  const rows = useMemo(
+    () => filtrarLinhas(projects, chatDir, tasks, q, hideClosed, showArchived),
+    [projects, chatDir, tasks, q, hideClosed, showArchived],
+  );
+
+  const allCollapsed = projects.length > 0 && projects.every((p) => collapsed[p.path]);
+  const toggleAll = () => setCollapsed(allCollapsed ? {} : Object.fromEntries(projects.map((p) => [p.path, true])));
+  const archivedCount = useMemo(() => tasks.filter((t) => t.archived).length, [tasks]);
+
+  const abrirMenu = (e: MouseEvent, items: MenuItem[]) => {
     e.preventDefault();
-    const closedCount = tasks.filter(
-      (t) => samePath(t.project, p.path) && ["Applied", "Discarded"].includes(variantOf(t.state).kind),
-    ).length;
-    setMenu({
-      x: e.clientX,
-      y: e.clientY,
-      items: [
-        { label: "Nova conversa", disabled: !!p.missing, onSelect: () => newChat(p.path) },
-        {
-          label: closedCount > 0 ? `Excluir encerradas (${closedCount})…` : "Excluir encerradas",
-          danger: true,
-          separator: true,
-          disabled: closedCount === 0,
-          onSelect: () => void deleteClosedTasks(p.path).catch(fail),
-        },
-        ...(p.missing ? [] : devServerMenuItems(p.path)),
-      ],
-    });
+    setMenu({ x: e.clientX, y: e.clientY, items });
   };
+  const sessionMenu = (e: MouseEvent, task: Task) => abrirMenu(e, itensDaSessao(task, setRenaming, sel.archiveIds));
 
+  /** Desenha a sessão e, se os ramos dela estiverem abertos, os ramos abaixo. */
+  const renderBranches = (nodes: SessionNode[], depth: number): JSX.Element[] =>
+    nodes.flatMap((n) => {
+      const aberta = !foldedBranches.has(n.task.id);
+      const linha = (
+        <SessionRow
+          key={n.task.id}
+          task={n.task}
+          current={n.task.id === currentTask}
+          picking={sel.picking}
+          picked={sel.picked.has(n.task.id)}
+          onToggle={sel.togglePick}
+          onMenu={sessionMenu}
+          depth={depth}
+          branches={n.children.length}
+          open={aberta}
+          onToggleOpen={toggleBranch}
+          renaming={renaming === n.task.id}
+          onRename={commitRename}
+        />
+      );
+      return aberta ? [linha, ...renderBranches(n.children, depth + 1)] : [linha];
+    });
+
+  return (
+    <aside
+      className="pj side"
+      aria-label="Sessões por projeto"
+      onKeyDown={(e) => {
+        // Esc sai da seleção em lote (com o menu aberto, o menu fecha primeiro).
+        if (e.key === "Escape" && sel.picking && !menu) {
+          e.stopPropagation();
+          sel.leavePicking();
+        }
+      }}
+    >
+      <BarraBusca
+        query={query}
+        setQuery={setQuery}
+        hideClosed={hideClosed}
+        onToggleClosed={() => setHideClosed((v) => !v)}
+        allCollapsed={allCollapsed}
+        onToggleAll={toggleAll}
+      />
+
+      <div className="pj-list" role="tree">
+        <AvisoVazio rows={rows.length} q={q} query={query} showArchived={showArchived} />
+        {rows.map((row) => (
+          <GrupoProjeto
+            key={row.project.path}
+            row={row}
+            open={q ? true : !collapsed[row.project.path]}
+            onCollapse={(open) => setCollapsed((c) => ({ ...c, [row.project.path]: open }))}
+            onMenu={(e) => abrirMenu(e, itensDoProjeto(row.project, tasks))}
+          >
+            {renderBranches(row.tree, 0)}
+          </GrupoProjeto>
+        ))}
+      </div>
+      <MapaLateral taskId={mapaTask} />
+      {(root && projects.length > 0) || sel.picking ? (
+        <Rodape sel={sel} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} archivedCount={archivedCount} />
+      ) : null}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+    </aside>
+  );
+}
+
+/** Busca e os botões do topo (encerradas, atualizar, pasta raiz, recolher tudo). */
+function BarraBusca({
+  query,
+  setQuery,
+  hideClosed,
+  onToggleClosed,
+  allCollapsed,
+  onToggleAll,
+}: {
+  query: string;
+  setQuery: (v: string) => void;
+  hideClosed: boolean;
+  onToggleClosed: () => void;
+  allCollapsed: boolean;
+  onToggleAll: () => void;
+}) {
+  const root = useApp((s) => s.root);
+  const pickRoot = useApp((s) => s.pickRoot);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     setRefreshing(true);
@@ -438,190 +606,198 @@ export default function ProjectsView() {
       .refreshRoot()
       .finally(() => setRefreshing(false));
   };
-
-  const newChat = (project: Path) => {
-    useApp.getState().select(project);
-    useWorkbench.getState().openNewChat(project);
-  };
-
   return (
-    <aside
-      className="pj side"
-      aria-label="Sessões por projeto"
-      onKeyDown={(e) => {
-        // Esc sai da seleção em lote (com o menu aberto, o menu fecha primeiro).
-        if (e.key === "Escape" && picking && !menu) {
-          e.stopPropagation();
-          leavePicking();
-        }
-      }}
-    >
-      <div className="pj-search">
-        <Icon name="search" size={12} />
-        <input
-          placeholder="Filtrar sessões…"
-          aria-label="Buscar projeto ou sessão"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {query ? (
-          <button className="pj-ibtn" title="Limpar a busca" aria-label="Limpar a busca" onClick={() => setQuery("")}>
-            <Icon name="close" size={12} />
+    <div className="pj-search">
+      <Icon name="search" size={12} />
+      <input placeholder="Filtrar sessões…" aria-label="Buscar projeto ou sessão" value={query} onChange={(e) => setQuery(e.target.value)} />
+      {query ? (
+        <button className="pj-ibtn" title="Limpar a busca" aria-label="Limpar a busca" onClick={() => setQuery("")}>
+          <Icon name="close" size={12} />
+        </button>
+      ) : (
+        <>
+          <button
+            className="pj-ibtn"
+            aria-pressed={hideClosed}
+            title={hideClosed ? "Mostrar também as sessões encerradas" : "Ocultar as sessões encerradas (aplicadas e descartadas)"}
+            aria-label="Filtrar sessões encerradas"
+            onClick={onToggleClosed}
+          >
+            <Icon name="filter" size={13} />
           </button>
-        ) : (
-          <>
-            <button
-              className="pj-ibtn"
-              aria-pressed={hideClosed}
-              title={hideClosed ? "Mostrar também as sessões encerradas" : "Ocultar as sessões encerradas (aplicadas e descartadas)"}
-              aria-label="Filtrar sessões encerradas"
-              onClick={() => setHideClosed((v) => !v)}
-            >
-              <Icon name="filter" size={13} />
-            </button>
-            <button
-              className="pj-ibtn"
-              title="Atualizar a lista de projetos, branches e alterados"
-              aria-label="Atualizar projetos"
-              disabled={!root || refreshing}
-              onClick={refresh}
-            >
-              <Icon name="refresh" size={13} className={refreshing ? "pj-spin" : undefined} />
-            </button>
-            <button className="pj-ibtn" title="Abrir pasta raiz" aria-label="Abrir pasta raiz" onClick={() => void pickRoot()}>
-              <Icon name="folderOpen" size={13} />
-            </button>
-            <button
-              className="pj-ibtn"
-              title={allCollapsed ? "Expandir todos os projetos" : "Recolher todos os projetos"}
-              aria-label={allCollapsed ? "Expandir tudo" : "Recolher tudo"}
-              onClick={toggleAll}
-            >
-              <Icon name="collapse" size={13} />
-            </button>
-          </>
-        )}
-      </div>
+          <button
+            className="pj-ibtn"
+            title="Atualizar a lista de projetos, branches e alterados"
+            aria-label="Atualizar projetos"
+            disabled={!root || refreshing}
+            onClick={refresh}
+          >
+            <Icon name="refresh" size={13} className={refreshing ? "pj-spin" : undefined} />
+          </button>
+          <button className="pj-ibtn" title="Abrir pasta raiz" aria-label="Abrir pasta raiz" onClick={() => void pickRoot()}>
+            <Icon name="folderOpen" size={13} />
+          </button>
+          <button
+            className="pj-ibtn"
+            title={allCollapsed ? "Expandir todos os projetos" : "Recolher todos os projetos"}
+            aria-label={allCollapsed ? "Expandir tudo" : "Recolher tudo"}
+            onClick={onToggleAll}
+          >
+            <Icon name="collapse" size={13} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
-      <div className="pj-list" role="tree">
-        {!root && ready && (
-          <div className="pj-empty">
-            {/* O botão "Abrir pasta raiz" fica só no centro (e no ícone de pasta acima): aqui, só o texto. */}
-            <p>Nenhuma pasta raiz aberta. Os projetos dela aparecem aqui.</p>
-            {tasks.length > 0 && (
-              <p className="pj-empty-note">
-                {tasks.length} {tasks.length === 1 ? "sessão anterior continua" : "sessões anteriores continuam"} na paleta (Ctrl+K).
-              </p>
-            )}
-          </div>
+/** Lista vazia: sem pasta raiz, pasta sem projeto ou nada no filtro. */
+function AvisoVazio({ rows, q, query, showArchived }: { rows: number; q: string; query: string; showArchived: boolean }) {
+  const root = useApp((s) => s.root);
+  const ready = useApp((s) => s.ready);
+  const projects = useApp((s) => s.projects.length);
+  const tasks = useApp((s) => s.tasks.length);
+  if (!root) {
+    if (!ready) return null;
+    return (
+      <div className="pj-empty">
+        {/* O botão "Abrir pasta raiz" fica só no centro (e no ícone de pasta acima): aqui, só o texto. */}
+        <p>Nenhuma pasta raiz aberta. Os projetos dela aparecem aqui.</p>
+        {tasks > 0 && (
+          <p className="pj-empty-note">
+            {tasks} {tasks === 1 ? "sessão anterior continua" : "sessões anteriores continuam"} na paleta (Ctrl+K).
+          </p>
         )}
-        {root && projects.length === 0 && <div className="pj-empty">Nenhum projeto encontrado nesta pasta.</div>}
-        {root && projects.length > 0 && rows.length === 0 && (
-          <div className="pj-empty">
-            {q
-              ? `Nada encontrado para “${query}”.`
-              : showArchived
-                ? "Nenhuma sessão arquivada."
-                : "Nenhuma sessão neste filtro."}
-          </div>
-        )}
-        {rows.map(({ project: p, sessions, tree, total }) => {
-          const open = q ? true : !collapsed[p.path];
-          const isSel = samePath(p.path, selected);
-          const isChat = samePath(p.path, chatDir);
-          const toggle = () => {
-            useApp.getState().select(p.path);
-            if (open && !isSel) return;
-            setCollapsed((c) => ({ ...c, [p.path]: open }));
-          };
-          return (
-            <div key={p.path} className="pj-group">
-              <h4
-                className={["pj-project", isSel && "sel", p.missing && "missing"].filter(Boolean).join(" ")}
-                role="treeitem"
-                aria-expanded={open}
-                tabIndex={0}
-                title={isChat ? "Conversas fora de projeto: lê o computador inteiro e, no Claude, grava só na pasta pessoal" : p.missing ? `${p.path}
-(pasta ausente)` : p.path}
-                onClick={toggle}
-                onContextMenu={isChat ? undefined : (e) => projectMenu(e, p)}
-                onKeyDown={(e) => onActivateKey(e, toggle)}
-              >
-                <span className="pj-name ellipsis">{p.name || baseName(p.path)}</span>
-                {!isChat && <GitInfo status={statuses[p.path]} kinds={p.kinds} missing={p.missing} />}
-                {!p.missing && !isChat && <ProjectServerButton project={p.path} />}
-                {!p.missing && (
-                  <button
-                    className="pj-ibtn pj-add"
-                    title={`Nova conversa em ${p.name}`}
-                    aria-label={`Nova conversa em ${p.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      newChat(p.path);
-                    }}
-                  >
-                    <Icon name="plus" size={13} />
-                  </button>
-                )}
-              </h4>
-              {open && (
-                <div className="pj-sessions" role="group">
-                  {renderBranches(tree, 0)}
-                  {/* Projeto sem nenhuma sessão: só o cabeçalho (o "+" dele começa uma conversa). */}
-                  {sessions.length === 0 && total > 0 && !p.missing && (
-                    <button className="pj-none" onClick={() => newChat(p.path)}>
-                      {total > 0 ? "Nenhuma sessão neste filtro" : "Nenhuma sessão · começar uma conversa"}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
       </div>
-      {(root && projects.length > 0) || picking ? (
-        <div className="pj-foot" role="toolbar" aria-label={picking ? "Seleção de sessões" : "Filtros da lista"}>
-          {/* `key` nos botões: ao trocar de modo o React não reaproveita o nó e não
-              herda o `data-tip` que o Tooltips deixou em "Arquivadas". */}
-          {picking ? (
-            <>
-              <span className="pj-foot-count">{picked.size === 1 ? "1 marcada" : `${picked.size} marcadas`}</span>
-              <button key="pick-archive" className="pj-foot-btn" disabled={!canArchive} onClick={() => void archiveIds([...picked], true)}>
-                Arquivar
-              </button>
-              <button key="pick-unarchive" className="pj-foot-btn" disabled={!canUnarchive} onClick={() => void archiveIds([...picked], false)}>
-                Desarquivar
-              </button>
-              <button key="pick-cancel" className="pj-foot-btn ghost" onClick={leavePicking}>
-                Cancelar
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                key="filter-select"
-                className="pj-foot-btn"
-                title="Selecionar várias sessões e arquivar de uma vez"
-                onClick={() => setPicking(true)}
-              >
-                <Icon name="listChecks" size={12} />
-                Selecionar
-              </button>
-              <button
-                key="filter-archived"
-                className="pj-foot-btn"
-                aria-pressed={showArchived}
-                title={showArchived ? "Voltar às sessões ativas" : "Mostrar as sessões arquivadas"}
-                onClick={() => setShowArchived((v) => !v)}
-              >
-                <Icon name="archive" size={12} />
-                Arquivadas{archivedCount > 0 ? ` (${archivedCount})` : ""}
-              </button>
-            </>
+    );
+  }
+  if (projects === 0) return <div className="pj-empty">Nenhum projeto encontrado nesta pasta.</div>;
+  if (rows > 0) return null;
+  return (
+    <div className="pj-empty">
+      {q ? `Nada encontrado para “${query}”.` : showArchived ? "Nenhuma sessão arquivada." : "Nenhuma sessão neste filtro."}
+    </div>
+  );
+}
+
+/** Cabeçalho de um projeto e, aberto, as sessões dele. */
+function GrupoProjeto({
+  row,
+  open,
+  onCollapse,
+  onMenu,
+  children,
+}: {
+  row: Linha;
+  open: boolean;
+  onCollapse: (open: boolean) => void;
+  onMenu: (e: MouseEvent) => void;
+  children: React.ReactNode;
+}) {
+  const { project: p, sessions, total } = row;
+  const selected = useApp((s) => s.selected);
+  const chatDir = useApp((s) => s.chatDir);
+  const status = useApp((s) => s.statuses[p.path]);
+  const isSel = samePath(p.path, selected);
+  const isChat = samePath(p.path, chatDir);
+  const toggle = () => {
+    useApp.getState().select(p.path);
+    if (open && !isSel) return;
+    onCollapse(open);
+  };
+  return (
+    <div className="pj-group">
+      <h4
+        className={["pj-project", isSel && "sel", p.missing && "missing"].filter(Boolean).join(" ")}
+        role="treeitem"
+        aria-expanded={open}
+        tabIndex={0}
+        title={isChat ? "Conversas fora de projeto: lê o computador inteiro e, no Claude, grava só na pasta pessoal" : p.missing ? `${p.path}
+(pasta ausente)` : p.path}
+        onClick={toggle}
+        onContextMenu={isChat ? undefined : onMenu}
+        onKeyDown={(e) => onActivateKey(e, toggle)}
+      >
+        <span className="pj-name ellipsis">{p.name || baseName(p.path)}</span>
+        {!isChat && <GitInfo status={status} kinds={p.kinds} missing={p.missing} />}
+        {!p.missing && !isChat && <ProjectServerButton project={p.path} />}
+        {!p.missing && (
+          <button
+            className="pj-ibtn pj-add"
+            title={`Nova conversa em ${p.name}`}
+            aria-label={`Nova conversa em ${p.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              newChat(p.path);
+            }}
+          >
+            <Icon name="plus" size={13} />
+          </button>
+        )}
+      </h4>
+      {open && (
+        <div className="pj-sessions" role="group">
+          {children}
+          {/* Projeto sem nenhuma sessão: só o cabeçalho (o "+" dele começa uma conversa). */}
+          {sessions.length === 0 && total > 0 && !p.missing && (
+            <button className="pj-none" onClick={() => newChat(p.path)}>
+              {total > 0 ? "Nenhuma sessão neste filtro" : "Nenhuma sessão · começar uma conversa"}
+            </button>
           )}
         </div>
-      ) : null}
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-    </aside>
+      )}
+    </div>
+  );
+}
+
+/** Rodapé: seleção em lote ou os filtros "Selecionar" e "Arquivadas". */
+function Rodape({
+  sel,
+  showArchived,
+  onToggleArchived,
+  archivedCount,
+}: {
+  sel: ReturnType<typeof useSelecao>;
+  showArchived: boolean;
+  onToggleArchived: () => void;
+  archivedCount: number;
+}) {
+  const { picking, picked } = sel;
+  return (
+    <div className="pj-foot" role="toolbar" aria-label={picking ? "Seleção de sessões" : "Filtros da lista"}>
+      {/* `key` nos botões: ao trocar de modo o React não reaproveita o nó e não
+          herda o `data-tip` que o Tooltips deixou em "Arquivadas". */}
+      {picking ? (
+        <>
+          <span className="pj-foot-count">{picked.size === 1 ? "1 marcada" : `${picked.size} marcadas`}</span>
+          <button key="pick-archive" className="pj-foot-btn" disabled={!sel.canArchive} onClick={() => void sel.archiveIds([...picked], true)}>
+            Arquivar
+          </button>
+          <button key="pick-unarchive" className="pj-foot-btn" disabled={!sel.canUnarchive} onClick={() => void sel.archiveIds([...picked], false)}>
+            Desarquivar
+          </button>
+          <button key="pick-cancel" className="pj-foot-btn ghost" onClick={sel.leavePicking}>
+            Cancelar
+          </button>
+        </>
+      ) : (
+        <>
+          <button key="filter-select" className="pj-foot-btn" title="Selecionar várias sessões e arquivar de uma vez" onClick={() => sel.setPicking(true)}>
+            <Icon name="listChecks" size={12} />
+            Selecionar
+          </button>
+          <button
+            key="filter-archived"
+            className="pj-foot-btn"
+            aria-pressed={showArchived}
+            title={showArchived ? "Voltar às sessões ativas" : "Mostrar as sessões arquivadas"}
+            onClick={onToggleArchived}
+          >
+            <Icon name="archive" size={12} />
+            Arquivadas{archivedCount > 0 ? ` (${archivedCount})` : ""}
+          </button>
+        </>
+      )}
+    </div>
   );
 }

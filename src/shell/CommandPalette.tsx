@@ -37,13 +37,15 @@ const GROUP_ICON: Record<string, IconName> = {
   "Ir para": "gear",
 };
 
-function commands(): Cmd[] {
-  const layout = useLayout.getState();
-  const wb = useWorkbench.getState();
-  const app = useApp.getState();
-  const go = (a: Area) => () => layout.setArea(a);
-  const list: Cmd[] = [];
+/** O que cada grupo de comandos usa dos stores. */
+interface Ctx {
+  layout: ReturnType<typeof useLayout.getState>;
+  wb: ReturnType<typeof useWorkbench.getState>;
+  app: ReturnType<typeof useApp.getState>;
+  go: (a: Area) => () => void;
+}
 
+function abasAbertas({ layout, wb, app }: Ctx, list: Cmd[]) {
   // Abas abertas em todos os grupos do editor (inclusive o espelhamento do celular).
   wb.groups.forEach((g, gi) => {
     for (const t of g.tabs) {
@@ -62,7 +64,10 @@ function commands(): Cmd[] {
       });
     }
   });
+}
 
+/** Servidores em escuta. */
+function portas({ layout, app }: Ctx, list: Cmd[]) {
   for (const s of app.servers) {
     list.push({
       id: `port-${s.pid}-${s.port}`,
@@ -74,7 +79,10 @@ function commands(): Cmd[] {
       run: () => layout.openServersPanel(),
     });
   }
+}
 
+/** Conversas, da mais nova para a mais antiga. */
+function sessoes({ wb, app }: Ctx, list: Cmd[]) {
   for (const t of [...app.tasks].sort((a, b) => b.id - a.id)) {
     list.push({
       id: `ses-${t.id}`,
@@ -90,7 +98,10 @@ function commands(): Cmd[] {
       run: () => wb.openSession(t.id),
     });
   }
+}
 
+/** Projetos da raiz e os arquivos alterados de cada um. */
+function projetos({ layout, wb, app }: Ctx, list: Cmd[]) {
   for (const p of app.projects) {
     const st = app.statuses[p.path];
     list.push({
@@ -118,7 +129,10 @@ function commands(): Cmd[] {
       });
     }
   }
+}
 
+/** Ações soltas. */
+function acoes({ layout, wb, app, go }: Ctx, list: Cmd[]) {
   list.push(
     { id: "new-chat", group: "Ações", lead: <Icon name="chat" size={14} className="pal-ic" />, label: "Nova conversa", meta: <span className="kbd">Ctrl N</span>, run: () => wb.openNewChat(app.selected) },
     { id: "open-folder", group: "Ações", lead: <Icon name="folderOpen" size={14} className="pal-ic" />, label: "Abrir pasta", run: () => void app.pickRoot() },
@@ -135,7 +149,10 @@ function commands(): Cmd[] {
     },
     { id: "mirror", group: "Ações", lead: <Icon name="phone" size={14} className="pal-ic" />, label: "Espelhar celular como aba", keys: "celular espelhamento screen mirror android", run: () => wb.openMirror() },
   );
+}
 
+/** Telas e extras que abrem como aba. */
+function abrirComoAba({ layout, wb }: Ctx, list: Cmd[]) {
   // Quase todas as telas podem virar aba. "chat" já é aba por padrão; o
   // terminal reaproveita a aba de terminal existente (com processo próprio).
   for (const a of AREAS) {
@@ -163,6 +180,22 @@ function commands(): Cmd[] {
     });
   }
   list.push({
+    id: "tabpage-qualidade",
+    group: "Abrir como aba",
+    label: "Mapa de qualidade",
+    keys: "mapa qualidade codigo varredura nota rotinas complexidade sql senha todo aba",
+    lead: <Icon name="crosshair" size={14} className="pal-ic" />,
+    run: () => (layout.setArea("chat"), wb.openPageTab("qualidade")),
+  });
+  list.push({
+    id: "tabpage-melhorias",
+    group: "Abrir como aba",
+    label: "Melhorias",
+    keys: "melhorias editor pedido prints imagens formatar ia exportar importar html aba",
+    lead: <Icon name="pencil" size={14} className="pal-ic" />,
+    run: () => (layout.setArea("chat"), wb.openPageTab("melhorias")),
+  });
+  list.push({
     id: "tabpage-preview",
     group: "Abrir como aba",
     label: "Prévia",
@@ -177,7 +210,10 @@ function commands(): Cmd[] {
     lead: <Icon name="grid" size={14} className="pal-ic" />,
     run: () => wb.openDashboard(),
   });
+}
 
+/** Navegação: áreas, Configurações e extras. */
+function irPara({ layout, wb, go }: Ctx, list: Cmd[]) {
   for (const a of AREAS) {
     const I = areaIcon(a.id);
     list.push({ id: `area-${a.id}`, group: "Ir para", label: a.label, keys: "tela area", lead: I ? <I size={14} className="pal-ic" aria-hidden="true" /> : undefined, run: go(a.id) });
@@ -198,6 +234,13 @@ function commands(): Cmd[] {
     { id: "x-player", group: "Ir para", label: "Player", keys: "musica", meta: <span className="pal-meta">extras · barra de status</span>, run: () => undefined },
     { id: "x-pet", group: "Ir para", label: "Pet", meta: <span className="pal-meta">extras · barra de status</span>, run: () => undefined },
   );
+}
+
+function commands(): Cmd[] {
+  const layout = useLayout.getState();
+  const ctx: Ctx = { layout, wb: useWorkbench.getState(), app: useApp.getState(), go: (a: Area) => () => layout.setArea(a) };
+  const list: Cmd[] = [];
+  for (const montar of [abasAbertas, portas, sessoes, projetos, acoes, abrirComoAba, irPara]) montar(ctx, list);
   return list;
 }
 
@@ -214,28 +257,36 @@ export function CommandPalette() {
   );
 }
 
+type Grupo = { g: Group; items: Cmd[] };
+
+/** Quantos itens de um grupo cabem: sem busca, só os grupos de navegação vêm inteiros. */
+function teto(g: Group, filtrando: boolean, filter: Group | null): number {
+  if (filtrando) return filter ? 50 : LIMIT * 2;
+  return g === "Ir para" || g === "Ações" || g === "Abrir como aba" ? 40 : 4;
+}
+
+/** Comandos que casam com todas as palavras da busca, por grupo. */
+function filtrar(all: Cmd[], q: string, filter: Group | null): Grupo[] {
+  const words = norm(q.trim()).split(/\s+/).filter(Boolean);
+  const hit = (c: Cmd) => {
+    const hay = norm(`${c.group} ${c.label} ${c.keys ?? ""}`);
+    return words.every((w) => hay.includes(w));
+  };
+  const filtrando = !!filter || words.length > 0;
+  return GROUPS.filter((g) => !filter || g === filter)
+    .map((g) => ({ g, items: all.filter((c) => c.group === g && hit(c)).slice(0, teto(g, filtrando, filter)) }))
+    .filter((x) => x.items.length > 0);
+}
+
 function Palette() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Group | null>(null);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const all = useMemo(commands, []);
   const close = () => useLayout.getState().closePalette();
 
-  const groups = useMemo(() => {
-    const words = norm(q.trim()).split(/\s+/).filter(Boolean);
-    const hit = (c: Cmd) => {
-      const hay = norm(`${c.group} ${c.label} ${c.keys ?? ""}`);
-      return words.every((w) => hay.includes(w));
-    };
-    return GROUPS.filter((g) => !filter || g === filter)
-      .map((g) => {
-        const items = all.filter((c) => c.group === g && hit(c));
-        return { g, items: filter || words.length ? items.slice(0, filter ? 50 : LIMIT * 2) : items.slice(0, g === "Ir para" || g === "Ações" || g === "Abrir como aba" ? 40 : 4) };
-      })
-      .filter((x) => x.items.length > 0);
-  }, [all, q, filter]);
+  const groups = useMemo(() => filtrar(all, q, filter), [all, q, filter]);
   const flat = groups.flatMap((x) => x.items);
 
   useEffect(() => {
@@ -244,9 +295,6 @@ function Palette() {
   useEffect(() => {
     setSel(0);
   }, [q, filter]);
-  useEffect(() => {
-    listRef.current?.querySelector(".pal-it.on")?.scrollIntoView({ block: "nearest" });
-  }, [sel]);
 
   const run = (c: Cmd | undefined) => {
     if (!c) return;
@@ -257,8 +305,15 @@ function Palette() {
     const opts: (Group | null)[] = [null, ...GROUPS];
     setFilter((f) => opts[(opts.indexOf(f) + dir + opts.length) % opts.length]);
   };
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") close();
+    else if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => Math.min(s + 1, flat.length - 1)));
+    else if (e.key === "ArrowUp") (e.preventDefault(), setSel((s) => Math.max(s - 1, 0)));
+    else if (e.key === "Enter") (e.preventDefault(), run(flat[sel]));
+    else if (e.key === "Tab") (e.preventDefault(), cycle(e.shiftKey ? -1 : 1));
+    else if (e.key === "Backspace" && !q && filter) setFilter(null);
+  };
 
-  let i = -1;
   const activeId = flat[sel] ? `pal-opt-${flat[sel].id}` : undefined;
   return (
     <div className="pal-scrim" onMouseDown={close}>
@@ -277,36 +332,10 @@ function Palette() {
             aria-activedescendant={activeId}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") close();
-              else if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => Math.min(s + 1, flat.length - 1)));
-              else if (e.key === "ArrowUp") (e.preventDefault(), setSel((s) => Math.max(s - 1, 0)));
-              else if (e.key === "Enter") (e.preventDefault(), run(flat[sel]));
-              else if (e.key === "Tab") (e.preventDefault(), cycle(e.shiftKey ? -1 : 1));
-              else if (e.key === "Backspace" && !q && filter) setFilter(null);
-            }}
+            onKeyDown={onKeyDown}
           />
         </div>
-        <div className="pal-list" id="pal-listbox" role="listbox" aria-label="Comandos" ref={listRef}>
-          {flat.length === 0 && <div className="ui-empty">Nada encontrado.</div>}
-          {groups.map(({ g, items }) => (
-            <div key={g} role="group" aria-label={g}>
-              <h4 className="pal-h">{g}</h4>
-              {items.map((c) => {
-                i += 1;
-                const n = i;
-                const id = `pal-opt-${c.id}`;
-                return (
-                  <button key={c.id} id={id} role="option" aria-selected={n === sel} className={n === sel ? "pal-it on" : "pal-it"} onMouseMove={() => n !== sel && setSel(n)} onClick={() => run(c)}>
-                    {c.lead ?? <Icon name={GROUP_ICON[c.group] ?? "chevronRight"} size={14} className="pal-ic" />}
-                    <span className="grow">{c.label}</span>
-                    {n === sel && !c.meta ? <span className="kbd">Enter</span> : c.meta}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
+        <ListaComandos groups={groups} empty={flat.length === 0} sel={sel} setSel={setSel} onRun={run} />
         <div className="pal-foot">
           <span>↑↓ navegar</span>
           <span>Enter abrir</span>
@@ -314,6 +343,56 @@ function Palette() {
           <span>Esc fechar</span>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Os grupos com seus comandos; `sel` é o índice na lista achatada. */
+function ListaComandos({
+  groups,
+  empty,
+  sel,
+  setSel,
+  onRun,
+}: {
+  groups: Grupo[];
+  empty: boolean;
+  sel: number;
+  setSel: (n: number) => void;
+  onRun: (c: Cmd) => void;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelector(".pal-it.on")?.scrollIntoView({ block: "nearest" });
+  }, [sel]);
+  let i = -1;
+  return (
+    <div className="pal-list" id="pal-listbox" role="listbox" aria-label="Comandos" ref={listRef}>
+      {empty && <div className="ui-empty">Nada encontrado.</div>}
+      {groups.map(({ g, items }) => (
+        <div key={g} role="group" aria-label={g}>
+          <h4 className="pal-h">{g}</h4>
+          {items.map((c) => {
+            i += 1;
+            const n = i;
+            return (
+              <button
+                key={c.id}
+                id={`pal-opt-${c.id}`}
+                role="option"
+                aria-selected={n === sel}
+                className={n === sel ? "pal-it on" : "pal-it"}
+                onMouseMove={() => n !== sel && setSel(n)}
+                onClick={() => onRun(c)}
+              >
+                {c.lead ?? <Icon name={GROUP_ICON[c.group] ?? "chevronRight"} size={14} className="pal-ic" />}
+                <span className="grow">{c.label}</span>
+                {n === sel && !c.meta ? <span className="kbd">Enter</span> : c.meta}
+              </button>
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 }

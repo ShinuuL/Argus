@@ -9,17 +9,14 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage, type ImagemArquivo, type ImagemStatus } from "@/api";
 import { Lightbox } from "@/views/chat/Lightbox";
 
-/** Conteúdo reaproveitado pela área de Configurações e pela view antiga. */
-export function ImagensContent() {
+/** Estado da tela: status da chave, galeria com miniaturas e as ações de chave e geração. */
+function useImagens() {
   const [status, setStatus] = useState<ImagemStatus | null>(null);
   const [items, setItems] = useState<ImagemArquivo[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
-  const [prompt, setPrompt] = useState("");
-  const [chave, setChave] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<"info" | "err">("info");
-  const [zoom, setZoom] = useState<{ src: string; name: string } | null>(null);
 
   const say = useCallback((text: string, tone: "info" | "err" = "info") => {
     setNotice(text);
@@ -56,107 +53,134 @@ export function ImagensContent() {
     };
   }, [items, previews]);
 
-  const salvarChave = async () => {
-    if (!chave.trim()) return;
-    const valor = chave;
+  /** Roda uma ação; se passou, chama `aoPassar` (limpa o campo), mostra o aviso e recarrega. Erro vira aviso vermelho. */
+  const agir = async (acao: () => Promise<string>, aoPassar?: () => void) => {
     try {
+      const aviso = await acao();
+      aoPassar?.();
+      say(aviso);
+      await load();
+    } catch (e) {
+      say(errorMessage(e), "err");
+    }
+  };
+  const salvarChave = (valor: string, aoPassar: () => void) =>
+    agir(async () => {
       await api.imagemChaveDefinir(valor);
-      setChave("");
-      say("Chave guardada só nesta sessão. Ela tem precedência sobre a variável de ambiente.");
-      await load();
-    } catch (e) {
-      say(errorMessage(e), "err");
-    }
-  };
-
-  const limparChave = async () => {
-    try {
+      return "Chave guardada só nesta sessão. Ela tem precedência sobre a variável de ambiente.";
+    }, aoPassar);
+  const limparChave = () =>
+    agir(async () => {
       await api.imagemChaveLimpar();
-      say("Chave da tela removida.");
-      await load();
-    } catch (e) {
-      say(errorMessage(e), "err");
-    }
-  };
-
-  const generate = async () => {
-    if (!prompt.trim() || busy) return;
+      return "Chave da tela removida.";
+    });
+  const gerar = async (prompt: string, aoPassar: () => void) => {
     setBusy(true);
     say("");
     try {
-      const img = await api.imagemGerar(prompt);
-      setPrompt("");
-      say(`Imagem salva: ${img.name}${img.text ? ` — ${img.text}` : ""}`);
-      await load();
-    } catch (e) {
-      say(errorMessage(e), "err");
+      await agir(async () => {
+        const img = await api.imagemGerar(prompt);
+        return `Imagem salva: ${img.name}${img.text ? ` — ${img.text}` : ""}`;
+      }, aoPassar);
     } finally {
       setBusy(false);
     }
   };
+  return { status, items, previews, busy, notice, noticeTone, salvarChave, limparChave, gerar };
+}
 
+/** Conteúdo reaproveitado pela área de Configurações e pela view antiga. */
+export function ImagensContent() {
+  const im = useImagens();
   return (
     <>
-      <div className="set-card">
-        <b>Origem da chave</b>
-        <p className="small muted">
-          {status?.configured
-            ? status.from_ui
-              ? "Configurada nesta sessão (tela)."
-              : `Configurada em ${status.source}.`
-            : "Não configurada."}{" "}
-          Modelo: {status?.model ?? "…"}.
-        </p>
-        <p className="small muted">{status?.hint ?? "Consultando o ambiente…"}</p>
-        <p className="small">
-          Aviso: os modelos de imagem do Gemini não têm free tier. Cada geração usa a chave configurada e só acontece
-          quando você pede.
-        </p>
-        <label className="set-field">
-          <span className="small">Chave do Google AI Studio</span>
-          <input
-            type="password"
-            value={chave}
-            autoComplete="off"
-            placeholder={status?.from_ui ? "Chave da tela ativa — cole outra para trocar" : "Cole a chave para usar nesta sessão"}
-            onChange={(e) => setChave(e.target.value)}
-          />
-        </label>
-        <div className="set-img-actions">
-          <button type="button" disabled={!chave.trim()} onClick={() => void salvarChave()}>
-            Guardar chave
-          </button>
-          {status?.from_ui && (
-            <button type="button" onClick={() => void limparChave()}>
-              Limpar chave da tela
-            </button>
-          )}
-        </div>
-        <p className="small muted">
-          Guardada assim, a chave vale só até reiniciar o Argus. Ela tem precedência sobre a variável de ambiente e nunca é
-          gravada em disco, logada ou devolvida à interface.
-        </p>
-        <label className="set-field">
-          <span className="small">Pedido da imagem</span>
-          <textarea
-            rows={3}
-            value={prompt}
-            placeholder="Exemplo: um gato astronauta em estilo de gravura"
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void generate();
-            }}
-          />
-        </label>
-        <button type="button" className="primary" disabled={busy || !prompt.trim()} onClick={() => void generate()}>
-          {busy ? "Gerando…" : "Gerar imagem"}
-        </button>
-        {notice && <p className={noticeTone === "err" ? "small err" : "small"}>{notice}</p>}
-        <p className="small muted">
-          No chat, o comando <code>/imagem &lt;pedido&gt;</code> gera a imagem e já a deixa anexada à caixa de mensagem.
-        </p>
-      </div>
+      <ChaveEGeracao im={im} />
+      <Galeria items={im.items} previews={im.previews} />
+    </>
+  );
+}
 
+function ChaveEGeracao({ im }: { im: ReturnType<typeof useImagens> }) {
+  const { status, busy, notice, noticeTone } = im;
+  const [prompt, setPrompt] = useState("");
+  const [chave, setChave] = useState("");
+
+  const salvarChave = async () => {
+    if (!chave.trim()) return;
+    await im.salvarChave(chave, () => setChave(""));
+  };
+  const generate = async () => {
+    if (!prompt.trim() || busy) return;
+    await im.gerar(prompt, () => setPrompt(""));
+  };
+
+  return (
+    <div className="set-card">
+      <b>Origem da chave</b>
+      <p className="small muted">
+        {status?.configured
+          ? status.from_ui
+            ? "Configurada nesta sessão (tela)."
+            : `Configurada em ${status.source}.`
+          : "Não configurada."}{" "}
+        Modelo: {status?.model ?? "…"}.
+      </p>
+      <p className="small muted">{status?.hint ?? "Consultando o ambiente…"}</p>
+      <p className="small">
+        Aviso: os modelos de imagem do Gemini não têm free tier. Cada geração usa a chave configurada e só acontece
+        quando você pede.
+      </p>
+      <label className="set-field">
+        <span className="small">Chave do Google AI Studio</span>
+        <input
+          type="password"
+          value={chave}
+          autoComplete="off"
+          placeholder={status?.from_ui ? "Chave da tela ativa — cole outra para trocar" : "Cole a chave para usar nesta sessão"}
+          onChange={(e) => setChave(e.target.value)}
+        />
+      </label>
+      <div className="set-img-actions">
+        <button type="button" disabled={!chave.trim()} onClick={() => void salvarChave()}>
+          Guardar chave
+        </button>
+        {status?.from_ui && (
+          <button type="button" onClick={() => void im.limparChave()}>
+            Limpar chave da tela
+          </button>
+        )}
+      </div>
+      <p className="small muted">
+        Guardada assim, a chave vale só até reiniciar o Argus. Ela tem precedência sobre a variável de ambiente e nunca é
+        gravada em disco, logada ou devolvida à interface.
+      </p>
+      <label className="set-field">
+        <span className="small">Pedido da imagem</span>
+        <textarea
+          rows={3}
+          value={prompt}
+          placeholder="Exemplo: um gato astronauta em estilo de gravura"
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void generate();
+          }}
+        />
+      </label>
+      <button type="button" className="primary" disabled={busy || !prompt.trim()} onClick={() => void generate()}>
+        {busy ? "Gerando…" : "Gerar imagem"}
+      </button>
+      {notice && <p className={noticeTone === "err" ? "small err" : "small"}>{notice}</p>}
+      <p className="small muted">
+        No chat, o comando <code>/imagem &lt;pedido&gt;</code> gera a imagem e já a deixa anexada à caixa de mensagem.
+      </p>
+    </div>
+  );
+}
+
+function Galeria({ items, previews }: { items: ImagemArquivo[]; previews: Record<string, string> }) {
+  const [zoom, setZoom] = useState<{ src: string; name: string } | null>(null);
+  return (
+    <>
       <div className="set-card">
         <b>Galeria local</b>
         {items.length === 0 ? (

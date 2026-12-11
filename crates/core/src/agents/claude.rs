@@ -34,6 +34,9 @@ pub struct CliFlags {
     /// `--agents <json>`: define o elenco de subagentes da sessão. É por onde o
     /// Enxame põe nome próprio e terreno no prompt de sistema de cada papel.
     pub agents: bool,
+    /// `--include-hook-events`: todo hook vira evento no stream (sem ele, só o
+    /// `SessionStart`). É o que deixa o chat mostrar cada hook disparando.
+    pub hook_events: bool,
 }
 
 /// Subagentes que a CLI instalada oferece (`claude agents --json`).
@@ -64,7 +67,7 @@ pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli>
 }
 
 impl CliFlags {
-    pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true, agents: true };
+    pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true, agents: true, hook_events: true };
 
     /// Lê do texto do `claude --help`.
     pub fn from_help(help: &str) -> Self {
@@ -76,6 +79,7 @@ impl CliFlags {
             effort: help.contains("--effort"),
             limits: help.contains("--max-budget-usd") && help.contains("--fallback-model"),
             agents: help.contains("--agents"),
+            hook_events: help.contains("--include-hook-events"),
         }
     }
 }
@@ -175,6 +179,9 @@ impl ClaudeProvider {
         // O texto chega aos pedaços enquanto é gerado (vira `TextDelta`).
         if flags.partial_messages {
             c = c.arg("--include-partial-messages");
+        }
+        if flags.hook_events {
+            c = c.arg("--include-hook-events");
         }
         c.cwd(cwd)
     }
@@ -298,6 +305,10 @@ pub struct PartialUsage {
     /// Mensagem em stream (`--include-partial-messages`) e caracteres já recebidos:
     /// a contagem de saída só chega no fim; cancelado no meio, estima ~4 caracteres por token.
     streaming: Option<(String, u64)>,
+    /// Viu `result` que o parser descartou (o "fantasma" vazio) e nenhum de verdade.
+    so_fantasma: bool,
+    /// Viu `result` de verdade neste processo.
+    viu_result: bool,
 }
 
 impl PartialUsage {
@@ -327,6 +338,11 @@ impl TurnTracker for PartialUsage {
             // O `result` já informa o acumulado do processo (o parser desconta o
             // anterior): o que foi visto até aqui está contado.
             Some("result") => {
+                if _events.iter().any(|e| matches!(e, AgentEvent::Result { .. })) {
+                    self.viu_result = true;
+                } else {
+                    self.so_fantasma = true;
+                }
                 self.order.clear();
                 self.by_msg.clear();
                 self.streaming = None;
@@ -387,9 +403,18 @@ impl TurnTracker for PartialUsage {
         }
     }
 
-    fn finish(&mut self, _end: TurnEnd) -> Vec<AgentEvent> {
+    fn finish(&mut self, end: TurnEnd) -> Vec<AgentEvent> {
         // Só sobra uso quando nenhum `result` cobriu as últimas mensagens.
-        self.take_by_model().into_iter().map(AgentEvent::Usage).collect()
+        let mut evs: Vec<AgentEvent> = self.take_by_model().into_iter().map(AgentEvent::Usage).collect();
+        // Processo que saiu bem tendo mandado só o `result` vazio descartado
+        // pelo parser (nada novo aconteceu): o turno terminou, não ficou "sem
+        // resultado". Sem isto, o chat ganhava o aviso de resposta cortada.
+        if self.so_fantasma && !self.viu_result && matches!(end, TurnEnd::Exited { ok: true }) {
+            evs.push(AgentEvent::Result { ok: true, summary: String::new(), cost: None });
+        }
+        self.so_fantasma = false;
+        self.viu_result = false;
+        evs
     }
 }
 
@@ -615,6 +640,49 @@ fn denial_reason(v: &Value) -> Option<String> {
         (_, None) => return None,
     };
     Some(truncate_chars(&text, 400))
+}
+
+/// Hook que terminou (`system/hook_response`): vira um item do chat (nome,
+/// evento, resultado). O "falhou (código 0)" de antes era hook cancelado.
+fn hook_de(v: &Value) -> AgentEvent {
+    let txt = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let name = Some(txt("hook_name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "hook".into());
+    let event = Some(txt("hook_event"))
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| name.split(':').next().unwrap_or("").to_string());
+    let outcome = Some(txt("outcome")).filter(|o| !o.is_empty()).unwrap_or_else(|| "success".into());
+    let code = v.get("exit_code").and_then(Value::as_i64);
+    let detail = ["stderr", "output", "stdout"]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or("");
+    let detail: String = detail.chars().take(400).collect();
+    AgentEvent::Hook { name, event, outcome, code, detail }
+}
+
+/// Nova tentativa na API (`system/api_retry`), num formato tolerante: os campos que vierem.
+fn aviso_de_retry(v: &Value) -> AgentEvent {
+    let num = |k: &str| v.get(k).and_then(Value::as_u64);
+    let mut text = String::from("A API falhou; tentando de novo");
+    if let Some(a) = num("attempt") {
+        text.push_str(&format!(" ({a}"));
+        if let Some(m) = num("max_retries") {
+            text.push_str(&format!(" de {m}"));
+        }
+        text.push(')');
+    }
+    if let Some(ms) = num("retry_delay_ms") {
+        text.push_str(&format!(" em {:.0} s", ms as f64 / 1000.0));
+    }
+    let err = v.get("error_status").and_then(|e| e.as_u64().map(|n| n.to_string()).or_else(|| e.as_str().map(str::to_string)));
+    let msg = v.get("error").and_then(|e| e.as_str().map(str::to_string).or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string)));
+    match (err, msg) {
+        (Some(s), Some(m)) => text.push_str(&format!(": {s} {m}")),
+        (Some(s), None) => text.push_str(&format!(": {s}")),
+        (None, Some(m)) => text.push_str(&format!(": {m}")),
+        _ => {}
+    }
+    AgentEvent::Notice { level: "warn".into(), text }
 }
 
 fn ev_is_empty_denial(ev: &AgentEvent) -> bool {
@@ -870,342 +938,11 @@ impl StreamParser {
         // Não nulo = a mensagem pertence ao subagente com esse id.
         let parent = v.get("parent_tool_use_id").and_then(Value::as_str);
         match v.get("type").and_then(Value::as_str) {
-            Some("assistant") => {
-                let ctx = if parent.is_none() { self.context_of(&v) } else { None };
-                let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else {
-                    return ctx.map(AgentEvent::Context).into_iter().collect();
-                };
-                let mut evs = Vec::new();
-                for block in content {
-                    match block.get("type").and_then(Value::as_str) {
-                        Some("text") => {
-                            let t = s(block, "text");
-                            if !t.is_empty() {
-                                if let Some(p) = parent.filter(|p| self.open.contains_key(*p)) {
-                                    self.last_text.insert(p.to_string(), t.to_string());
-                                }
-                                evs.push(AgentEvent::Text(t.to_string()).scoped(parent));
-                            }
-                        }
-                        Some("thinking") => {
-                            let t = s(block, "thinking").trim();
-                            if !t.is_empty() {
-                                evs.push(AgentEvent::Thinking(t.to_string()).scoped(parent));
-                            }
-                        }
-                        Some("tool_use") => {
-                            let name = block.get("name").and_then(Value::as_str).unwrap_or("?");
-                            let input = block.get("input").cloned().unwrap_or(Value::Null);
-                            let start = match block.get("id").and_then(Value::as_str) {
-                                Some(id) if is_subagent_tool(name) => {
-                                    self.open.insert(id.to_string(), false);
-                                    self.spawned.insert(id.to_string());
-                                    Some(AgentEvent::SubagentStart {
-                                        id: id.to_string(),
-                                        parent: parent.map(str::to_string),
-                                        description: s(&input, "description").to_string(),
-                                        subagent_type: s(&input, "subagent_type").to_string(),
-                                        prompt: s(&input, "prompt").to_string(),
-                                    })
-                                }
-                                _ => None,
-                            };
-                            evs.push(AgentEvent::ToolUse { name: name.to_string(), input }.scoped(parent));
-                            evs.extend(start);
-                        }
-                        _ => {}
-                    }
-                }
-                evs.extend(ctx.map(AgentEvent::Context));
-                evs
-            }
+            Some("assistant") => self.ler_assistant(&v, parent),
             // Mensagens `user` só interessam pelo `tool_result` que encerra um subagente.
-            Some("user") => {
-                let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else { return vec![] };
-                let tur = v.get("tool_use_result");
-                let mut evs = Vec::new();
-                for block in content {
-                    if block.get("type").and_then(Value::as_str) != Some("tool_result") {
-                        continue;
-                    }
-                    let id = s(block, "tool_use_id");
-                    if !self.open.contains_key(id) {
-                        if !self.spawned.contains(id) {
-                            let ok = !block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                            let output = truncate_chars(&content_text(block.get("content")), TOOL_OUTPUT_MAX);
-                            evs.push(AgentEvent::ToolResult { ok, output }.scoped(parent));
-                        }
-                        continue;
-                    }
-                    let status = tur.map(|t| s(t, "status")).unwrap_or_default();
-                    let is_async = status.contains("async")
-                        || tur.and_then(|t| t.get("isAsync")).and_then(Value::as_bool).unwrap_or(false);
-                    if is_async {
-                        // Lançado em segundo plano: continua aberto até o
-                        // `task_notification`. O evento sai só na virada, porque
-                        // a CLI repete o `tool_result` do mesmo subagente.
-                        if self.open.insert(id.to_string(), true) != Some(true) {
-                            evs.push(AgentEvent::SubagentDetached { id: id.to_string() });
-                        }
-                        continue;
-                    }
-                    self.open.remove(id);
-                    if let Some(stats) = tur.and_then(|t| subagent_stats(id, t)) {
-                        evs.push(stats);
-                    }
-                    let is_error = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                    // O hand-back vem primeiro: quando ele existe, o `content` e
-                    // o bloco trazem só o ponteiro ("leia noutro lugar"), e
-                    // gravar isso perderia o trabalho inteiro do subagente.
-                    let mut result = tur.map(handback_report).unwrap_or_default();
-                    if result.is_empty() {
-                        result = content_text(tur.and_then(|t| t.get("content")));
-                    }
-                    if result.is_empty() {
-                        result = content_text(block.get("content"));
-                    }
-                    evs.push(AgentEvent::SubagentEnd {
-                        id: id.to_string(),
-                        ok: !is_error && matches!(status, "" | "completed"),
-                        result,
-                    });
-                }
-                evs
-            }
-            Some("result") => {
-                let mut evs = self.close_finished(v.get("session_id").and_then(Value::as_str).unwrap_or(""));
-                // Uso por modelo (preferido: já traz custo por modelo); senão o agregado.
-                // Já inclui o consumo dos subagentes.
-                let mut usages = Vec::new();
-                if let Some(mu) = v.get("modelUsage").and_then(Value::as_object).filter(|m| !m.is_empty()) {
-                    for (model, m) in mu {
-                        if let Some(w) = m.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0) {
-                            self.windows.insert(model.clone(), w);
-                        }
-                        usages.push(TokenUsage {
-                            input_tokens: u(m, "inputTokens"),
-                            output_tokens: u(m, "outputTokens"),
-                            cache_read: u(m, "cacheReadInputTokens"),
-                            cache_write: u(m, "cacheCreationInputTokens"),
-                            model: Some(model.clone()),
-                            cost_usd: m.get("costUSD").and_then(Value::as_f64),
-                        });
-                    }
-                } else if let Some(us) = v.get("usage") {
-                    usages.push(TokenUsage {
-                        input_tokens: u(us, "input_tokens"),
-                        output_tokens: u(us, "output_tokens"),
-                        cache_read: u(us, "cache_read_input_tokens"),
-                        cache_write: u(us, "cache_creation_input_tokens"),
-                        model: None,
-                        cost_usd: v.get("total_cost_usd").and_then(Value::as_f64),
-                    });
-                }
-                // Os totais são acumulados no processo: desconta o que o `result`
-                // anterior desta sessão já informou.
-                let totals = self.totals.entry(s(&v, "session_id").to_string()).or_default();
-                let usages: Vec<TokenUsage> = usages
-                    .into_iter()
-                    .map(|u| {
-                        let delta = usage_delta(&u, totals.models.get(&u.model));
-                        totals.models.insert(u.model.clone(), u);
-                        delta
-                    })
-                    .collect();
-                let cost = v.get("total_cost_usd").and_then(Value::as_f64).map(|c| {
-                    let delta = if c + 1e-12 >= totals.cost { c - totals.cost } else { c };
-                    totals.cost = c;
-                    delta.max(0.0)
-                });
-                // Comando de barra que a própria CLI resolve (`/context`, `/cost`...): nenhum
-                // modelo foi chamado, tudo vem zerado. Sem evento de uso, o turno não entra
-                // nas métricas nem na contagem de turnos da tarefa.
-                evs.extend(usages.into_iter().filter(|u| !u.is_empty()).map(AgentEvent::Usage));
-                // Ferramentas negadas por falta de permissão (conferido no claude 2.1.220:
-                // `permission_denials: [{ tool_name, tool_use_id, tool_input }]`).
-                if let Some(denials) = v.get("permission_denials").and_then(Value::as_array) {
-                    for d in denials {
-                        let ev = AgentEvent::Denied {
-                            tool: s(d, "tool_name").to_string(),
-                            command: d.pointer("/tool_input/command").and_then(Value::as_str).unwrap_or_default().to_string(),
-                            reason: self.denial_reasons.remove(s(d, "tool_use_id")),
-                        };
-                        if !ev_is_empty_denial(&ev) && !evs.contains(&ev) {
-                            evs.push(ev);
-                        }
-                    }
-                }
-                let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                let sub_ok = v.get("subtype").and_then(Value::as_str).map_or(true, |s| s == "success");
-                let ok = !is_error && sub_ok;
-                let summary = v.get("result").and_then(Value::as_str).unwrap_or_default().to_string();
-                // `result` vazio: sucesso sem texto, sem uso novo e sem negação. É o
-                // que a CLI imprime quando nada novo aconteceu (num processo retomado,
-                // um `result` de zero turnos antes de chamar o modelo; ou um `result`
-                // repetido com o mesmo acumulado). Gravá-lo virava um "resultado ok,
-                // custo 0" fantasma no meio do turno; o `result` de verdade vem depois.
-                if ok && summary.trim().is_empty() && evs.is_empty() && cost.unwrap_or(0.0) <= 0.0 {
-                    return evs;
-                }
-                // A janela informada no `result` completa o último pedido da sessão.
-                if let Some((_, c)) = v.get("session_id").and_then(Value::as_str).and_then(|sid| self.ctx.get_mut(sid)) {
-                    let w = c.model.as_deref().and_then(|m| window_of(&self.windows, m));
-                    if w.is_some() && w != c.window {
-                        c.window = w;
-                        evs.push(AgentEvent::Context(c.clone()));
-                    }
-                }
-                evs.push(AgentEvent::Result { ok, summary, cost });
-                evs
-            }
-            Some("system") => match (v.get("subtype").and_then(Value::as_str), v.get("session_id").and_then(Value::as_str)) {
-                (Some("init"), Some(sid)) => vec![AgentEvent::Session(sid.to_string())],
-                // Motivo da negação (conferido no 2.1.335): guarda até o `result`,
-                // que é quem lista as negações do turno.
-                (Some("permission_denied"), _) => {
-                    let id = s(&v, "tool_use_id");
-                    if let Some(r) = denial_reason(&v).filter(|_| !id.is_empty()) {
-                        self.denial_reasons.insert(id.to_string(), r);
-                    }
-                    vec![]
-                }
-                // Fim de um subagente lançado em segundo plano.
-                (Some("task_notification"), _) => {
-                    let id = s(&v, "tool_use_id");
-                    self.finished.remove(id);
-                    self.last_text.remove(id);
-                    if self.open.get(id) == Some(&true) {
-                        self.open.remove(id);
-                        let stats = v.get("usage").and_then(|u| subagent_stats(id, u));
-                        stats
-                            .into_iter()
-                            .chain([AgentEvent::SubagentEnd {
-                            id: id.to_string(),
-                            ok: s(&v, "status") == "completed",
-                            result: s(&v, "summary").to_string(),
-                            }])
-                            .collect()
-                    } else {
-                        vec![]
-                    }
-                }
-                // Andamento de um subagente aberto (conferido no 2.1.220).
-                (Some("task_progress"), _) => {
-                    let id = s(&v, "tool_use_id");
-                    if id.is_empty() || !self.open.contains_key(id) {
-                        return vec![];
-                    }
-                    let u = v.get("usage");
-                    let n = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64);
-                    vec![AgentEvent::SubagentProgress {
-                        id: id.to_string(),
-                        activity: s(&v, "description").to_string(),
-                        tokens: n("total_tokens"),
-                        tool_uses: n("tool_uses"),
-                        duration_ms: n("duration_ms"),
-                    }]
-                }
-                // Fim de uma compactação (pedida pelo Argus ou automática da CLI).
-                (Some("compact_boundary"), _) => {
-                    let m = v.get("compact_metadata");
-                    let n = |k: &str| m.and_then(|m| m.get(k)).and_then(Value::as_u64).unwrap_or(0);
-                    vec![AgentEvent::Compacted {
-                        pre_tokens: n("pre_tokens"),
-                        post_tokens: n("post_tokens"),
-                        trigger: m.and_then(|m| m.get("trigger")).and_then(Value::as_str).unwrap_or("auto").to_string(),
-                    }]
-                }
-                // Hook: só o que falhou (saída 0 e "success" não interessam).
-                (Some("hook_response"), _) => {
-                    let code = v.get("exit_code").and_then(Value::as_i64).unwrap_or(0);
-                    let outcome = v.get("outcome").and_then(Value::as_str).unwrap_or("success");
-                    if code == 0 && outcome == "success" {
-                        return vec![];
-                    }
-                    let name = v.get("hook_name").and_then(Value::as_str).unwrap_or("hook");
-                    let detail = ["stderr", "output", "stdout"]
-                        .iter()
-                        .find_map(|k| v.get(*k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
-                        .unwrap_or("");
-                    let detail: String = detail.chars().take(400).collect();
-                    let mut text = format!("Hook {name} falhou (código {code})");
-                    if !detail.is_empty() {
-                        text.push_str(": ");
-                        text.push_str(&detail);
-                    }
-                    vec![AgentEvent::Notice { level: "warn".into(), text }]
-                }
-                (Some("notification"), _) => match v.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
-                    // O "ctrl+o" do texto é do terminal interativo, não daqui.
-                    Some(t) => vec![AgentEvent::Notice {
-                        level: if v.get("key").and_then(Value::as_str).is_some_and(|k| k.contains("error")) { "warn".into() } else { "info".into() },
-                        text: t.split(" · ctrl+").next().unwrap_or(t).to_string(),
-                    }],
-                    None => vec![],
-                },
-                // Nova tentativa na API (formato tolerante: os campos que vierem).
-                (Some("api_retry"), _) => {
-                    let num = |k: &str| v.get(k).and_then(Value::as_u64);
-                    let mut text = String::from("A API falhou; tentando de novo");
-                    if let Some(a) = num("attempt") {
-                        text.push_str(&format!(" ({a}"));
-                        if let Some(m) = num("max_retries") {
-                            text.push_str(&format!(" de {m}"));
-                        }
-                        text.push(')');
-                    }
-                    if let Some(ms) = num("retry_delay_ms") {
-                        text.push_str(&format!(" em {:.0} s", ms as f64 / 1000.0));
-                    }
-                    let err = v.get("error_status").and_then(|e| e.as_u64().map(|n| n.to_string()).or_else(|| e.as_str().map(str::to_string)));
-                    let msg = v.get("error").and_then(|e| e.as_str().map(str::to_string).or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string)));
-                    match (err, msg) {
-                        (Some(s), Some(m)) => text.push_str(&format!(": {s} {m}")),
-                        (Some(s), None) => text.push_str(&format!(": {s}")),
-                        (None, Some(m)) => text.push_str(&format!(": {m}")),
-                        _ => {}
-                    }
-                    vec![AgentEvent::Notice { level: "warn".into(), text }]
-                }
-                // Lista corrente do trabalho em segundo plano (conferido na 2.1.220:
-                // `tasks` com `task_id`/`task_type`/`description`, e `[]` quando
-                // nada está de pé). É a única fonte que diz, a qualquer momento,
-                // se matar a CLI agora joga trabalho fora.
-                (Some("background_tasks_changed"), sid) => {
-                    let mut evs = self.close_finished(sid.unwrap_or(""));
-                    if let Some(tasks) = v.get("tasks").and_then(Value::as_array) {
-                        evs.push(AgentEvent::BackgroundTasks { live: tasks.len() });
-                    }
-                    evs
-                }
-                (Some("task_started"), _) => {
-                    let id = s(&v, "tool_use_id");
-                    let task = s(&v, "task_id");
-                    if !task.is_empty() && self.open.contains_key(id) {
-                        self.task_ids.insert(task.to_string(), id.to_string());
-                    }
-                    vec![]
-                }
-                // Fim de um subagente solto visto pelo estado da tarefa. Quase
-                // sempre o `task_notification` vem logo atrás e fecha com o
-                // resumo; quando o agente principal já leu o resultado sozinho
-                // (TaskOutput), a CLI não notifica, e o subagente ficava
-                // "em segundo plano" para sempre na tela. Quem fecha nesse caso
-                // é a próxima lista de segundo plano ou o `result` da sessão.
-                (Some("task_updated"), sid) => {
-                    let status = v.pointer("/patch/status").and_then(Value::as_str).unwrap_or("");
-                    if matches!(status, "completed" | "failed" | "killed" | "stopped" | "cancelled") {
-                        if let Some(id) = self.task_ids.remove(s(&v, "task_id")) {
-                            if self.open.get(&id) == Some(&true) {
-                                self.finished.insert(id, (status == "completed", sid.unwrap_or("").to_string()));
-                            }
-                        }
-                    }
-                    vec![]
-                }
-                // task_started/task_progress/task_updated, status e hooks ok: sem evento de UI.
-                _ => vec![],
-            },
+            Some("user") => self.ler_user(&v, parent),
+            Some("result") => self.ler_result(&v),
+            Some("system") => self.ler_system(&v),
             // Texto parcial do agente principal (os subagentes trazem `parent_tool_use_id`).
             Some("stream_event") => {
                 let main = v.get("parent_tool_use_id").map_or(true, Value::is_null);
@@ -1244,11 +981,339 @@ impl StreamParser {
             None => vec![AgentEvent::Raw(line.to_string())],
         }
     }
+
+    /// Mensagem do agente: texto, raciocínio e chamadas de ferramenta (a de subagente abre o cartão).
+    fn ler_assistant(&mut self, v: &Value, parent: Option<&str>) -> Vec<AgentEvent> {
+        let ctx = if parent.is_none() { self.context_of(v) } else { None };
+        let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else {
+            return ctx.map(AgentEvent::Context).into_iter().collect();
+        };
+        let mut evs = Vec::new();
+        for block in content {
+            match block.get("type").and_then(Value::as_str) {
+                Some("text") => {
+                    let t = s(block, "text");
+                    if !t.is_empty() {
+                        if let Some(p) = parent.filter(|p| self.open.contains_key(*p)) {
+                            self.last_text.insert(p.to_string(), t.to_string());
+                        }
+                        evs.push(AgentEvent::Text(t.to_string()).scoped(parent));
+                    }
+                }
+                Some("thinking") => {
+                    let t = s(block, "thinking").trim();
+                    if !t.is_empty() {
+                        evs.push(AgentEvent::Thinking(t.to_string()).scoped(parent));
+                    }
+                }
+                Some("tool_use") => {
+                    let name = block.get("name").and_then(Value::as_str).unwrap_or("?");
+                    let input = block.get("input").cloned().unwrap_or(Value::Null);
+                    let start = match block.get("id").and_then(Value::as_str) {
+                        Some(id) if is_subagent_tool(name) => {
+                            self.open.insert(id.to_string(), false);
+                            self.spawned.insert(id.to_string());
+                            Some(AgentEvent::SubagentStart {
+                                id: id.to_string(),
+                                parent: parent.map(str::to_string),
+                                description: s(&input, "description").to_string(),
+                                subagent_type: s(&input, "subagent_type").to_string(),
+                                prompt: s(&input, "prompt").to_string(),
+                            })
+                        }
+                        _ => None,
+                    };
+                    evs.push(AgentEvent::ToolUse { name: name.to_string(), input }.scoped(parent));
+                    evs.extend(start);
+                }
+                _ => {}
+            }
+        }
+        evs.extend(ctx.map(AgentEvent::Context));
+        evs
+    }
+
+    /// Mensagens `user` só interessam pelo `tool_result`: saída de ferramenta ou fim de subagente.
+    fn ler_user(&mut self, v: &Value, parent: Option<&str>) -> Vec<AgentEvent> {
+        let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else { return vec![] };
+        let tur = v.get("tool_use_result");
+        let mut evs = Vec::new();
+        for block in content {
+            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+                continue;
+            }
+            let id = s(block, "tool_use_id");
+            if !self.open.contains_key(id) {
+                if !self.spawned.contains(id) {
+                    let ok = !block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                    let output = truncate_chars(&content_text(block.get("content")), TOOL_OUTPUT_MAX);
+                    evs.push(AgentEvent::ToolResult { ok, output }.scoped(parent));
+                }
+                continue;
+            }
+            let status = tur.map(|t| s(t, "status")).unwrap_or_default();
+            let is_async = status.contains("async")
+                || tur.and_then(|t| t.get("isAsync")).and_then(Value::as_bool).unwrap_or(false);
+            if is_async {
+                // Lançado em segundo plano: continua aberto até o
+                // `task_notification`. O evento sai só na virada, porque
+                // a CLI repete o `tool_result` do mesmo subagente.
+                if self.open.insert(id.to_string(), true) != Some(true) {
+                    evs.push(AgentEvent::SubagentDetached { id: id.to_string() });
+                }
+                continue;
+            }
+            self.open.remove(id);
+            if let Some(stats) = tur.and_then(|t| subagent_stats(id, t)) {
+                evs.push(stats);
+            }
+            let is_error = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            // O hand-back vem primeiro: quando ele existe, o `content` e
+            // o bloco trazem só o ponteiro ("leia noutro lugar"), e
+            // gravar isso perderia o trabalho inteiro do subagente.
+            let mut result = tur.map(handback_report).unwrap_or_default();
+            if result.is_empty() {
+                result = content_text(tur.and_then(|t| t.get("content")));
+            }
+            if result.is_empty() {
+                result = content_text(block.get("content"));
+            }
+            evs.push(AgentEvent::SubagentEnd {
+                id: id.to_string(),
+                ok: !is_error && matches!(status, "" | "completed"),
+                result,
+            });
+        }
+        evs
+    }
+
+    /// Fim do turno: uso por modelo, custo descontado do acumulado, negações e o `Result`.
+    fn ler_result(&mut self, v: &Value) -> Vec<AgentEvent> {
+        let mut evs = self.close_finished(v.get("session_id").and_then(Value::as_str).unwrap_or(""));
+        // Uso por modelo (preferido: já traz custo por modelo); senão o agregado.
+        // Já inclui o consumo dos subagentes.
+        let mut usages = Vec::new();
+        if let Some(mu) = v.get("modelUsage").and_then(Value::as_object).filter(|m| !m.is_empty()) {
+            for (model, m) in mu {
+                if let Some(w) = m.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0) {
+                    self.windows.insert(model.clone(), w);
+                }
+                usages.push(TokenUsage {
+                    input_tokens: u(m, "inputTokens"),
+                    output_tokens: u(m, "outputTokens"),
+                    cache_read: u(m, "cacheReadInputTokens"),
+                    cache_write: u(m, "cacheCreationInputTokens"),
+                    model: Some(model.clone()),
+                    cost_usd: m.get("costUSD").and_then(Value::as_f64),
+                });
+            }
+        } else if let Some(us) = v.get("usage") {
+            usages.push(TokenUsage {
+                input_tokens: u(us, "input_tokens"),
+                output_tokens: u(us, "output_tokens"),
+                cache_read: u(us, "cache_read_input_tokens"),
+                cache_write: u(us, "cache_creation_input_tokens"),
+                model: None,
+                cost_usd: v.get("total_cost_usd").and_then(Value::as_f64),
+            });
+        }
+        // Os totais são acumulados no processo: desconta o que o `result`
+        // anterior desta sessão já informou.
+        let totals = self.totals.entry(s(v, "session_id").to_string()).or_default();
+        let usages: Vec<TokenUsage> = usages
+            .into_iter()
+            .map(|u| {
+                let delta = usage_delta(&u, totals.models.get(&u.model));
+                totals.models.insert(u.model.clone(), u);
+                delta
+            })
+            .collect();
+        let cost = v.get("total_cost_usd").and_then(Value::as_f64).map(|c| {
+            let delta = if c + 1e-12 >= totals.cost { c - totals.cost } else { c };
+            totals.cost = c;
+            delta.max(0.0)
+        });
+        // Comando de barra que a própria CLI resolve (`/context`, `/cost`...): nenhum
+        // modelo foi chamado, tudo vem zerado. Sem evento de uso, o turno não entra
+        // nas métricas nem na contagem de turnos da tarefa.
+        evs.extend(usages.into_iter().filter(|u| !u.is_empty()).map(AgentEvent::Usage));
+        // Ferramentas negadas por falta de permissão (conferido no claude 2.1.220:
+        // `permission_denials: [{ tool_name, tool_use_id, tool_input }]`).
+        if let Some(denials) = v.get("permission_denials").and_then(Value::as_array) {
+            for d in denials {
+                let ev = AgentEvent::Denied {
+                    tool: s(d, "tool_name").to_string(),
+                    command: d.pointer("/tool_input/command").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    reason: self.denial_reasons.remove(s(d, "tool_use_id")),
+                };
+                if !ev_is_empty_denial(&ev) && !evs.contains(&ev) {
+                    evs.push(ev);
+                }
+            }
+        }
+        let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+        let sub_ok = v.get("subtype").and_then(Value::as_str).map_or(true, |s| s == "success");
+        let ok = !is_error && sub_ok;
+        let summary = v.get("result").and_then(Value::as_str).unwrap_or_default().to_string();
+        // `result` vazio: sucesso sem texto, sem uso novo e sem negação. É o
+        // que a CLI imprime quando nada novo aconteceu (num processo retomado,
+        // um `result` de zero turnos antes de chamar o modelo; ou um `result`
+        // repetido com o mesmo acumulado). Gravá-lo virava um "resultado ok,
+        // custo 0" fantasma no meio do turno; o `result` de verdade vem depois.
+        if ok && summary.trim().is_empty() && evs.is_empty() && cost.unwrap_or(0.0) <= 0.0 {
+            return evs;
+        }
+        // A janela informada no `result` completa o último pedido da sessão.
+        if let Some((_, c)) = v.get("session_id").and_then(Value::as_str).and_then(|sid| self.ctx.get_mut(sid)) {
+            let w = c.model.as_deref().and_then(|m| window_of(&self.windows, m));
+            if w.is_some() && w != c.window {
+                c.window = w;
+                evs.push(AgentEvent::Context(c.clone()));
+            }
+        }
+        evs.push(AgentEvent::Result { ok, summary, cost });
+        evs
+    }
+
+    /// Mensagens `system`: sessão, negações, subagentes, compactação, hooks, avisos e segundo plano.
+    fn ler_system(&mut self, v: &Value) -> Vec<AgentEvent> {
+        match (v.get("subtype").and_then(Value::as_str), v.get("session_id").and_then(Value::as_str)) {
+            (Some("init"), Some(sid)) => vec![AgentEvent::Session(sid.to_string())],
+            // Motivo da negação (conferido no 2.1.335): guarda até o `result`,
+            // que é quem lista as negações do turno.
+            (Some("permission_denied"), _) => {
+                let id = s(v, "tool_use_id");
+                if let Some(r) = denial_reason(v).filter(|_| !id.is_empty()) {
+                    self.denial_reasons.insert(id.to_string(), r);
+                }
+                vec![]
+            }
+            // Fim de um subagente lançado em segundo plano.
+            (Some("task_notification"), _) => {
+                let id = s(v, "tool_use_id");
+                self.finished.remove(id);
+                self.last_text.remove(id);
+                if self.open.get(id) == Some(&true) {
+                    self.open.remove(id);
+                    let stats = v.get("usage").and_then(|u| subagent_stats(id, u));
+                    stats
+                        .into_iter()
+                        .chain([AgentEvent::SubagentEnd {
+                        id: id.to_string(),
+                        ok: s(v, "status") == "completed",
+                        result: s(v, "summary").to_string(),
+                        }])
+                        .collect()
+                } else {
+                    vec![]
+                }
+            }
+            // Andamento de um subagente aberto (conferido no 2.1.220).
+            (Some("task_progress"), _) => {
+                let id = s(v, "tool_use_id");
+                if id.is_empty() || !self.open.contains_key(id) {
+                    return vec![];
+                }
+                let u = v.get("usage");
+                let n = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64);
+                vec![AgentEvent::SubagentProgress {
+                    id: id.to_string(),
+                    activity: s(v, "description").to_string(),
+                    tokens: n("total_tokens"),
+                    tool_uses: n("tool_uses"),
+                    duration_ms: n("duration_ms"),
+                }]
+            }
+            // Fim de uma compactação (pedida pelo Argus ou automática da CLI).
+            (Some("compact_boundary"), _) => {
+                let m = v.get("compact_metadata");
+                let n = |k: &str| m.and_then(|m| m.get(k)).and_then(Value::as_u64).unwrap_or(0);
+                vec![AgentEvent::Compacted {
+                    pre_tokens: n("pre_tokens"),
+                    post_tokens: n("post_tokens"),
+                    trigger: m.and_then(|m| m.get("trigger")).and_then(Value::as_str).unwrap_or("auto").to_string(),
+                }]
+            }
+            // Hook que terminou: vira um item do chat (nome, evento, resultado).
+            // O "falhou (código 0)" de antes era hook cancelado, não com erro.
+            (Some("hook_response"), _) => vec![hook_de(v)],
+            (Some("notification"), _) => match v.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+                // O "ctrl+o" do texto é do terminal interativo, não daqui.
+                Some(t) => vec![AgentEvent::Notice {
+                    level: if v.get("key").and_then(Value::as_str).is_some_and(|k| k.contains("error")) { "warn".into() } else { "info".into() },
+                    text: t.split(" · ctrl+").next().unwrap_or(t).to_string(),
+                }],
+                None => vec![],
+            },
+            // Nova tentativa na API (formato tolerante: os campos que vierem).
+            (Some("api_retry"), _) => vec![aviso_de_retry(v)],
+            // Lista corrente do trabalho em segundo plano (conferido na 2.1.220:
+            // `tasks` com `task_id`/`task_type`/`description`, e `[]` quando
+            // nada está de pé). É a única fonte que diz, a qualquer momento,
+            // se matar a CLI agora joga trabalho fora.
+            (Some("background_tasks_changed"), sid) => {
+                let mut evs = self.close_finished(sid.unwrap_or(""));
+                if let Some(tasks) = v.get("tasks").and_then(Value::as_array) {
+                    evs.push(AgentEvent::BackgroundTasks { live: tasks.len() });
+                }
+                evs
+            }
+            (Some("task_started"), _) => {
+                let id = s(v, "tool_use_id");
+                let task = s(v, "task_id");
+                if !task.is_empty() && self.open.contains_key(id) {
+                    self.task_ids.insert(task.to_string(), id.to_string());
+                }
+                vec![]
+            }
+            // Fim de um subagente solto visto pelo estado da tarefa. Quase
+            // sempre o `task_notification` vem logo atrás e fecha com o
+            // resumo; quando o agente principal já leu o resultado sozinho
+            // (TaskOutput), a CLI não notifica, e o subagente ficava
+            // "em segundo plano" para sempre na tela. Quem fecha nesse caso
+            // é a próxima lista de segundo plano ou o `result` da sessão.
+            (Some("task_updated"), sid) => {
+                let status = v.pointer("/patch/status").and_then(Value::as_str).unwrap_or("");
+                if matches!(status, "completed" | "failed" | "killed" | "stopped" | "cancelled") {
+                    if let Some(id) = self.task_ids.remove(s(v, "task_id")) {
+                        if self.open.get(&id) == Some(&true) {
+                            self.finished.insert(id, (status == "completed", sid.unwrap_or("").to_string()));
+                        }
+                    }
+                }
+                vec![]
+            }
+            // task_started/task_progress/task_updated, status e hooks ok: sem evento de UI.
+            _ => vec![],
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Processo que só mandou o `result` vazio (descartado) fecha com sucesso;
+    /// com um `result` de verdade, o tracker não acrescenta outro.
+    #[test]
+    fn so_result_fantasma_fecha_o_turno() {
+        let fantasma = r#"{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"session_id":"s"}"#;
+        let mut t = PartialUsage::default();
+        let evs = StreamParser::default().parse(fantasma);
+        assert!(evs.is_empty());
+        t.observe(fantasma, &evs);
+        let fim = t.finish(TurnEnd::Exited { ok: true });
+        assert!(matches!(fim.as_slice(), [AgentEvent::Result { ok: true, .. }]));
+
+        let mut t = PartialUsage::default();
+        t.observe(fantasma, &[]);
+        t.observe(fantasma, &[AgentEvent::Result { ok: true, summary: "x".into(), cost: None }]);
+        assert!(t.finish(TurnEnd::Exited { ok: true }).is_empty());
+
+        let mut t = PartialUsage::default();
+        t.observe(fantasma, &[]);
+        assert!(t.finish(TurnEnd::Cancelled).is_empty());
+    }
 
     const INIT: &str = r#"{"type":"system","subtype":"init","cwd":"C:\\x","session_id":"0730ecc5-b2da","model":"claude-haiku-4-5-20251001"}"#;
     const HOOK: &str = r#"{"type":"system","subtype":"hook_started","session_id":"0730ecc5-b2da"}"#;
@@ -1278,14 +1343,20 @@ mod tests {
             vec![AgentEvent::ToolResult { ok: false, output: "falhou".into() }]
         );
         assert!(p.parse_line(r#"{"type":"rate_limit_event"}"#).is_empty());
-        // Linhas reais (2.1.220): hook ok some, notificação vira aviso.
-        assert!(p.parse_line(r#"{"type":"system","subtype":"hook_response","hook_name":"SessionStart:startup","output":"","stdout":"","stderr":"","exit_code":0,"outcome":"success"}"#).is_empty());
+        // Linhas reais (2.1.220): hook vira item do chat, notificação vira aviso.
+        assert_eq!(
+            p.parse_line(r#"{"type":"system","subtype":"hook_response","hook_name":"SessionStart:startup","output":"","stdout":"","stderr":"","exit_code":0,"outcome":"success"}"#),
+            vec![AgentEvent::Hook { name: "SessionStart:startup".into(), event: "SessionStart".into(), outcome: "success".into(), code: Some(0), detail: String::new() }]
+        );
         assert_eq!(
             p.parse_line(r#"{"type":"system","subtype":"notification","key":"stop-hook-error","text":"Stop hook error occurred · ctrl+o to see","priority":"immediate"}"#),
             vec![AgentEvent::Notice { level: "warn".into(), text: "Stop hook error occurred".into() }]
         );
         let bad = p.parse_line(r#"{"type":"system","subtype":"hook_response","hook_name":"Stop","stderr":"boom","exit_code":2,"outcome":"error"}"#);
-        assert_eq!(bad, vec![AgentEvent::Notice { level: "warn".into(), text: "Hook Stop falhou (código 2): boom".into() }]);
+        assert_eq!(bad, vec![AgentEvent::Hook { name: "Stop".into(), event: "Stop".into(), outcome: "error".into(), code: Some(2), detail: "boom".into() }]);
+        // 2.1.335: com --include-hook-events vem o evento e o id.
+        let pre = p.parse_line(r#"{"type":"system","subtype":"hook_response","hook_id":"h1","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","output":"bloqueado","stdout":"","stderr":"","exit_code":2,"outcome":"error"}"#);
+        assert_eq!(pre, vec![AgentEvent::Hook { name: "PreToolUse:Bash".into(), event: "PreToolUse".into(), outcome: "error".into(), code: Some(2), detail: "bloqueado".into() }]);
         let retry = p.parse_line(r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":4000,"error_status":529}"#);
         assert_eq!(retry, vec![AgentEvent::Notice { level: "warn".into(), text: "A API falhou; tentando de novo (2 de 10) em 4 s: 529".into() }]);
         assert!(p.parse_line(r#"{"type":"system","subtype":"status","status":"requesting"}"#).is_empty());
@@ -1372,6 +1443,7 @@ mod tests {
             "stream-json",
             "--verbose",
             "--include-partial-messages",
+            "--include-hook-events",
         ];
         assert_eq!(c.args, [&["-p"][..], &tail].concat());
         assert_eq!(c.stdin.as_deref(), Some("oi \"x\" 100%\nlinha"));
@@ -1496,7 +1568,7 @@ mod tests {
     fn old_cli_gets_no_new_flags() {
         let old = CliFlags::from_help("--model <model>
 --verbose");
-        assert_eq!(old, CliFlags { exclude_dynamic: false, partial_messages: false, plan: false, bypass: false, effort: false, limits: false, agents: false });
+        assert_eq!(old, CliFlags { exclude_dynamic: false, partial_messages: false, plan: false, bypass: false, effort: false, limits: false, agents: false, hook_events: false });
         let c = ClaudeProvider::with_flags(old).task_command("oi", Path::new("."), None, &TurnOptions::default());
         assert!(!c.args.iter().any(|a| a == "--include-partial-messages" || a == "--exclude-dynamic-system-prompt-sections"));
         // CLI sem `--agents` não recebe o elenco: ela recusaria a opção e todo
@@ -1785,7 +1857,8 @@ mod tests {
         assert!(raw.iter().any(|e| matches!(e, AgentEvent::SubagentProgress { id, activity, .. } if id == SUB && activity == "Finding **/*")));
         let all: Vec<AgentEvent> = raw
             .into_iter()
-            .filter(|e| !matches!(e, AgentEvent::Context(_) | AgentEvent::RateLimit { .. } | AgentEvent::SubagentProgress { .. }))
+            // Hooks da fixture (SessionStart) têm teste próprio.
+            .filter(|e| !matches!(e, AgentEvent::Context(_) | AgentEvent::RateLimit { .. } | AgentEvent::SubagentProgress { .. } | AgentEvent::Hook { .. }))
             .collect();
         // A saída do Glob de dentro do subagente vem marcada com o id dele.
         assert!(all.iter().any(|e| matches!(e, AgentEvent::Scoped { subagent, event } if subagent == SUB && matches!(&**event, AgentEvent::ToolResult { ok: true, .. }))));

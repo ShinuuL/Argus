@@ -30,6 +30,11 @@ pub struct SystemMedia {
     pub position_ms: Option<i64>,
     /// Duração da faixa em milissegundos; `None` quando o player não informa.
     pub duration_ms: Option<i64>,
+    /// Endereço da capa publicado pelo player (MPRIS `mpris:artUrl`), só para a
+    /// interface saber quando pedir a capa de novo: o Brave troca o título
+    /// antes e publica a miniatura nova um pouco depois.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_key: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -204,6 +209,11 @@ mod sistema {
             .as_ref()
             .and_then(|m| arg::prop_cast::<i64>(m, "mpris:length"))
             .copied();
+        // Data URL pode ser grande: a chave usa só o começo dela.
+        let art_key = meta
+            .as_ref()
+            .and_then(|m| arg::prop_cast::<String>(m, "mpris:artUrl"))
+            .map(|u| u.chars().take(256).collect::<String>());
         let posicao_us: Option<i64> = p.get(PLAYER, "Position").ok();
         Ok(Some(SystemMedia {
             title,
@@ -212,6 +222,7 @@ mod sistema {
             playing: status(&c, &dono).as_deref() == Some("Playing"),
             position_ms: posicao_us.map(|us| (us / 1000).max(0)),
             duration_ms: duracao_us.map(|us| (us / 1000).max(0)),
+            art_key,
         }))
     }
 
@@ -239,7 +250,25 @@ mod sistema {
         Some(PathBuf::from(texto))
     }
 
-    fn mime_de(caminho: &std::path::Path) -> &'static str {
+    /// Tipo pela assinatura do arquivo; a extensão só desempata. O Chromium e
+    /// o Brave gravam a capa em `/tmp/.org.chromium.Chromium.XXXXXX`, sem
+    /// extensão, e em PNG: pela extensão ela virava `image/jpeg`.
+    fn mime_de(caminho: &std::path::Path, bytes: &[u8]) -> &'static str {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return "image/png";
+        }
+        if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            return "image/jpeg";
+        }
+        if bytes.starts_with(b"GIF8") {
+            return "image/gif";
+        }
+        if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            return "image/webp";
+        }
+        if bytes.starts_with(b"BM") {
+            return "image/bmp";
+        }
         match caminho.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
             Some("png") => "image/png",
             Some("webp") => "image/webp",
@@ -270,8 +299,9 @@ mod sistema {
             return Ok(None);
         }
         let Ok(bytes) = std::fs::read(&caminho) else { return Ok(None) };
-        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-        Ok(Some(format!("data:{};base64,{b64}", mime_de(&caminho))))
+        let mime = mime_de(&caminho, &bytes);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        Ok(Some(format!("data:{mime};base64,{b64}")))
     }
 
     pub fn send(cmd: MediaCmd) -> Result<(), String> {
@@ -385,6 +415,7 @@ impl LocalAudio {
             playing: !v.paused,
             position_ms: None,
             duration_ms: None,
+            art_key: None,
         })
     }
 }

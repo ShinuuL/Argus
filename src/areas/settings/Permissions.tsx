@@ -4,7 +4,7 @@
  * git local/remoto, MCP do celular); o resto aparece desabilitado com "em breve".
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, errorMessage, samePath, type AuditRecord, type Path, type PermissionMode, type PermissionsInfo, type WorkMode, type WorkModeInfo } from "@/api";
+import { api, errorMessage, samePath, type AuditRecord, type Path, type PermissionMode, type PermissionsInfo, type Project, type WorkMode, type WorkModeInfo } from "@/api";
 import { useApp } from "@/store";
 import { Btn, Chip, POLICY_OPTIONS, Seg, type PolicyValue, type SegOption, AreaStatus } from "@/ui";
 import { AllowedCommands } from "@/views/servers";
@@ -64,6 +64,24 @@ const MODES: { id: string; label: string; hint: string; mode: PermissionMode; lo
   { id: "total", label: "Total", hint: "Auto, git local e remoto ligados", mode: "auto", local: true, remote: true },
 ];
 
+type Escopo = {
+  project: Path | null;
+  perms: PermissionsInfo | null;
+  mode: WorkModeInfo | null;
+  run: (...actions: Promise<unknown>[]) => Promise<void>;
+};
+
+/** Valores efetivos do escopo: o do projeto quando houver, senão o global, senão o padrão do Argus. */
+function efetivos(project: Path | null, perms: PermissionsInfo | null, mode: WorkModeInfo | null) {
+  const own = <T,>(proj: T | null | undefined, glob: T | null | undefined) => (project ? (proj ?? glob) : glob);
+  const permMode: PermissionMode = own(perms?.project_mode, perms?.global_mode) ?? "auto";
+  const workMode: WorkMode = (project ? mode?.project : null) ?? mode?.global ?? "Isolated";
+  const localOn = own(perms?.project_local, perms?.global_local) ?? workMode === "Isolated";
+  const remoteOn = own(perms?.project_remote, perms?.global_remote) ?? false;
+  const buildOn = own(perms?.project_build, perms?.global_build) ?? true;
+  return { permMode, workMode, localOn, remoteOn, buildOn };
+}
+
 export default function PermissionsPage() {
   const projects = useApp((s) => s.projects);
   const selected = useApp((s) => s.selected);
@@ -72,25 +90,59 @@ export default function PermissionsPage() {
   const project = projectObj?.path ?? null;
   const { perms, mode, mcp, allowed, error, run } = useData(project);
   const [editCmds, setEditCmds] = useState(false);
+  const ef = efetivos(project, perms, mode);
+  const rows = linhas({ project, perms, mode, run }, ef, mcp, allowed, () => setEditCmds((v) => !v));
 
-  // Tabs: padrão global + projeto selecionado + mais alguns (o mockup mostra poucos).
-  const tabProjects = projects.slice(0, 4);
-  if (projectObj && !tabProjects.some((p) => samePath(p.path, projectObj.path))) tabProjects.push(projectObj);
+  return (
+    <>
+      <div className="ui-area-main sa-main">
+        <PageBody
+          title="Permissões dos agentes"
+          lead="O que um agente pode fazer sem te perguntar. Vale para Claude, Codex e o MCP do celular."
+          right={<ScopeTabs projects={projects} projectObj={projectObj} project={project} scope={scope} setScope={setScope} />}
+        >
+          {error && (
+            <div className="err small" role="alert">
+              {error}
+            </div>
+          )}
+          <PermTable rows={rows} project={project} />
+          {project && editCmds && (
+            <div className="ui-card sa-card">
+              <AllowedCommands key={project} project={project} />
+            </div>
+          )}
+          <PresetsCard project={project} run={run} ef={ef} />
+          <WorkModeCard project={project} mode={mode} run={run} />
+        </PageBody>
+        <AreaStatus>
+          <span>salvo automaticamente</span>
+          <span className="sa-grow" />
+          <span>{project ? projectObj?.name : "padrão global"}</span>
+        </AreaStatus>
+      </div>
+      <aside className="sa-panel" aria-label="Últimas decisões">
+        <div className="sa-panel-h">
+          <b>Últimas decisões</b>
+          <div className="ui-mut ui-sm">ferramentas negadas na trilha de auditoria</div>
+        </div>
+        <RecentDenials project={project} />
+      </aside>
+    </>
+  );
+}
 
-  const own = <T,>(proj: T | null | undefined, glob: T | null | undefined) => (project ? (proj ?? glob) : glob);
-  const permMode: PermissionMode = own(perms?.project_mode, perms?.global_mode) ?? "auto";
-  const workMode: WorkMode = (project ? mode?.project : null) ?? mode?.global ?? "Isolated";
-  const localSet = own(perms?.project_local, perms?.global_local);
-  const remoteSet = own(perms?.project_remote, perms?.global_remote);
-  const buildSet = own(perms?.project_build, perms?.global_build);
-  const localOn = localSet ?? workMode === "Isolated";
-  const remoteOn = remoteSet ?? false;
-  const buildOn = buildSet ?? true;
-
+/** As linhas da tabela: o que existe no backend vira regra editável; o resto fica "em breve". */
+function linhas(
+  { project, perms, run }: Escopo,
+  { permMode, workMode, localOn, remoteOn, buildOn }: ReturnType<typeof efetivos>,
+  mcp: boolean | null,
+  allowed: string[],
+  toggleCmds: () => void,
+): Row[] {
   const setOnOff = (level: "local" | "remote" | "build") => (v: PolicyValue) => void run(api.permissionsSet(project, level, v === "allow"));
   const inherit = (projVal: unknown) => (project ? projVal == null : false);
-
-  const rows: Row[] = [
+  return [
     { id: "read", label: "Ler arquivos do projeto", value: null, note: "Hoje o agente sempre pode ler." },
     { id: "edit", label: "Editar arquivos", value: null, note: workMode === "Isolated" ? "Modo Isolado: edita uma cópia e você aplica depois." : "Modo Direto: edita a pasta do projeto." },
     {
@@ -110,7 +162,7 @@ export default function PermissionsPage() {
               <Chip key={c}>{c.replace(/:\*$/, " *")}</Chip>
             ))}
             {project ? (
-              <button type="button" className="sa-link" onClick={() => setEditCmds((v) => !v)}>
+              <button type="button" className="sa-link" onClick={toggleCmds}>
                 {allowed.length ? "editar" : "liberar comandos…"}
               </button>
             ) : (
@@ -164,10 +216,102 @@ export default function PermissionsPage() {
       note: <span className="ui-mut">push forçado: sempre bloqueado</span>,
     },
   ];
+}
 
+/** Abas de escopo: padrão global, os primeiros projetos e o selecionado. */
+function ScopeTabs({
+  projects,
+  projectObj,
+  project,
+  scope,
+  setScope,
+}: {
+  projects: Project[];
+  projectObj: Project | null;
+  project: Path | null;
+  scope: Path | "global";
+  setScope: (s: Path | "global") => void;
+}) {
+  // Tabs: padrão global + projeto selecionado + mais alguns (o mockup mostra poucos).
+  const tabProjects = projects.slice(0, 4);
+  if (projectObj && !tabProjects.some((p) => samePath(p.path, projectObj.path))) tabProjects.push(projectObj);
+  return (
+    <div className="sa-tabs" role="tablist" aria-label="Escopo das regras">
+      <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "ui-tab on" : "ui-tab"} onClick={() => setScope("global")}>
+        Padrão global
+      </button>
+      {tabProjects.map((p) => {
+        const on = project != null && samePath(p.path, project);
+        return (
+          <button key={p.path} type="button" role="tab" aria-selected={on} className={on ? "ui-tab on" : "ui-tab"} onClick={() => setScope(p.path)}>
+            {p.name}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function PermTable({ rows, project }: { rows: Row[]; project: Path | null }) {
+  return (
+    <div className="ui-card sa-tcard">
+      <table className="ui-t sa-perm">
+        <thead>
+          <tr>
+            <th>Ação</th>
+            <th style={{ width: 250 }}>Regra</th>
+            <th>Exceções</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className={r.value == null && !r.onChange ? "sa-off" : undefined}>
+              <td>{r.label}</td>
+              <td>
+                <RuleCell r={r} project={project} />
+              </td>
+              <td className="ui-sm">{r.note}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RuleCell({ r, project }: { r: Row; project: Path | null }) {
+  if (r.onChange && r.value)
+    return (
+      <span className="sa-rule">
+        <Seg label={r.label} value={r.value} options={r.options ?? POLICY_OPTIONS} onChange={r.onChange} />
+        {r.inherited ? (
+          <span className="ui-mut ui-sm" title={project ? "Segue o padrão global" : "Segue o padrão do Argus"}>
+            padrão
+          </span>
+        ) : (
+          r.onReset && (
+            <button type="button" className="sa-link" title={project ? "Voltar a seguir o padrão global" : "Voltar ao padrão do Argus"} onClick={r.onReset}>
+              {project ? "seguir global" : "padrão"}
+            </button>
+          )
+        )}
+      </span>
+    );
+  if (r.onChange) return <span className="ui-mut ui-sm">carregando…</span>;
+  return (
+    <span className="sa-rule" title="A política por tipo de ação ainda não existe no backend.">
+      <span className="sa-disabled">
+        <Seg label={r.label} value={"" as PolicyValue} options={POLICY_OPTIONS} />
+      </span>
+      <Chip>em breve</Chip>
+    </span>
+  );
+}
+
+function PresetsCard({ project, run, ef }: { project: Path | null; run: Escopo["run"]; ef: ReturnType<typeof efetivos> }) {
   const applyMode = (m: (typeof MODES)[number]) =>
     void run(api.permissionModeSet(project, m.mode), api.permissionsSet(project, "local", m.local), api.permissionsSet(project, "remote", m.remote));
-  const activeMode = MODES.find((m) => m.mode === permMode && m.local === localOn && m.remote === remoteOn)?.id;
+  const activeMode = MODES.find((m) => m.mode === ef.permMode && m.local === ef.localOn && m.remote === ef.remoteOn)?.id;
   const restore = () =>
     void run(
       api.permissionModeSet(project, null),
@@ -175,138 +319,50 @@ export default function PermissionsPage() {
       api.permissionsSet(project, "remote", null),
       api.permissionsSet(project, "build", null),
     );
-
   return (
-    <>
-      <div className="ui-area-main sa-main">
-        <PageBody
-          title="Permissões dos agentes"
-          lead="O que um agente pode fazer sem te perguntar. Vale para Claude, Codex e o MCP do celular."
-          right={
-            <div className="sa-tabs" role="tablist" aria-label="Escopo das regras">
-              <button type="button" role="tab" aria-selected={scope === "global"} className={scope === "global" ? "ui-tab on" : "ui-tab"} onClick={() => setScope("global")}>
-                Padrão global
-              </button>
-              {tabProjects.map((p) => {
-                const on = project != null && samePath(p.path, project);
-                return (
-                  <button key={p.path} type="button" role="tab" aria-selected={on} className={on ? "ui-tab on" : "ui-tab"} onClick={() => setScope(p.path)}>
-                    {p.name}
-                  </button>
-                );
-              })}
-            </div>
-          }
-        >
-          {error && (
-            <div className="err small" role="alert">
-              {error}
-            </div>
-          )}
-          <div className="ui-card sa-tcard">
-          <table className="ui-t sa-perm">
-            <thead>
-              <tr>
-                <th>Ação</th>
-                <th style={{ width: 250 }}>Regra</th>
-                <th>Exceções</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className={r.value == null && !r.onChange ? "sa-off" : undefined}>
-                  <td>{r.label}</td>
-                  <td>
-                    {r.onChange && r.value ? (
-                      <span className="sa-rule">
-                        <Seg label={r.label} value={r.value} options={r.options ?? POLICY_OPTIONS} onChange={r.onChange} />
-                        {r.inherited ? (
-                          <span className="ui-mut ui-sm" title={project ? "Segue o padrão global" : "Segue o padrão do Argus"}>
-                            padrão
-                          </span>
-                        ) : (
-                          r.onReset && (
-                            <button type="button" className="sa-link" title={project ? "Voltar a seguir o padrão global" : "Voltar ao padrão do Argus"} onClick={r.onReset}>
-                              {project ? "seguir global" : "padrão"}
-                            </button>
-                          )
-                        )}
-                      </span>
-                    ) : r.onChange ? (
-                      <span className="ui-mut ui-sm">carregando…</span>
-                    ) : (
-                      <span className="sa-rule" title="A política por tipo de ação ainda não existe no backend.">
-                        <span className="sa-disabled">
-                          <Seg label={r.label} value={"" as PolicyValue} options={POLICY_OPTIONS} />
-                        </span>
-                        <Chip>em breve</Chip>
-                      </span>
-                    )}
-                  </td>
-                  <td className="ui-sm">{r.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-          {project && editCmds && (
-            <div className="ui-card sa-card">
-              <AllowedCommands key={project} project={project} />
-            </div>
-          )}
-          <div className="ui-card sa-card sa-presets">
-            <div className="sa-presets-h">
-              <span className="sa-group-h">Modos prontos</span>
-              <span className="ui-mut ui-sm sa-grow">Preenchem a tabela de uma vez. Depois você ajusta linha por linha.</span>
-              <Btn variant="ghost" small onClick={restore}>
-                {project ? "Seguir o global" : "Restaurar padrão"}
-              </Btn>
-            </div>
-            <div className="sa-presets-list" role="group" aria-label="Modos prontos">
-              {MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={activeMode === m.id}
-                  className={activeMode === m.id ? "sa-mode on" : "sa-mode"}
-                  title={m.hint}
-                  onClick={() => applyMode(m)}
-                >
-                  <b>{m.label}</b>
-                  <span>{m.hint}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="ui-card sa-card sa-modes">
-            <span className="sa-group-h sa-grow">Modo de trabalho {project ? "deste projeto" : "padrão"}</span>
-            <Select
-              ariaLabel="Modo de trabalho"
-              disabled={project != null && mode != null && !mode.is_git}
-              value={(project ? (mode?.project ?? "") : (mode?.global ?? "Isolated")) as string}
-              options={[
-                ...(project ? [{ value: "", label: "Seguir o geral" }] : []),
-                { value: "Isolated", label: "Isolado (cópia do projeto)", hint: "revisa e aplica depois" },
-                { value: "Direct", label: "Direto na pasta", hint: "vale na hora" },
-              ]}
-              onChange={(v) => void run(api.workmodeSet(project, (v || null) as WorkMode | null))}
-            />
-          </div>
-        </PageBody>
-        <AreaStatus>
-          <span>salvo automaticamente</span>
-          <span className="sa-grow" />
-          <span>{project ? projectObj?.name : "padrão global"}</span>
-        </AreaStatus>
+    <div className="ui-card sa-card sa-presets">
+      <div className="sa-presets-h">
+        <span className="sa-group-h">Modos prontos</span>
+        <span className="ui-mut ui-sm sa-grow">Preenchem a tabela de uma vez. Depois você ajusta linha por linha.</span>
+        <Btn variant="ghost" small onClick={restore}>
+          {project ? "Seguir o global" : "Restaurar padrão"}
+        </Btn>
       </div>
-      <aside className="sa-panel" aria-label="Últimas decisões">
-        <div className="sa-panel-h">
-          <b>Últimas decisões</b>
-          <div className="ui-mut ui-sm">ferramentas negadas na trilha de auditoria</div>
-        </div>
-        <RecentDenials project={project} />
-      </aside>
-    </>
+      <div className="sa-presets-list" role="group" aria-label="Modos prontos">
+        {MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            aria-pressed={activeMode === m.id}
+            className={activeMode === m.id ? "sa-mode on" : "sa-mode"}
+            title={m.hint}
+            onClick={() => applyMode(m)}
+          >
+            <b>{m.label}</b>
+            <span>{m.hint}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WorkModeCard({ project, mode, run }: Omit<Escopo, "perms">) {
+  return (
+    <div className="ui-card sa-card sa-modes">
+      <span className="sa-group-h sa-grow">Modo de trabalho {project ? "deste projeto" : "padrão"}</span>
+      <Select
+        ariaLabel="Modo de trabalho"
+        disabled={project != null && mode != null && !mode.is_git}
+        value={(project ? (mode?.project ?? "") : (mode?.global ?? "Isolated")) as string}
+        options={[
+          ...(project ? [{ value: "", label: "Seguir o geral" }] : []),
+          { value: "Isolated", label: "Isolado (cópia do projeto)", hint: "revisa e aplica depois" },
+          { value: "Direct", label: "Direto na pasta", hint: "vale na hora" },
+        ]}
+        onChange={(v) => void run(api.workmodeSet(project, (v || null) as WorkMode | null))}
+      />
+    </div>
   );
 }
 

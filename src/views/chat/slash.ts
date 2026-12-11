@@ -13,6 +13,12 @@ import type { SkillDef } from "@/api";
 
 export type LocalCommandName =
   | "nova"
+  | "limpar"
+  | "sair"
+  | "agentes"
+  | "mcp"
+  | "qualidade"
+  | "melhorias"
   | "parar"
   | "diff"
   | "aplicar"
@@ -35,7 +41,14 @@ export interface LocalCommand {
 }
 
 export const LOCAL_COMMANDS: LocalCommand[] = [
-  { name: "nova", aliases: ["new", "clear"], description: "Começa uma tarefa nova", args: "[pedido]" },
+  { name: "nova", aliases: ["new"], description: "Começa uma tarefa nova", args: "[pedido]" },
+  // Mesmo efeito dos comandos da CLI no terminal, do jeito do Argus.
+  { name: "limpar", aliases: ["clear", "reset"], description: "Limpa a conversa: começa outra na mesma pasta (como o /clear da CLI)" },
+  { name: "sair", aliases: ["exit", "quit"], description: "Encerra esta conversa: para o turno e fecha a aba (como o /exit da CLI)" },
+  { name: "agentes", aliases: ["agents"], description: "Abre os subagentes do projeto e da máquina (como o /agents da CLI)" },
+  { name: "mcp", aliases: [], description: "Abre os servidores MCP e o estado de cada um (como o /mcp da CLI)" },
+  { name: "qualidade", aliases: ["mapa"], description: "Abre o mapa de qualidade do código do projeto" },
+  { name: "melhorias", aliases: [], description: "Abre o editor de pedidos de melhoria (texto e prints para a IA)" },
   { name: "parar", aliases: ["stop", "interrupt"], description: "Interrompe o turno em andamento", needsTask: true },
   { name: "diff", aliases: [], description: "Mostra as alterações da tarefa", needsTask: true },
   { name: "aplicar", aliases: ["apply"], description: "Aplica as alterações no projeto", needsTask: true },

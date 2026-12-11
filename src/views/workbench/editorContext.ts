@@ -5,7 +5,8 @@
  * "arquivo em foco" e "erros do editor" e para o Alt+K "Adicionar à conversa".
  */
 import { create } from "zustand";
-import type { Path } from "@/api";
+import { samePath, type Path } from "@/api";
+import { useWorkbench, type Group } from "@/store/workbench";
 
 export interface EditorMarker {
   line: number;
@@ -106,11 +107,20 @@ export function focusBelongsTo(path: Path, root: Path | null | undefined): boole
   return !root || !/^([a-zA-Z]:)?\//.test(relativeTo(path, root));
 }
 
+/**
+ * O arquivo está à vista: é a aba ativa de algum grupo do editor. Aba aberta
+ * mas escondida atrás de outra, ou fechada, não conta como "em foco": o foco
+ * antigo ia junto no pedido sem nenhum editor na tela.
+ */
+export function focusOnScreen(groups: Group[], path: Path): boolean {
+  return groups.some((g) => g.tabs.some((t) => t.id === g.active && t.kind.type === "file" && samePath(t.kind.path, path)));
+}
+
 export function withEditorContext(prompt: string, root: Path | null | undefined): string {
   const s = useEditorContext.getState();
   const f = s.focus;
-  // Arquivo de outro projeto não vai junto (o chip também some).
-  if (!f || !focusBelongsTo(f.path, root)) return prompt;
+  // Arquivo de outro projeto ou fora da tela não vai junto (o chip também some).
+  if (!f || !focusBelongsTo(f.path, root) || !focusOnScreen(useWorkbench.getState().groups, f.path)) return prompt;
   const parts = [prompt];
   // O Alt+K já pôs a referência no texto: não repete.
   if (s.attachFocus && !prompt.includes(focusRef(f, root))) parts.push(focusAttachment(f, root));

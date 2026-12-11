@@ -134,19 +134,32 @@ pub fn parar(agora: i64) -> Option<Gravacao> {
 /// prazo, fecha a gravação — por isso ela para sozinha mesmo que ninguém mexa
 /// na tela.
 pub fn passo(agora: i64) -> usize {
-    let (arquivo, desde) = {
+    let (arquivo, desde, fim) = {
         let g = atual();
         match g.as_ref() {
-            Some(a) if a.ativa => (a.arquivo.clone(), a.ultimo_seq),
+            Some(a) if a.ativa => (a.arquivo.clone(), a.ultimo_seq, a.fim),
             _ => return 0,
         }
     };
     let Some(trilha) = crate::audit::global() else { return 0 };
+    // O laço só anda com a tela aberta: uma volta atrasada não pode trazer o
+    // que aconteceu depois do prazo (`to`), nem perder o meio quando entrou
+    // mais de um lote desde a última volta (pagina até alcançar `desde`).
     // `list` devolve do mais novo para o mais velho; a gravação escreve na
     // ordem em que aconteceram, que é como alguém lê depois.
-    let Ok(pagina) = trilha.list(&Filter { limit: Some(LOTE), ..Default::default() }) else { return 0 };
-    let mut novos: Vec<&Record> = pagina.rows.iter().filter(|r| r.seq > desde).collect();
+    let mut novos: Vec<Record> = Vec::new();
+    let mut antes: Option<i64> = None;
+    loop {
+        let Ok(pagina) = trilha.list(&Filter { to: Some(fim), before: antes, limit: Some(LOTE), ..Default::default() }) else { return 0 };
+        let alcancou = pagina.rows.iter().any(|r| r.seq <= desde);
+        novos.extend(pagina.rows.into_iter().filter(|r| r.seq > desde));
+        match pagina.next {
+            Some(n) if !alcancou && novos.len() < LOTE * 20 => antes = Some(n),
+            _ => break,
+        }
+    }
     novos.sort_by_key(|r| r.seq);
+    let novos: Vec<&Record> = novos.iter().collect();
 
     let escritos = if novos.is_empty() {
         0
@@ -168,7 +181,8 @@ pub fn passo(agora: i64) -> usize {
         }
         if agora >= a.fim {
             a.ativa = false;
-            let _ = rodape(&a.arquivo, a.eventos, agora);
+            // O fim é o prazo, não a hora em que a volta atrasada passou.
+            let _ = rodape(&a.arquivo, a.eventos, a.fim);
         }
     }
     escritos
@@ -249,8 +263,13 @@ mod tests {
         g
     }
 
+    /// Evento logo depois de `T` (as gravações dos testes começam em `T`).
     fn evento(acao: &str) {
-        crate::audit::log(Event::new(ActorType::User, Origin::Desktop, acao).actor("eu").result(Outcome::Success));
+        evento_em(acao, T + 1);
+    }
+
+    fn evento_em(acao: &str, quando: i64) {
+        crate::audit::log(Event::new(ActorType::User, Origin::Desktop, acao).actor("eu").result(Outcome::Success).at(quando));
     }
 
     /// A gravação começa do presente: o que já estava na trilha não entra.
@@ -317,6 +336,39 @@ mod tests {
         assert!(!txt.contains("prazo.fora"), "o que veio depois do prazo não entra:
 {txt}");
         assert!(txt.contains("# Fim:"));
+    }
+
+    /// Volta atrasada (tela fechada durante o prazo): o que aconteceu depois
+    /// do prazo fica de fora e o rodapé marca o prazo. Nos registros de
+    /// 09/12/2026 uma gravação de 60 min foi até 102 min.
+    #[test]
+    fn volta_atrasada_nao_passa_do_prazo() {
+        let _uma = trilha();
+        let dir = tempfile::tempdir().unwrap();
+        let g = comecar(dir.path(), 1, T).unwrap();
+        evento_em("atrasada.dentro", T + 30);
+        evento_em("atrasada.fora", T + 3600);
+        passo(T + 3700);
+        assert!(!estado().unwrap().ativa);
+        let txt = std::fs::read_to_string(&g.arquivo).unwrap();
+        assert!(txt.contains("atrasada.dentro"), "{txt}");
+        assert!(!txt.contains("atrasada.fora"), "depois do prazo não entra:\n{txt}");
+        assert!(txt.contains(&format!("# Fim: {}", hora(T + 60))), "{txt}");
+    }
+
+    /// Mais de um lote entre duas voltas: nada do meio se perde.
+    #[test]
+    fn volta_com_mais_de_um_lote_nao_perde_o_meio() {
+        let _uma = trilha();
+        let dir = tempfile::tempdir().unwrap();
+        let g = comecar(dir.path(), 5, T).unwrap();
+        for i in 0..(LOTE + 50) {
+            evento_em(&format!("lote.{i:04}"), T + 2);
+        }
+        passo(T + 10);
+        let txt = std::fs::read_to_string(&g.arquivo).unwrap();
+        assert!(txt.contains("lote.0000"), "o começo do lote entrou");
+        assert!(txt.contains(&format!("lote.{:04}", LOTE + 49)));
     }
 
     #[test]

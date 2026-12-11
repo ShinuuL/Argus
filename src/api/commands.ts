@@ -16,6 +16,8 @@ import { ensurePtyListeners, forgetPty } from "./events";
  */
 const invoke = invokeDaGaleria(invokeReal);
 import type {
+  HtmlAberto,
+  QualidadeMapa,
   Mockup,
   PreviewPlugin,
   AuditExportResult,
@@ -200,6 +202,11 @@ export const agentsProviders = (): Promise<ProviderInfo[]> => invoke("agents_pro
 export const agentsLoginStatus = (provider: string): Promise<LoginStatus> =>
   invoke("agents_login_status", { provider });
 
+/** A pasta já foi confiada no Claude Code (`~/.claude.json`). */
+export const claudePastaConfiada = (pasta: string): Promise<boolean> => invoke("claude_pasta_confiada", { pasta });
+/** Confia na pasta como o diálogo de confiança da CLI; vale no próximo turno. */
+export const claudeConfiarPasta = (pasta: string): Promise<void> => invoke("claude_confiar_pasta", { pasta });
+
 /** Comando de login da CLI, para rodar num terminal (`ptySpawn({ command })`). */
 export const agentsLoginCommand = (provider: string): Promise<CommandSpec> =>
   invoke("agents_login_command", { provider });
@@ -314,7 +321,18 @@ export const taskSetTitle = (id: TaskId, title: string | null): Promise<void> =>
   invoke("task_set_title", { id, title: title?.trim() || null });
 
 /** Gera um nome curto para a sessão com o titler (sobrescreve o título atual). */
+/** "Voltar ao nome automático": devolve o último nome do titler; `false` se a conversa nunca teve um. */
+export const taskRestoreAutoTitle = (id: TaskId): Promise<boolean> => invoke("task_restore_auto_title", { id });
 export const taskRetitle = (id: TaskId): Promise<void> => invoke("task_retitle", { id });
+/** Roda no shell da pasta da conversa o comando digitado com "!" (sem a IA); a saída entra no chat. */
+export const taskShell = (id: TaskId, command: string): Promise<boolean> => invoke("task_shell", { id, command });
+
+/** Caracterização: aprova o comando de `.argus/caracterizacao.json` neste projeto e confere. */
+export const caracterizacaoAprovar = (id: TaskId, digital?: string): Promise<void> =>
+  invoke("caracterizacao_aprovar", { id, digital: digital || null });
+
+/** Caracterização: roda a conferência de novo (o resultado chega como evento). */
+export const caracterizacaoConferir = (id: TaskId): Promise<void> => invoke("caracterizacao_conferir", { id });
 
 /** Troca o modo de acesso da conversa (Planejar / normal / Bypass); vale a partir do próximo turno. */
 /** Pedidos da tarefa com ponto de retorno (1 = o primeiro pedido). */
@@ -875,3 +893,19 @@ export const ilhaReposicionar = (): Promise<void> => invoke("ilha_reposicionar")
 export const ilhaManterNoTopo = (): Promise<void> => invoke("ilha_manter_no_topo");
 export const ilhaAplicarGeometria = (g: IlhaGeometria): Promise<void> =>
   invoke("ilha_aplicar_geometria", { x: g.x, y: g.y, largura: g.largura, altura: g.altura });
+/** Move a ilha durante o arrasto feito por ela mesma (pixels físicos). */
+export const ilhaMover = (x: number, y: number): Promise<void> => invoke("ilha_mover", { x, y });
+/** Se o ponteiro do sistema está sobre a ilha (o `mouseleave` do WebView às vezes se perde). */
+export const ilhaCursorDentro = (): Promise<boolean> => invoke("ilha_cursor_dentro");
+
+// ---------------------------------------------------------------- mapa de qualidade e melhorias
+
+/** Varre a pasta do projeto (determinístico, sem IA) e devolve o mapa de qualidade. */
+export const qualidadeVarrer = (raiz: Path): Promise<QualidadeMapa> => invoke("qualidade_varrer", { raiz });
+/** Escolhe uma pasta qualquer para o mapa de qualidade; null = cancelou. */
+export const qualidadeEscolherPasta = (): Promise<Path | null> => invoke("qualidade_escolher_pasta");
+/** Grava um HTML onde o usuário escolher; null = cancelou. Devolve o caminho. */
+export const htmlSalvar = (titulo: string, nome: string, conteudo: string): Promise<string | null> =>
+  invoke("html_salvar", { titulo, nome, conteudo });
+/** Abre um HTML escolhido pelo usuário; null = cancelou. */
+export const htmlAbrir = (titulo: string): Promise<HtmlAberto | null> => invoke("html_abrir", { titulo });
