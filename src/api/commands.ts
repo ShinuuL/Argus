@@ -897,6 +897,12 @@ export const ilhaAplicarGeometria = (g: IlhaGeometria): Promise<void> =>
 export const ilhaMover = (x: number, y: number): Promise<void> => invoke("ilha_mover", { x, y });
 /** Se o ponteiro do sistema está sobre a ilha (o `mouseleave` do WebView às vezes se perde). */
 export const ilhaCursorDentro = (): Promise<boolean> => invoke("ilha_cursor_dentro");
+/**
+ * Só este retângulo da janela (px CSS) recebe o mouse; o resto deixa o clique
+ * passar. `false` onde não há recorte (Windows): lá a janela acompanha a ilha.
+ */
+export const ilhaAreaClicavel = (x: number, y: number, largura: number, altura: number): Promise<boolean> =>
+  invoke("ilha_area_clicavel", { x, y, largura, altura });
 
 // ---------------------------------------------------------------- mapa de qualidade e melhorias
 

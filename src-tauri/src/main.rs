@@ -396,6 +396,7 @@ fn main() {
             ilha::ilha_manter_no_topo,
             ilha::ilha_aplicar_geometria,
             ilha::ilha_mover,
+            ilha::ilha_area_clicavel,
             ilha::ilha_cursor_dentro,
             // mapa de qualidade e arquivos HTML (melhorias)
             qualidade::qualidade_varrer,

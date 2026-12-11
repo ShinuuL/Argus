@@ -12,7 +12,7 @@ import { ICON, Icon } from "@/views/player/icons";
 import { answerText } from "@/views/session/ask";
 import { gravarConfig, ILHA_PADRAO, useIlhaConfig, type Borda } from "./config";
 import { useIlhaDados, tituloDa, type Aviso, type Pedido } from "./dados";
-import { encaixar, monitorDoPonto, posicionar, vertical, type Estado } from "./geometria";
+import { dentroDaMoldura, encaixar, moldura, monitorDoPonto, posicionar, vertical, type Estado, type Geometria } from "./geometria";
 import { tocarAviso } from "./som";
 
 const PROVEDOR: Record<string, string> = { claude: "Claude", opencode: "OpenCode", codex: "Codex", gemini: "Gemini" };
@@ -227,7 +227,10 @@ function usePonteiro(o: {
       try {
         // Espera o último movimento pedido assentar antes de medir.
         while (movendo.current || alvo.current) await new Promise((r) => window.setTimeout(r, 16));
-        const [g, lista] = await Promise.all([api.ilhaGeometria(), api.ilhaMonitores()]);
+        const [janela, lista] = await Promise.all([api.ilhaGeometria(), api.ilhaMonitores()]);
+        // Com a moldura fixa, a borda mais próxima é a da ilha, não a da janela.
+        const off = ilhaNaJanela.current;
+        const g = off ? { x: janela.x + off.x, y: janela.y + off.y, largura: off.largura, altura: off.altura } : janela;
         const m = monitorDoPonto(lista, g.x + g.largura / 2, g.y + g.altura / 2);
         if (!m) return;
         const { borda, frac } = encaixar(m, g);
@@ -341,7 +344,7 @@ export default function Ilha() {
   const [alturaConteudo, medir] = useAlturaConteudo();
 
   const [encaixe, setEncaixe] = useState(0);
-  useGeometria(monitor, cfg.borda, cfg.frac, estado, alturaConteudo, encaixe);
+  const disposicao = useGeometria(monitor, cfg.borda, cfg.frac, estado, alturaConteudo, encaixe);
 
   const { handlers, soltarTudo } = usePonteiro({
     hover,
@@ -387,24 +390,26 @@ export default function Ilha() {
   const classe = classeDa(cfg.aparencia, cfg.borda, vert, estado, !!pedido, aviso && avisoAberto ? aviso.resultado : null);
 
   return (
-    <div className={classe} {...handlers} data-area="ilha">
-      {estado === "oculta" ? (
-        <span className="ilha-faixa-oculta" aria-label="Ilha do Argus: passe o mouse para mostrar" />
-      ) : !expandida ? (
-        <Compacta d={d} vert={vert} pct={pct} temPedido={!!pedido} avisos={avisos} />
-      ) : (
-        <Expandida
-          d={d}
-          medir={medir}
-          erro={erro}
-          setErro={setErro}
-          pedido={pedido}
-          avisos={avisos}
-          pct={pct}
-          onAbrir={abrir}
-          onDispensar={dispensar}
-        />
-      )}
+    <div className="ilha-area" style={disposicao?.area} {...handlers}>
+      <div className={classe} style={disposicao?.ilha} data-area="ilha">
+        {estado === "oculta" ? (
+          <span className="ilha-faixa-oculta" aria-label="Ilha do Argus: passe o mouse para mostrar" />
+        ) : !expandida ? (
+          <Compacta d={d} vert={vert} pct={pct} temPedido={!!pedido} avisos={avisos} />
+        ) : (
+          <Expandida
+            d={d}
+            medir={medir}
+            erro={erro}
+            setErro={setErro}
+            pedido={pedido}
+            avisos={avisos}
+            pct={pct}
+            onAbrir={abrir}
+            onDispensar={dispensar}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -442,18 +447,47 @@ function useAvisos(som: boolean, hover: boolean) {
 }
 
 /**
+ * Moldura fixa no Linux (ver `moldura` em geometria.ts e `ilha_area_clicavel`
+ * no Rust). No Windows a janela continua do tamanho da ilha.
+ */
+const MOLDURA_FIXA = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+
+/** Retângulo da ilha dentro da janela, em px físicos: o encaixe depois do arrasto mede por ele. */
+const ilhaNaJanela: { current: Geometria | null } = { current: null };
+
+interface Disposicao {
+  /** Área que recebe o mouse (px CSS na janela): da borda até a ilha, sem o vão da margem. */
+  area: React.CSSProperties;
+  /** A ilha dentro da área. */
+  ilha: React.CSSProperties;
+}
+
+/**
  * Aplica posição e tamanho. `encaixe` força reaplicar quando o arrasto
  * termina na mesma borda e fração (a config não muda, mas a janela saiu do lugar).
+ * Com a moldura fixa, a janela só muda com a borda, a fração ou o monitor; o
+ * estado muda só o CSS e o recorte do mouse.
  */
-function useGeometria(monitor: IlhaMonitor | null, borda: Borda, frac: number, estado: Estado, altura: number, encaixe: number) {
+function useGeometria(
+  monitor: IlhaMonitor | null,
+  borda: Borda,
+  frac: number,
+  estado: Estado,
+  altura: number,
+  encaixe: number,
+): Disposicao | null {
+  const mold = monitor && MOLDURA_FIXA ? moldura(monitor, borda, frac) : null;
+  const chaveJanela = MOLDURA_FIXA ? "" : `${estado}|${altura}`;
   useEffect(() => {
     if (!monitor) return;
-    const g = posicionar(monitor, borda, frac, estado, altura || undefined);
+    const g = MOLDURA_FIXA ? moldura(monitor, borda, frac) : posicionar(monitor, borda, frac, estado, altura || undefined);
     void api
       .ilhaAplicarGeometria(g)
       .then(repintarDepois)
       .catch(() => undefined);
-  }, [monitor, borda, frac, estado, altura, encaixe]);
+    // `estado` e `altura` só contam sem a moldura fixa (`chaveJanela`).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monitor, borda, frac, encaixe, chaveJanela]);
 
   // A janela mudou de tamanho: repinta tudo. No WebKitGTK com janela
   // transparente (e `WEBKIT_DISABLE_DMABUF_RENDERER`), a área nova ficava sem
@@ -463,6 +497,42 @@ function useGeometria(monitor: IlhaMonitor | null, borda: Borda, frac: number, e
     window.addEventListener("resize", repintarDepois);
     return () => window.removeEventListener("resize", repintarDepois);
   }, []);
+
+  const rel = mold && monitor ? dentroDaMoldura(monitor, posicionar(monitor, borda, frac, estado, altura || undefined), mold) : null;
+  let area: Geometria | null = null;
+  if (rel && mold && monitor) {
+    const escala = monitor.scale > 0 ? monitor.scale : 1;
+    const mw = mold.largura / escala;
+    const mh = mold.altura / escala;
+    area =
+      borda === "top"
+        ? { x: rel.x, y: 0, largura: rel.largura, altura: rel.y + rel.altura }
+        : borda === "bottom"
+          ? { x: rel.x, y: rel.y, largura: rel.largura, altura: mh - rel.y }
+          : borda === "left"
+            ? { x: 0, y: rel.y, largura: rel.x + rel.largura, altura: rel.altura }
+            : { x: rel.x, y: rel.y, largura: mw - rel.x, altura: rel.altura };
+    ilhaNaJanela.current = {
+      x: Math.round(rel.x * escala),
+      y: Math.round(rel.y * escala),
+      largura: Math.round(rel.largura * escala),
+      altura: Math.round(rel.altura * escala),
+    };
+  }
+  const ax = area?.x;
+  const ay = area?.y;
+  const aw = area?.largura;
+  const ah = area?.altura;
+  useEffect(() => {
+    if (ax == null || ay == null || aw == null || ah == null) return;
+    void api.ilhaAreaClicavel(ax, ay, aw, ah).catch(() => undefined);
+  }, [ax, ay, aw, ah]);
+
+  if (!rel || !area) return null;
+  return {
+    area: { left: area.x, top: area.y, width: area.largura, height: area.altura },
+    ilha: { position: "absolute", left: rel.x - area.x, top: rel.y - area.y, width: rel.largura, height: rel.altura },
+  };
 }
 
 function classeDa(aparencia: string, borda: Borda, vert: boolean, estado: Estado, temPedido: boolean, avisoAberto: string | null): string {

@@ -236,9 +236,64 @@ pub fn ilha_cursor_dentro(app: AppHandle) -> Result<bool, String> {
     }
     let c = app.cursor_position().map_err(|e| e.to_string())?;
     let pos = ilha.outer_position().map_err(|e| e.to_string())?;
+    // Com a moldura fixa, a janela é maior que a ilha: vale o retângulo dela.
+    if let Some([x, y, largura, altura]) = *AREA.lock().map_err(|e| e.to_string())? {
+        let escala = ilha.scale_factor().unwrap_or(1.0);
+        let px = pos.x + (x * escala).round() as i32;
+        let py = pos.y + (y * escala).round() as i32;
+        return Ok(dentro(c.x, c.y, px, py, (largura * escala).round() as u32, (altura * escala).round() as u32));
+    }
     let tam = ilha.outer_size().map_err(|e| e.to_string())?;
     Ok(dentro(c.x, c.y, pos.x, pos.y, tam.width, tam.height))
 }
+
+/// Retângulo da ilha dentro da janela, em px CSS, quando a janela é uma
+/// moldura fixa maior que ela (Linux). `None` = a janela é a própria ilha.
+static AREA: std::sync::Mutex<Option<[f64; 4]>> = std::sync::Mutex::new(None);
+
+/// Só o retângulo da ilha recebe o mouse; o resto da moldura deixa o clique
+/// passar para o app de trás.
+///
+/// No Linux a janela da ilha não muda mais de tamanho a cada estado: no
+/// WebKitGTK com janela transparente, a área que mudava de tamanho ficava sem
+/// pintar e a ilha "encolhia" aos pedaços (prints de 10/12/2026), e nem
+/// redesenhar nem pintar por software resolveu. A janela fica do tamanho da
+/// ilha aberta e o CSS posiciona a ilha dentro dela; o recorte de entrada
+/// (`input_shape_combine_region`) faz o resto. Devolve `false` onde não há
+/// recorte (Windows): lá a janela continua acompanhando a ilha.
+#[tauri::command]
+pub fn ilha_area_clicavel(app: AppHandle, x: f64, y: f64, largura: f64, altura: f64) -> Result<bool, String> {
+    let Some(ilha) = app.get_webview_window(ILHA) else {
+        return Err("A ilha não está aberta.".into());
+    };
+    if !cfg!(target_os = "linux") {
+        return Ok(false);
+    }
+    *AREA.lock().map_err(|e| e.to_string())? = Some([x, y, largura, altura]);
+    recortar_entrada(&ilha, x, y, largura, altura);
+    Ok(true)
+}
+
+#[cfg(target_os = "linux")]
+fn recortar_entrada(janela: &tauri::WebviewWindow, x: f64, y: f64, largura: f64, altura: f64) {
+    let j = janela.clone();
+    let _ = janela.run_on_main_thread(move || {
+        use gtk::prelude::WidgetExt;
+        let Ok(w) = j.gtk_window() else { return };
+        let Some(gdk) = w.window() else { return };
+        // Coordenadas do GDK são lógicas, como as do CSS.
+        let r = gtk::cairo::RectangleInt::new(
+            x.floor() as i32,
+            y.floor() as i32,
+            largura.ceil().max(1.0) as i32,
+            altura.ceil().max(1.0) as i32,
+        );
+        gdk.input_shape_combine_region(&gtk::cairo::Region::create_rectangle(&r), 0, 0);
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn recortar_entrada(_janela: &tauri::WebviewWindow, _x: f64, _y: f64, _largura: f64, _altura: f64) {}
 
 fn dentro(cx: f64, cy: f64, x: i32, y: i32, largura: u32, altura: u32) -> bool {
     cx >= x as f64 && cy >= y as f64 && cx < x as f64 + largura as f64 && cy < y as f64 + altura as f64

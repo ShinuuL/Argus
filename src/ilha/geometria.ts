@@ -65,6 +65,46 @@ export function posicionar(m: Monitor, borda: Borda, frac: number, estado: Estad
   return { x, y, largura, altura };
 }
 
+/**
+ * Moldura fixa (Linux): a janela do tamanho da ilha aberta, encostada na
+ * borda, onde a ilha muda de estado só pelo CSS. Mudar o tamanho da janela a
+ * cada estado deixava áreas sem pintar no WebKitGTK transparente.
+ */
+export function moldura(m: Monitor, borda: Borda, frac: number): Geometria {
+  const escala = m.scale > 0 ? m.scale : 1;
+  const vert = vertical(borda);
+  const t = TAMANHOS[vert ? "vertical" : "horizontal"];
+  const lw = Math.max(t.oculta[0], t.compacta[0], t.expandida[0]);
+  const lh = Math.max(t.oculta[1], t.compacta[1], t.expandida[1]);
+  const [wx, wy] = m.work_position;
+  const [ww, wh] = m.work_size;
+  const margem = Math.round(MARGEM * escala);
+  // A margem da borda fica dentro da moldura (a faixa escondida encosta nela);
+  // a do outro eixo fica fora, como na ilha solta.
+  const largura = Math.min(Math.round(lw * escala) + (vert ? margem : 0), ww - (vert ? 0 : 2 * margem));
+  const altura = Math.min(Math.round(lh * escala) + (vert ? 0 : margem), wh - (vert ? 2 * margem : 0));
+  let x: number;
+  let y: number;
+  if (vert) {
+    x = borda === "left" ? wx : wx + ww - largura;
+    y = limitar(Math.round(wy + frac * wh - altura / 2), wy + margem, wy + wh - altura - margem);
+  } else {
+    y = borda === "top" ? wy : wy + wh - altura;
+    x = limitar(Math.round(wx + frac * ww - largura / 2), wx + margem, wx + ww - largura - margem);
+  }
+  return { x, y, largura, altura };
+}
+
+/** Retângulo da ilha dentro da moldura, em px CSS, sem sair dela. */
+export function dentroDaMoldura(m: Monitor, ilha: Geometria, mold: Geometria): Geometria {
+  const escala = m.scale > 0 ? m.scale : 1;
+  const largura = Math.min(ilha.largura, mold.largura);
+  const altura = Math.min(ilha.altura, mold.altura);
+  const x = limitar(ilha.x - mold.x, 0, mold.largura - largura);
+  const y = limitar(ilha.y - mold.y, 0, mold.altura - altura);
+  return { x: x / escala, y: y / escala, largura: largura / escala, altura: altura / escala };
+}
+
 /** Monitor que contém o ponto; fora de todos, o de centro mais próximo. */
 export function monitorDoPonto(lista: Monitor[], px: number, py: number): Monitor | null {
   const dentro = lista.find(

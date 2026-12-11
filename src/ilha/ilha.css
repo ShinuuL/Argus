@@ -19,6 +19,15 @@ body,
   opacity: 0.999;
 }
 
+/*
+ * Área que recebe o mouse. Sem moldura fixa (Windows) ocupa a janela toda;
+ * com ela (Linux), o estilo inline a recorta da borda até a ilha.
+ */
+.ilha-area {
+  position: absolute;
+  inset: 0;
+}
+
 body {
   font: var(--font-ui);
   color: var(--text);
