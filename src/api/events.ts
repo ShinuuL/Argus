@@ -10,7 +10,8 @@
  *
  * Os de terminal (`onPtyOutput`, `onPtyExit`) são síncronos e devolvem `Unlisten` direto.
  */
-import { listen as listenReal } from "@tauri-apps/api/event";
+import { emit, listen as listenReal } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listenDaGaleria } from "@/dev/galeria";
 import { decodeBase64 } from "./util";
 
@@ -51,6 +52,11 @@ export const EVENTS = {
   schedulesChanged: "schedules-changed",
   ilhaNav: "ilha-nav",
   ilhaReposicionar: "ilha-reposicionar",
+  ilhaQuadro: "ilha-quadro",
+  ilhaPonteiro: "ilha-ponteiro",
+  opcoesTarefa: "opcoes-tarefa",
+  opcoesAcao: "opcoes-acao",
+  sessaoOpcoes: "sessao-opcoes",
 } as const;
 
 function on<T>(event: string, cb: (payload: T) => void): Promise<Unlisten> {
@@ -213,3 +219,66 @@ export const onIlhaNav = (cb: (nav: { task: TaskId | null; area: string | null }
 
 /** Configurações pediram para devolver a ilha à posição padrão. */
 export const onIlhaReposicionar = (cb: () => void): Promise<Unlisten> => on(EVENTS.ilhaReposicionar, () => cb());
+/** Moldura da ilha dentro da superfície de camada do Wayland (px CSS); ver `camada.rs`. */
+export interface IlhaQuadro {
+  x: number;
+  y: number;
+  largura: number;
+  altura: number;
+}
+/** Só chega quando a ilha é superfície do gtk-layer-shell: a janela cobre o monitor e a moldura anda pelo CSS. */
+export const onIlhaQuadro = (cb: (q: IlhaQuadro) => void): Promise<Unlisten> => on<IlhaQuadro>(EVENTS.ilhaQuadro, cb);
+/**
+ * Ponteiro entrou (`true`) ou saiu (`false`) da ilha. Só chega na superfície do
+ * gtk-layer-shell, onde o `mouseleave` da página não dispara.
+ */
+export const onIlhaPonteiro = (cb: (dentro: boolean) => void): Promise<Unlisten> => on<boolean>(EVENTS.ilhaPonteiro, cb);
+
+// ------------------------------------------------- opções da conversa (janela flutuante)
+
+/** Ação da sessão pedida pela janela flutuante à principal (src-tauri/src/commands/opcoes.rs). */
+export type OpcoesAcao = "sessao" | "mapa" | "servidores" | "configuracoes";
+
+/** A janela flutuante deve mostrar outra conversa. */
+export const onOpcoesTarefa = (cb: (task: TaskId) => void): Promise<Unlisten> =>
+  on<{ task: TaskId }>(EVENTS.opcoesTarefa, (p) => cb(p.task));
+
+/** A janela flutuante pediu à principal uma ação da sessão. */
+export const onOpcoesAcao = (cb: (p: { task: TaskId; acao: OpcoesAcao }) => void): Promise<Unlisten> =>
+  on(EVENTS.opcoesAcao, cb);
+
+/**
+ * Mudança nas opções de uma conversa (acesso, modelo, esforço…) ou no
+ * auto-work de um projeto. O core não emite nada nesses casos, então a janela
+ * que gravou avisa as outras; quem recebe relê.
+ */
+export interface SessaoOpcoes {
+  task: TaskId | null;
+  project: string | null;
+}
+
+function rotuloDaJanela(): string {
+  try {
+    return getCurrentWindow().label;
+  } catch {
+    return "main";
+  }
+}
+
+/** Avisa as outras janelas (a principal e a flutuante) que as opções mudaram. */
+export function emitSessaoOpcoes(p: SessaoOpcoes): void {
+  void emit(EVENTS.sessaoOpcoes, { ...p, origem: rotuloDaJanela() }).catch(() => undefined);
+}
+
+/** Mudanças feitas em outra janela (as desta janela não voltam). */
+export const onSessaoOpcoes = (cb: (p: SessaoOpcoes) => void): Promise<Unlisten> => {
+  const eu = rotuloDaJanela();
+  return on<SessaoOpcoes & { origem?: string }>(EVENTS.sessaoOpcoes, (p) => {
+    if (p.origem !== eu) cb({ task: p.task, project: p.project });
+  });
+};
+
+/** Segue a conversa ativa da principal na janela flutuante (só ela ouve). */
+export function emitOpcoesTarefa(task: TaskId): void {
+  void emit(EVENTS.opcoesTarefa, { task }).catch(() => undefined);
+}

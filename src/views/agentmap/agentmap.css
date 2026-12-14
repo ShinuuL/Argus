@@ -163,3 +163,11 @@
 }
 .am-ramo:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
 .am-ramo.atual { border-color: var(--accent); cursor: default; }
+
+/* Mapa compacto no topo da aba Agentes do painel direito: recolhe pelo título. */
+.ap-mapa .ap-head { align-items: center; }
+.ap-mapa-t { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 4px; padding: 2px 0; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.ap-mapa-t > svg { flex: none; margin-top: 2px; color: var(--text-2); }
+.ap-mapa-t:hover h3 { color: var(--accent-text); }
+.ap-mapa-t:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
+.ap-mapa-corpo { min-height: 0; display: flex; flex-direction: column; gap: 6px; }

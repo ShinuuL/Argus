@@ -329,8 +329,11 @@ body {
   box-sizing: border-box;
   padding: var(--space-3);
   overflow-y: auto;
-  scrollbar-width: thin;
+  /* Rola pela roda e pelo toque, sem barra: na ilha a barra do WebView2
+     aparecia por cima dos cartões e quebrava a borda arredondada. */
+  scrollbar-width: none;
 }
+.ilha-corpo::-webkit-scrollbar { display: none; }
 
 .ilha-topo {
   display: flex;

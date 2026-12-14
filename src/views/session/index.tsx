@@ -22,10 +22,9 @@ import {
   taskAcpAnswer,
   taskAnswerAsk,
   totalTokens,
+  emitOpcoesTarefa,
   type Path,
   type AccessMode,
-  type Effort,
-  type Limits,
   type IsolationReport,
   type Pricing,
   type Task,
@@ -64,7 +63,29 @@ import {
   type SubagentNode,
 } from "./events";
 import { ServerStoppedNotice } from "./ServerStoppedNotice";
-import { ACCESS_LABEL, AgentModelPill, BypassBadge, ComposerOptions, hasGaps, IsolationHold, useWorkModeInfo, WORK_MODE_LABEL } from "./pills";
+import {
+  ACCESS_LABEL,
+  AgentModelPill,
+  BypassBadge,
+  ComposerOptions,
+  hasGaps,
+  IsolationHold,
+  useWorkModeInfo,
+  WORK_MODE_LABEL,
+  type AgentModelPillProps,
+  type OpcoesPedido,
+} from "./pills";
+import {
+  ACESSO_CHAT_GERAL,
+  agentePropsDaTarefa,
+  avisarOpcoes,
+  CamposAgente,
+  confirmarAcesso,
+  trocarAcesso,
+  trocarModelo,
+  trocarProvedor,
+  useAjustesAgente,
+} from "./opcoes";
 import { ContextMeter } from "./ContextMeter";
 import { UsagePill } from "@/views/chat/UsagePill";
 import { UsageRing } from "@/views/chat/UsageRing";
@@ -78,16 +99,6 @@ import { EditorChips } from "./EditorChips";
 import { withEditorContext } from "@/views/workbench/editorContext";
 import { AgentState, agentStateLabel, agentStateOf, lastTurnDenied, STALL_MS, StalledPill, useQuietMs } from "./AgentState";
 import "./session.css";
-
-const BUDGETS = [0.5, 1, 2, 5, 10];
-
-const EFFORTS: { value: Effort; label: string }[] = [
-  { value: "low", label: "Esforço baixo" },
-  { value: "medium", label: "Esforço médio" },
-  { value: "high", label: "Esforço alto" },
-  { value: "xhigh", label: "Esforço muito alto" },
-  { value: "max", label: "Esforço máximo" },
-];
 
 export interface ChatTabProps {
   /** Aba do workbench que hospeda a conversa. */
@@ -452,83 +463,13 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   const [modeChoice, setModeChoice] = useState<WorkMode | null>(null);
   /** Acesso escolhido para a conversa nova (vale já no primeiro turno). */
   const [accessChoice, setAccessChoice] = useState<AccessMode>("normal");
-  /** Esforço da conversa ("" = padrão da CLI); na conversa nova, aplicado ao criar. */
-  const [effort, setEffort] = useState<Effort | "">("");
-  useEffect(() => {
-    if (taskId == null) return;
-    let alive = true;
-    api.taskEffort(taskId).then(
-      (e) => alive && setEffort(e ?? ""),
-      () => undefined,
-    );
-    return () => {
-      alive = false;
-    };
-  }, [taskId]);
-  /** "Resumir a resposta": resposta final curta e didática, por conversa. */
-  const [brief, setBrief] = useState(false);
-  useEffect(() => {
-    setBrief(false);
-    if (taskId == null) return;
-    let alive = true;
-    api.taskBrief(taskId).then(
-      (b) => alive && setBrief(b),
-      () => undefined,
-    );
-    return () => {
-      alive = false;
-    };
-  }, [taskId]);
-  const changeBrief = async (on: boolean) => {
-    if (taskId == null) return;
-    setBrief(on);
-    try {
-      await api.taskSetBrief(taskId, on);
-      setError(null);
-    } catch (err) {
-      setBrief(!on);
-      setError(errorMessage(err));
-    }
-  };
-  /** Teto de custo por turno e modelo reserva (só na conversa já criada). */
-  const [limits, setLimits] = useState<Limits>({ max_budget_usd: null, fallback_model: null });
-  useEffect(() => {
-    setLimits({ max_budget_usd: null, fallback_model: null });
-    if (taskId == null) return;
-    let alive = true;
-    api.taskLimits(taskId).then(
-      (l) => alive && setLimits(l),
-      () => undefined,
-    );
-    return () => {
-      alive = false;
-    };
-  }, [taskId]);
-  const changeLimits = async (next: Limits) => {
-    if (taskId == null) return;
-    setLimits(next);
-    try {
-      await api.taskSetLimits(taskId, next);
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  };
-  const changeEffort = async (v: string) => {
-    const e = (v || "") as Effort | "";
-    setEffort(e);
-    if (taskId == null) return;
-    try {
-      await api.taskSetEffort(taskId, e || null);
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  };
   /** Pedido segurado por um aviso, antes de ser enviado. */
   const [hold, setHold] = useState<{ kind: "isolation"; prompt: string; report: IsolationReport } | null>(null);
   const [holdBusy, setHoldBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Esforço, teto, reserva e resumo da conversa; na conversa nova, o esforço é aplicado ao criar. */
+  const ajustes = useAjustesAgente(taskId, setError);
+  const { effort, brief, changeBrief } = ajustes;
   /** Aviso de sucesso (ex.: pasta de volta a um ponto de retorno). */
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -632,6 +573,11 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     useApp.getState().setAttention(taskId, task?.access === "plan" ? null : lastTurnDenied(events));
   }, [taskId, loaded, events, task?.access]);
 
+  // A janela flutuante das opções acompanha a conversa à vista (sem ela aberta, ninguém ouve).
+  useEffect(() => {
+    if (active && taskId != null) emitOpcoesTarefa(taskId);
+  }, [active, taskId]);
+
   // A conversa à vista deixa de estar "não lida".
   useEffect(() => {
     if (active && taskId != null && unread) useApp.getState().markSeen(taskId);
@@ -717,8 +663,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   const changeModel = async (model: string) => {
     if (taskId == null) return setModelChoice(model);
     try {
-      await api.taskSetModel(taskId, model || null);
-      await useApp.getState().refreshTasks();
+      await trocarModelo(taskId, model);
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -728,17 +673,11 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   /** Troca o acesso da conversa. Ligar o Bypass pede confirmação no diálogo do sistema. */
   const changeAccess = async (access: AccessMode) => {
     try {
-      if (access === "bypass") {
-        const ok = await api.systemConfirm(
-          "Ligar o Bypass",
-          "Nesta conversa o agente vai rodar qualquer comando sem pedir aprovação e sem a política de shell do Argus. Ligar o Bypass?",
-          true,
-        );
-        if (!ok) return;
+      if (taskId == null) {
+        if (await confirmarAcesso(access)) setAccessChoice(access);
+        return;
       }
-      if (taskId == null) return setAccessChoice(access);
-      await api.taskSetAccess(taskId, access);
-      await useApp.getState().refreshTasks();
+      await trocarAcesso(taskId, access);
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -751,6 +690,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
     try {
       await api.taskSetAccess(taskId, "normal");
       await useApp.getState().refreshTasks();
+      avisarOpcoes(taskId);
       await send("Execute o plano que você propôs acima.");
     } catch (e) {
       setError(errorMessage(e));
@@ -760,8 +700,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   const changeProvider = async (id: string) => {
     if (taskId == null) return setProvider(id);
     try {
-      await api.taskSetProvider(taskId, id);
-      await useApp.getState().refreshTasks();
+      await trocarProvedor(taskId, id);
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -795,7 +734,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         useWorkbench.getState().openSettings("mcp");
         return;
       case "qualidade":
-        useWorkbench.getState().openPageTab("qualidade");
+        useLayout.getState().setArea("qualidade");
         return;
       case "melhorias":
         useWorkbench.getState().openPageTab("melhorias");
@@ -900,131 +839,80 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   const providerName = (id: string) => providers.find((p) => p.id === id)?.display_name ?? id;
 
   const providerChoices = providers.map((p) => ({ id: p.id, name: p.display_name }));
-  const agentFields = (
-    <>
-      {(task?.provider ?? providerId) === "claude" && (
-        <Select
-          variant="field"
-          ariaLabel="Nível de esforço"
-          title="Nível de esforço do agente (quanto ele pensa antes de agir). Vale a partir do próximo turno."
-          icon={<Icon name="brain" size={12} />}
-          placeholder="Esforço padrão"
-          value={effort}
-          disabled={closed}
-          options={[
-            { value: "", label: "Esforço padrão" },
-            ...EFFORTS.map((e) => ({ value: e.value, label: e.label })),
-          ]}
-          onChange={(v) => void changeEffort(v)}
-        />
-      )}
-      {task?.provider === "claude" && (
-        <>
-          <Select
-            variant="field"
-            ariaLabel="Teto de custo por turno"
-            title="Teto de custo de cada turno (equivalente em API). Ao passar, a CLI encerra o turno. Vale a partir do próximo turno."
-            icon={<Icon name="shield" size={12} />}
-            placeholder="Sem teto"
-            value={limits.max_budget_usd == null ? "" : String(limits.max_budget_usd)}
-            disabled={closed}
-            options={[{ value: "", label: "Sem teto" }, ...BUDGETS.map((b) => ({ value: String(b), label: `Teto ${formatUsdPt(b)}/turno` }))]}
-            onChange={(v) => void changeLimits({ ...limits, max_budget_usd: v ? Number(v) : null })}
-          />
-          <Select
-            variant="field"
-            ariaLabel="Modelo reserva"
-            title="Modelo usado quando o principal estiver sobrecarregado ou indisponível. Vale a partir do próximo turno."
-            icon={<Icon name="refresh" size={12} />}
-            placeholder="Sem reserva"
-            value={limits.fallback_model ?? ""}
-            disabled={closed}
-            options={[
-              { value: "", label: "Sem reserva" },
-              { value: "sonnet", label: "Reserva: Sonnet" },
-              { value: "haiku", label: "Reserva: Haiku" },
-              { value: "opus", label: "Reserva: Opus" },
-            ]}
-            onChange={(v) => void changeLimits({ ...limits, fallback_model: v || null })}
-          />
-        </>
-      )}
-    </>
+  const agentFields = <CamposAgente ajustes={ajustes} comTarefa={task?.provider === "claude"} disabled={closed} />;
+
+  /** Agente e modelo: os mesmos na pílula da barra e na seção "Projeto e modelo" das opções. */
+  const agentProps: AgentModelPillProps | null =
+    taskId == null
+      ? {
+          providers: providerChoices.length ? providerChoices : [{ id: providerId, name: providerName(providerId) }],
+          provider: providerId,
+          onProvider: (v) => void changeProvider(v),
+          providerHint: "Agente que vai atender (a CLI oficial, com o seu login).",
+          model: newModel,
+          onModel: (v) => void changeModel(v),
+          modelHint:
+            providerId === "claude"
+              ? "Custo: a 1ª mensagem de cada conversa grava o contexto no cache (cerca de 35 mil tokens, US$ 0,04 no Haiku); as seguintes leem esse cache, bem mais barato. Para perguntas avulsas, continue numa conversa aberta."
+              : undefined,
+        }
+      : task
+        ? agentePropsDaTarefa(
+            task,
+            providerChoices.length ? providerChoices : [{ id: task.provider, name: providerName(task.provider) }],
+            { busy, closed, onError: setError },
+          )
+        : null;
+
+  const projectSelect = (
+    <Select
+      variant="pill"
+      ariaLabel="Projeto"
+      title="Projeto em que a conversa vai acontecer"
+      icon={<Icon name="folder" size={12} />}
+      placeholder="Nenhum projeto"
+      value={newProject ?? ""}
+      options={[
+        ...(chatDir ? [{ value: chatDir, label: "Chat geral (sem projeto)" }] : []),
+        ...projects.map((p) => ({ value: p.path, label: p.name })),
+      ]}
+      onChange={(v) => useWorkbench.getState().setChatProject(tabId, v || null)}
+    />
   );
-  const agentChanged = (effort ? 1 : 0) + (limits.max_budget_usd != null ? 1 : 0) + (limits.fallback_model ? 1 : 0);
-  const agentSummary = [effort && `esforço ${effort}`, limits.max_budget_usd != null && `teto US$ ${limits.max_budget_usd}`, limits.fallback_model && `reserva ${limits.fallback_model}`].filter(Boolean).join(", ");
+
+  /** Ações pedidas pelo painel de opções (no menu desta aba). */
+  const onPedido = (p: OpcoesPedido) => {
+    switch (p) {
+      case "ramificar":
+        if (task) void forkTask(task).catch((err) => setError(errorMessage(err)));
+        return;
+      case "mapa":
+        useLayout.getState().openRight("agents");
+        return;
+      case "servidores":
+        if (taskId != null) useLayout.getState().openServersPanel({ kind: "Session", id: taskId });
+        return;
+      case "configuracoes":
+        useWorkbench.getState().openPage("settings");
+        return;
+    }
+  };
 
   // Sub-barra da pílula: projeto à esquerda, agente/modo/uso à direita.
   const pills = (
     <>
-      {taskId == null && (
-        <Select
-          variant="pill"
-          ariaLabel="Projeto"
-          title="Projeto em que a conversa vai acontecer"
-          icon={<Icon name="folder" size={12} />}
-          placeholder="Nenhum projeto"
-          value={newProject ?? ""}
-          options={[
-            ...(chatDir ? [{ value: chatDir, label: "Chat geral (sem projeto)" }] : []),
-            ...projects.map((p) => ({ value: p.path, label: p.name })),
-          ]}
-          onChange={(v) => useWorkbench.getState().setChatProject(tabId, v || null)}
-        />
-      )}
+      {taskId == null && projectSelect}
       <span className="chat-pills-gap" />
-      {taskId == null ? (
-        <AgentModelPill
-          providers={providerChoices.length ? providerChoices : [{ id: providerId, name: providerName(providerId) }]}
-          provider={providerId}
-          onProvider={(v) => void changeProvider(v)}
-          providerHint="Agente que vai atender (a CLI oficial, com o seu login)."
-          model={newModel}
-          onModel={(v) => void changeModel(v)}
-          modelHint={
-            providerId === "claude"
-              ? "Custo: a 1ª mensagem de cada conversa grava o contexto no cache (cerca de 35 mil tokens, US$ 0,04 no Haiku); as seguintes leem esse cache, bem mais barato. Para perguntas avulsas, continue numa conversa aberta."
-              : undefined
-          }
-        />
-      ) : (
-        task && (
-          <AgentModelPill
-            providers={providerChoices.length ? providerChoices : [{ id: task.provider, name: providerName(task.provider) }]}
-            provider={task.provider}
-            onProvider={(v) => void changeProvider(v)}
-            providerDisabled={busy || closed}
-            providerHint={
-              busy
-                ? "Aguarde o turno terminar para trocar de agente."
-                : closed
-                  ? "Esta tarefa foi encerrada."
-                  : "Ao trocar, a tarefa e a pasta continuam as mesmas: o outro agente abre uma sessão nova e recebe um resumo da conversa até aqui."
-            }
-            model={task.model ?? ""}
-            onModel={(v) => void changeModel(v)}
-            disabled={closed}
-            modelHint={
-              busy
-                ? "Vale a partir do próximo turno (o turno em andamento segue com o modelo com que começou)."
-                : "Vale a partir do próximo turno desta conversa."
-            }
-            warning={
-              task.provider === "claude" && (task.turns > 0 || task.session_id)
-                ? "Trocar o modelo reprocessa a conversa inteira no próximo turno (fica mais caro)."
-                : null
-            }
-          />
-        )
-      )}
+      {agentProps && <AgentModelPill {...agentProps} />}
       <ComposerOptions
         brief={taskId == null ? undefined : brief}
         onBrief={taskId == null || closed ? undefined : (on) => void changeBrief(on)}
         extra={(task?.provider ?? providerId) === "claude" ? agentFields : undefined}
-        extraChanged={agentChanged}
-        extraSummary={agentSummary}
+        extraChanged={ajustes.changed}
+        extraSummary={ajustes.summary}
         project={project}
         taskId={taskId}
+        task={task ?? null}
         mode={task ? task.mode : newMode}
         defaultMode={modeInfo?.effective ?? "Isolated"}
         modeEditable={taskId == null && !!newProject && isGit}
@@ -1032,7 +920,11 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         onMode={setModeChoice}
         access={isChatGeral ? "plan" : (task?.access ?? accessChoice)}
         onAccess={closed ? undefined : (a) => void changeAccess(a)}
-        accessLocked={isChatGeral ? "Chat geral: acesso fixo. O agente lê qualquer arquivo do computador e usa a web; no Claude, também grava na pasta pessoal, abre arquivos e para processos e serviços do usuário. Sem sudo." : undefined}
+        accessLocked={isChatGeral ? ACESSO_CHAT_GERAL : undefined}
+        projectPicker={taskId == null ? projectSelect : undefined}
+        agent={agentProps ?? undefined}
+        onPedido={onPedido}
+        onError={setError}
       />
     </>
   );

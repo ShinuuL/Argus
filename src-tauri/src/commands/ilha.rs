@@ -8,7 +8,7 @@
 //! A ilha não rouba foco: nasce sem foco e nunca chama `set_focus`. Para abrir
 //! uma conversa ou uma tela, ela pede ao Rust, que traz a janela principal à
 //! frente e avisa o frontend dela pelo evento `ilha-nav`.
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 use argus_core::agents::orchestrator::TaskId;
@@ -17,9 +17,62 @@ use argus_core::agents::orchestrator::TaskId;
 pub const ILHA_NAV: &str = "ilha-nav";
 /// Pede à ilha que volte para a posição padrão (Configurações › Aparência).
 pub const ILHA_REPOSICIONAR: &str = "ilha-reposicionar";
+/// Na superfície de camada: onde fica a moldura da ilha dentro dela (px CSS).
+pub const ILHA_QUADRO: &str = "ilha-quadro";
+/// Ponteiro entrou (`true`) ou saiu (`false`) da ilha, na superfície de camada.
+pub const ILHA_PONTEIRO: &str = "ilha-ponteiro";
+
+#[cfg(target_os = "linux")]
+#[path = "camada.rs"]
+mod camada;
+
+/// A ilha virou superfície do gtk-layer-shell (ver `camada.rs`). Aí a janela
+/// cobre o monitor e fica parada: posição e tamanho pedidos pelo frontend
+/// viram o `Quadro`, desenhado pelo CSS, e não mexem na janela.
+static CAMADA: AtomicBool = AtomicBool::new(false);
+
+fn em_camada() -> bool {
+    CAMADA.load(Ordering::Relaxed)
+}
+
+/// A biblioteca do gtk-layer-shell está instalada: o `main` pode deixar o app
+/// no Wayland nativo em vez de subir pelo XWayland.
+#[cfg(target_os = "linux")]
+pub(crate) fn camada_disponivel() -> bool {
+    camada::api().is_some()
+}
+
+/// Janela "virtual" da ilha na superfície de camada: posição e tamanho em px
+/// físicos (o que o frontend pediu) e o deslocamento da moldura dentro da
+/// superfície, em px lógicos.
+#[derive(Clone, Copy, Debug)]
+struct Quadro {
+    x: i32,
+    y: i32,
+    largura: u32,
+    altura: u32,
+    dx: f64,
+    dy: f64,
+}
+
+static QUADRO: std::sync::Mutex<Option<Quadro>> = std::sync::Mutex::new(None);
+
+#[derive(Clone, Serialize)]
+struct QuadroCss {
+    x: f64,
+    y: f64,
+    largura: f64,
+    altura: f64,
+}
+
+/// Deslocamento da moldura dentro da janela (zero fora da camada).
+fn deslocamento() -> (f64, f64) {
+    QUADRO.lock().ok().and_then(|q| *q).map(|q| (q.dx, q.dy)).unwrap_or((0.0, 0.0))
+}
 
 const MAIN: &str = "main";
 const ILHA: &str = "ilha";
+const OPCOES: &str = "opcoes";
 const MARGEM_LOGICA: f64 = 12.0;
 const LARGURA_COMPACTA: f64 = 520.0;
 const ALTURA_COMPACTA: f64 = 58.0;
@@ -45,6 +98,7 @@ pub struct IlhaMonitor {
 pub struct IlhaFocus {
     pub main: bool,
     pub ilha: bool,
+    pub opcoes: bool,
 }
 
 fn monitor_of(app: &AppHandle) -> Option<tauri::Monitor> {
@@ -99,10 +153,17 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .position(x, y)
         .build()?;
-    marcar_utilitaria(&janela);
+    let camada = preparar_camada(&janela);
+    if !camada {
+        marcar_utilitaria(&janela);
+    }
     sem_aceleracao(&janela);
     janela.show()?;
-    let _ = janela.set_ignore_cursor_events(false);
+    // Na camada não: no GTK isso zera o recorte de entrada, e a superfície do
+    // tamanho do monitor seguraria todo clique até a ilha dizer onde está.
+    if !camada {
+        let _ = janela.set_ignore_cursor_events(false);
+    }
 
     // Sem isto, fechar a janela principal deixaria a ilha viva e o app aberto.
     if let Some(main) = app.get_webview_window(MAIN) {
@@ -117,16 +178,32 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// No KDE, `skip_taskbar` tira a ilha da barra de tarefas, mas o Alt+Tab lista
-/// toda janela comum. Como utilitária (`_NET_WM_WINDOW_TYPE_UTILITY`) ela sai
-/// do Alt+Tab e do pager. O tipo só vale se for definido antes do mapeamento.
+/// toda janela comum. Como dock (`_NET_WM_WINDOW_TYPE_DOCK`, o mesmo do coucou)
+/// ela sai do Alt+Tab e do pager, fica acima das janelas comuns e o KWin não
+/// aplica o encaixe lateral; a ilha não tem campo de texto, então não perde
+/// nada por não receber foco de teclado. `ARGUS_ILHA_UTILITY=1` volta ao tipo
+/// utilitário de antes. O tipo só vale se for definido antes do mapeamento.
+///
+/// O GTK refaz a região de entrada ao mapear a janela: sem reaplicar o recorte
+/// guardado em `AREA` a cada `map`, a moldura inteira voltava a segurar o
+/// clique depois de esconder e mostrar a ilha.
 #[cfg(target_os = "linux")]
 fn marcar_utilitaria(janela: &tauri::WebviewWindow) {
-    use gtk::prelude::GtkWindowExt;
+    use gtk::prelude::{GtkWindowExt, WidgetExt, WidgetExtManual};
     match janela.gtk_window() {
         Ok(w) => {
-            w.set_type_hint(gtk::gdk::WindowTypeHint::Utility);
+            let utilitaria = std::env::var("ARGUS_ILHA_UTILITY").is_ok_and(|v| v == "1");
+            w.set_type_hint(if utilitaria { gtk::gdk::WindowTypeHint::Utility } else { gtk::gdk::WindowTypeHint::Dock });
+            w.set_accept_focus(false);
+            w.set_keep_above(true);
             w.set_skip_taskbar_hint(true);
             w.set_skip_pager_hint(true);
+            w.connect_map_event(|w, _| {
+                if let Some(gdk) = w.window() {
+                    aplicar_recorte(&gdk);
+                }
+                gtk::glib::Propagation::Proceed
+            });
         }
         Err(e) => eprintln!("ilha: janela GTK indisponível: {e}"),
     }
@@ -134,6 +211,212 @@ fn marcar_utilitaria(janela: &tauri::WebviewWindow) {
 
 #[cfg(not(target_os = "linux"))]
 fn marcar_utilitaria(_janela: &tauri::WebviewWindow) {}
+
+/// Tenta fazer da ilha uma superfície de camada (Wayland nativo com
+/// gtk-layer-shell). `ARGUS_ILHA_X11=1` desliga; sem biblioteca, sem suporte
+/// no compositor ou no XWayland, devolve `false` e a ilha segue janela comum.
+#[cfg(target_os = "linux")]
+fn preparar_camada(janela: &tauri::WebviewWindow) -> bool {
+    use gtk::prelude::{WidgetExt, WidgetExtManual};
+    if !crate::WAYLAND_NATIVO.load(Ordering::Relaxed) || std::env::var_os("ARGUS_ILHA_X11").is_some() {
+        return false;
+    }
+    let Ok(w) = janela.gtk_window() else { return false };
+    if !camada::preparar(&w) {
+        eprintln!("ilha: gtk-layer-shell indisponível; a ilha fica como janela comum");
+        return false;
+    }
+    CAMADA.store(true, Ordering::Relaxed);
+    eprintln!("ilha: superfície de camada (gtk-layer-shell), realizada={}", w.is_realized());
+    // No Wayland a página não recebe o `mouseleave` quando o ponteiro sai da
+    // região de entrada, e a posição global do ponteiro não existe: a ilha
+    // aberta só recolhia com clique dentro e depois fora. A entrada e a saída
+    // da superfície chegam ao GTK pelo compositor; repassa para a página.
+    // `Inferior` é o ponteiro passando para uma subjanela nossa, não saída.
+    for dentro in [true, false] {
+        let j = janela.clone();
+        let avisar = move |e: &gtk::gdk::EventCrossing| {
+            if e.detail() != gtk::gdk::NotifyType::Inferior {
+                let _ = j.emit_to(ILHA, ILHA_PONTEIRO, dentro);
+            }
+            gtk::glib::Propagation::Proceed
+        };
+        if dentro {
+            w.connect_enter_notify_event(move |_, e| avisar(e));
+        } else {
+            w.connect_leave_notify_event(move |_, e| avisar(e));
+        }
+    }
+    // O WebKitGTK numa superfície de camada recém-mapeada não pinta o primeiro
+    // quadro (visto no coucou); esconder e mostrar uma vez, logo depois do
+    // primeiro `map`, resolve. O GTK refaz a região de entrada a cada `map`.
+    let remapeou = std::cell::Cell::new(false);
+    w.connect_map_event(move |w, _| {
+        if let Some(gdk) = w.window() {
+            aplicar_recorte(&gdk);
+        }
+        if !remapeou.replace(true) {
+            let w = w.clone();
+            gtk::glib::idle_add_local_once(move || {
+                w.hide();
+                w.show_all();
+                if let Some(gdk) = w.window() {
+                    aplicar_recorte(&gdk);
+                }
+            });
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    true
+}
+
+#[cfg(not(target_os = "linux"))]
+fn preparar_camada(_janela: &tauri::WebviewWindow) -> bool {
+    false
+}
+
+/// Aplica o recorte de entrada guardado (`AREA` + deslocamento da moldura).
+/// Na camada, sem recorte conhecido, nada recebe o mouse: a superfície cobre
+/// o monitor inteiro.
+#[cfg(target_os = "linux")]
+fn aplicar_recorte(gdk: &gtk::gdk::Window) {
+    let area = AREA.lock().ok().and_then(|a| *a);
+    let (dx, dy) = deslocamento();
+    let regiao = match area {
+        Some([x, y, largura, altura]) => gtk::cairo::Region::create_rectangle(&retangulo(x + dx, y + dy, largura, altura)),
+        None if em_camada() => gtk::cairo::Region::create(),
+        None => return,
+    };
+    gdk.input_shape_combine_region(&regiao, 0, 0);
+}
+
+/// Roda `f` na thread do GTK: na hora, se já está nela (comando síncrono do
+/// Tauri), ou pela fila da janela.
+#[cfg(target_os = "linux")]
+fn no_gtk(janela: &tauri::WebviewWindow, f: impl FnOnce() + Send + 'static) {
+    if gtk::is_initialized_main_thread() {
+        f();
+    } else {
+        let _ = janela.run_on_main_thread(f);
+    }
+}
+
+/// Leva a moldura da ilha para (x, y) em px físicos, na superfície de camada:
+/// prende a superfície no monitor desse ponto, move por margem, ajusta o
+/// tamanho da superfície ao da moldura e guarda o `Quadro`.
+#[cfg(target_os = "linux")]
+fn posicionar_camada(app: &AppHandle, ilha: &tauri::WebviewWindow, x: i32, y: i32, largura: u32, altura: u32) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let j = ilha.clone();
+    no_gtk(ilha, move || {
+        use gtk::prelude::{MonitorExt, WidgetExt};
+        let r = (|| {
+            let w = j.gtk_window().ok()?;
+            let display = WidgetExt::display(&w);
+            let lista: Vec<gtk::gdk::Monitor> = (0..display.n_monitors()).filter_map(|i| display.monitor(i)).collect();
+            let (cx, cy) = (x as f64 + largura as f64 / 2.0, y as f64 + altura as f64 / 2.0);
+            let m = lista
+                .iter()
+                .find(|m| {
+                    let g = m.geometry();
+                    let s = m.scale_factor().max(1) as f64;
+                    cx >= g.x() as f64 * s && cx < (g.x() + g.width()) as f64 * s && cy >= g.y() as f64 * s && cy < (g.y() + g.height()) as f64 * s
+                })
+                .or(lista.first())?
+                .clone();
+            let g = m.geometry();
+            let s = m.scale_factor().max(1) as f64;
+            let novo = MONITOR_PRESO.with(|c| {
+                let chave = (g.x(), g.y());
+                c.replace(Some(chave)) != Some(chave)
+            });
+            if novo {
+                camada::prender_no_monitor(&w, &m);
+            }
+            let (lx, ly) = (x as f64 / s - g.x() as f64, y as f64 / s - g.y() as f64);
+            camada::posicionar(&w, lx.round() as i32, ly.round() as i32);
+            let (lw, lh) = ((largura as f64 / s).round() as i32, (altura as f64 / s).round() as i32);
+            w.set_size_request(lw, lh);
+            gtk::prelude::GtkWindowExt::resize(&w, lw, lh);
+            Some((lx, ly, s))
+        })();
+        let _ = tx.send(r);
+    });
+    let (dx, dy, s) = rx
+        .recv_timeout(std::time::Duration::from_millis(500))
+        .ok()
+        .flatten()
+        .ok_or_else(|| "Monitor da ilha indisponível.".to_string())?;
+    if std::env::var_os("ARGUS_ILHA_LOG").is_some() {
+        eprintln!("ilha: quadro x={x} y={y} {largura}x{altura} -> deslocamento ({dx:.0}, {dy:.0}) escala {s}");
+    }
+    // A superfície já está no lugar (margens): dentro dela a moldura começa em
+    // (0, 0), sem deslocamento no CSS nem no recorte de entrada.
+    *QUADRO.lock().map_err(|e| e.to_string())? = Some(Quadro { x, y, largura, altura, dx: 0.0, dy: 0.0 });
+    app.emit_to(ILHA, ILHA_QUADRO, QuadroCss { x: 0.0, y: 0.0, largura: largura as f64 / s, altura: altura as f64 / s })
+        .map_err(|e| e.to_string())?;
+    recortar_entrada(ilha);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn posicionar_camada(_app: &AppHandle, _ilha: &tauri::WebviewWindow, _x: i32, _y: i32, _largura: u32, _altura: u32) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// Origem lógica do monitor em que a superfície está presa (thread do GTK).
+    static MONITOR_PRESO: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Ponteiro sobre a ilha, na camada. No Wayland não há posição global do
+/// ponteiro; o GDK sabe se ele está sobre uma superfície nossa (entrada e
+/// saída do `wl_pointer`) e onde, relativo a ela.
+#[cfg(target_os = "linux")]
+fn cursor_na_camada(ilha: &tauri::WebviewWindow) -> Result<bool, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let j = ilha.clone();
+    no_gtk(ilha, move || {
+        use gtk::prelude::{DeviceExt, SeatExt, WidgetExt};
+        let r = (|| {
+            let w = j.gtk_window().ok()?;
+            let nossa = w.window()?;
+            let ponteiro = gtk::gdk::Display::default()?.default_seat()?.pointer()?;
+            let log = std::env::var_os("ARGUS_ILHA_LOG").is_some();
+            let (sob, _, _) = ponteiro.window_at_position();
+            // Logo depois de a região de entrada mudar, o compositor solta o
+            // foco do ponteiro por um instante e não há janela embaixo, mesmo
+            // com o mouse sobre a ilha. Isso não é "fora": é "não sei". A ilha
+            // ignora o erro e recolhe pelo `mouseleave`, que na camada é
+            // confiável porque a janela não muda de tamanho.
+            let Some(sob) = sob else {
+                if log { eprintln!("ilha: ponteiro sem janela embaixo"); }
+                return None;
+            };
+            if sob.toplevel() != nossa.toplevel() {
+                if log { eprintln!("ilha: ponteiro sobre outra janela"); }
+                return Some(false);
+            }
+            let (_, px, py, _) = nossa.device_position(&ponteiro);
+            if log { eprintln!("ilha: ponteiro em ({px}, {py}), área {:?}", AREA.lock().ok().and_then(|a| *a)); }
+            let Some([x, y, largura, altura]) = AREA.lock().ok().and_then(|a| *a) else { return Some(false) };
+            let (dx, dy) = deslocamento();
+            let (px, py) = (px as f64, py as f64);
+            Some(px >= x + dx && px < x + dx + largura && py >= y + dy && py < y + dy + altura)
+        })();
+        let _ = tx.send(r);
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(500))
+        .ok()
+        .flatten()
+        .ok_or_else(|| "Ponteiro indisponível.".to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cursor_na_camada(_ilha: &tauri::WebviewWindow) -> Result<bool, String> {
+    Err("Sem camada fora do Linux.".into())
+}
 
 /// Pinta a ilha por software, numa camada só. Com a composição acelerada do
 /// WebKitGTK na janela transparente, a camada do fundo e da borda deixava de
@@ -216,6 +499,10 @@ pub fn ilha_geometria(app: AppHandle) -> Result<IlhaGeometria, String> {
     let Some(ilha) = app.get_webview_window(ILHA) else {
         return Err("A ilha não está aberta.".into());
     };
+    if em_camada() {
+        let q = QUADRO.lock().map_err(|e| e.to_string())?.ok_or_else(|| "A ilha ainda não foi posicionada.".to_string())?;
+        return Ok(IlhaGeometria { x: q.x, y: q.y, largura: q.largura, altura: q.altura });
+    }
     let pos = ilha.outer_position().map_err(|e| e.to_string())?;
     let tam = ilha.inner_size().map_err(|e| e.to_string())?;
     Ok(IlhaGeometria { x: pos.x, y: pos.y, largura: tam.width, altura: tam.height })
@@ -229,6 +516,9 @@ pub fn ilha_cursor_dentro(app: AppHandle) -> Result<bool, String> {
     let Some(ilha) = app.get_webview_window(ILHA) else {
         return Err("A ilha não está aberta.".into());
     };
+    if em_camada() {
+        return cursor_na_camada(&ilha);
+    }
     // No Wayland nativo as posições voltam zeradas ou erradas; com erro, a ilha
     // fica só com o `mouseleave` e não recolhe com o mouse em cima.
     if crate::WAYLAND_NATIVO.load(std::sync::atomic::Ordering::Relaxed) {
@@ -270,30 +560,38 @@ pub fn ilha_area_clicavel(app: AppHandle, x: f64, y: f64, largura: f64, altura: 
         return Ok(false);
     }
     *AREA.lock().map_err(|e| e.to_string())? = Some([x, y, largura, altura]);
-    recortar_entrada(&ilha, x, y, largura, altura);
+    if std::env::var_os("ARGUS_ILHA_LOG").is_some() {
+        eprintln!("ilha: área clicável ({x:.0}, {y:.0}) {largura:.0}x{altura:.0}, deslocamento {:?}", deslocamento());
+    }
+    recortar_entrada(&ilha);
+    // Na camada a janela cobre o monitor e não muda de tamanho: sem invalidar
+    // a janela GTK, a área que a ilha ganha ao abrir ficava sem fundo nem borda.
+    if em_camada() {
+        repintar_durante(&ilha, 700);
+    }
     Ok(true)
 }
 
 #[cfg(target_os = "linux")]
-fn recortar_entrada(janela: &tauri::WebviewWindow, x: f64, y: f64, largura: f64, altura: f64) {
+fn recortar_entrada(janela: &tauri::WebviewWindow) {
     let j = janela.clone();
-    let _ = janela.run_on_main_thread(move || {
+    no_gtk(janela, move || {
         use gtk::prelude::WidgetExt;
         let Ok(w) = j.gtk_window() else { return };
-        let Some(gdk) = w.window() else { return };
-        // Coordenadas do GDK são lógicas, como as do CSS.
-        let r = gtk::cairo::RectangleInt::new(
-            x.floor() as i32,
-            y.floor() as i32,
-            largura.ceil().max(1.0) as i32,
-            altura.ceil().max(1.0) as i32,
-        );
-        gdk.input_shape_combine_region(&gtk::cairo::Region::create_rectangle(&r), 0, 0);
+        if let Some(gdk) = w.window() {
+            aplicar_recorte(&gdk);
+        }
     });
 }
 
 #[cfg(not(target_os = "linux"))]
-fn recortar_entrada(_janela: &tauri::WebviewWindow, _x: f64, _y: f64, _largura: f64, _altura: f64) {}
+fn recortar_entrada(_janela: &tauri::WebviewWindow) {}
+
+/// Retângulo do recorte de entrada. Coordenadas do GDK são lógicas, como as do CSS.
+#[cfg(target_os = "linux")]
+fn retangulo(x: f64, y: f64, largura: f64, altura: f64) -> gtk::cairo::RectangleInt {
+    gtk::cairo::RectangleInt::new(x.floor() as i32, y.floor() as i32, largura.ceil().max(1.0) as i32, altura.ceil().max(1.0) as i32)
+}
 
 fn dentro(cx: f64, cy: f64, x: i32, y: i32, largura: u32, altura: u32) -> bool {
     cx >= x as f64 && cy >= y as f64 && cx < x as f64 + largura as f64 && cy < y as f64 + altura as f64
@@ -312,11 +610,11 @@ mod testes {
     }
 }
 
-/// Foco das duas janelas. O som de aviso só toca quando as duas estão sem foco.
+/// Foco das janelas do app. O som de aviso só toca quando nenhuma está com foco.
 #[tauri::command]
 pub fn ilha_focus(app: AppHandle) -> IlhaFocus {
     let foco = |label: &str| app.get_webview_window(label).and_then(|w| w.is_focused().ok()).unwrap_or(false);
-    IlhaFocus { main: foco(MAIN), ilha: foco(ILHA) }
+    IlhaFocus { main: foco(MAIN), ilha: foco(ILHA), opcoes: foco(OPCOES) }
 }
 
 /// Traz o Argus à frente e abre uma conversa (`task`) ou uma área (`area`).
@@ -344,6 +642,10 @@ pub fn ilha_manter_no_topo(app: AppHandle) -> Result<(), String> {
     let Some(ilha) = app.get_webview_window(ILHA) else {
         return Err("A ilha não está aberta.".into());
     };
+    if em_camada() {
+        // A camada overlay já fica acima de tudo.
+        return Ok(());
+    }
     ilha.set_always_on_top(true).map_err(|e| e.to_string())
 }
 
@@ -354,6 +656,9 @@ pub fn ilha_aplicar_geometria(app: AppHandle, x: i32, y: i32, largura: u32, altu
     let Some(ilha) = app.get_webview_window(ILHA) else {
         return Err("A ilha não está aberta.".into());
     };
+    if em_camada() {
+        return posicionar_camada(&app, &ilha, x, y, largura, altura);
+    }
     let geracao = GERACAO.fetch_add(1, Ordering::SeqCst) + 1;
     ilha.set_size(tauri::PhysicalSize::new(largura.max(1), altura.max(1))).map_err(|e| e.to_string())?;
     ilha.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
@@ -392,6 +697,48 @@ fn repintar_gtk(janela: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "linux"))]
 fn repintar_gtk(_janela: &tauri::WebviewWindow) {}
 
+/// Redesenha a janela inteira a cada quadro por `ms`. Na superfície de camada
+/// a ilha encolhendo deixava pedaços da completa pintados (linhas da lista
+/// soltas, sem fundo; print de 12/12/2026): o WebKit invalida só o que muda
+/// e o que ficou transparente não era limpo. Um pedido novo recomeça a conta.
+#[cfg(target_os = "linux")]
+fn repintar_durante(janela: &tauri::WebviewWindow, ms: u64) {
+    static ATE: AtomicU64 = AtomicU64::new(0);
+    static RODANDO: AtomicBool = AtomicBool::new(false);
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    ATE.store(agora + ms, Ordering::SeqCst);
+    if RODANDO.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let j = janela.clone();
+    no_gtk(janela, move || {
+        use gtk::prelude::WidgetExt;
+        let Ok(w) = j.gtk_window() else {
+            RODANDO.store(false, Ordering::SeqCst);
+            return;
+        };
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+            w.queue_draw();
+            let agora = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            if agora < ATE.load(Ordering::SeqCst) {
+                gtk::glib::ControlFlow::Continue
+            } else {
+                RODANDO.store(false, Ordering::SeqCst);
+                gtk::glib::ControlFlow::Break
+            }
+        });
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn repintar_durante(_janela: &tauri::WebviewWindow, _ms: u64) {}
+
 /// Conta as mudanças de geometria pedidas, para a reaplicação atrasada de
 /// `ilha_aplicar_geometria` não desfazer um movimento mais novo.
 static GERACAO: AtomicU64 = AtomicU64::new(0);
@@ -406,5 +753,9 @@ pub fn ilha_mover(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
         return Err("A ilha não está aberta.".into());
     };
     GERACAO.fetch_add(1, Ordering::SeqCst);
+    if em_camada() {
+        let q = QUADRO.lock().map_err(|e| e.to_string())?.ok_or_else(|| "A ilha ainda não foi posicionada.".to_string())?;
+        return posicionar_camada(&app, &ilha, x, y, q.largura, q.altura);
+    }
     ilha.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())
 }

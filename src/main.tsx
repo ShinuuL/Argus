@@ -20,6 +20,9 @@ const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement)
 
 if (rotulo() === "ilha") {
   void import("./ilha/montar").then(({ montarIlha }) => montarIlha(root));
+} else if (rotulo() === "opcoes") {
+  // Janela flutuante "Opções da conversa" (src-tauri/src/commands/opcoes.rs).
+  void import("./opcoes/montar").then(({ montarOpcoes }) => montarOpcoes(root));
 } else {
   void Promise.all([import("./App"), import("./dev/galeria"), import("./styles/index.css"), import("./ui/ui.css")]).then(
     ([{ default: App }, { instalarGaleria }]) => {

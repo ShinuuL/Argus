@@ -180,6 +180,20 @@ applyAccent(useTheme.getState().theme, useTheme.getState().accentColor);
 applyVidro(useTheme.getState().theme, useTheme.getState().vidroColor);
 applyScale(useTheme.getState().uiScale);
 
+/** Reaplica tema/escala a partir do localStorage (outra janela mudou). */
+export function syncThemeFromStorage(): void {
+  const theme = stored();
+  const accentColor = storedAccent();
+  const vidroColor = storedVidro();
+  const uiScale = storedNum("argus.escala", UI_SCALES, 100);
+  const codeFont = storedNum("argus.fonteCodigo", CODE_FONTS, 13);
+  apply(theme);
+  applyAccent(theme, accentColor);
+  applyVidro(theme, vidroColor);
+  applyScale(uiScale);
+  useTheme.setState({ theme, accentColor, vidroColor, uiScale, codeFont });
+}
+
 let probe: HTMLSpanElement | null = null;
 
 /**

@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/api/commands";
-import { onIlhaReposicionar } from "@/api/events";
+import { onIlhaPonteiro, onIlhaReposicionar } from "@/api/events";
 import { errorMessage, formatTokensPt, formatUsdPt, taskStateLabel } from "@/api/util";
 import type { IlhaMonitor, Task } from "@/api/types";
 import { ICON, Icon } from "@/views/player/icons";
@@ -302,6 +302,22 @@ function usePonteiro(o: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Na superfície de camada (Wayland) a entrada e a saída vêm do GTK: o
+  // `mouseleave` da página não dispara e a ilha aberta não recolhia.
+  const cruzou = useRef({ onMouseEnter, onMouseLeave, hover });
+  cruzou.current = { onMouseEnter, onMouseLeave, hover };
+  useEffect(() => {
+    const fim = onIlhaPonteiro((dentro) => {
+      const c = cruzou.current;
+      if (dentro) {
+        if (!c.hover) c.onMouseEnter();
+      } else {
+        c.onMouseLeave();
+      }
+    });
+    return () => void fim.then((f) => f());
+  }, []);
+
   const handlers = {
     onMouseEnter,
     onMouseLeave,
@@ -426,7 +442,7 @@ function useAvisos(som: boolean, hover: boolean) {
     setAvisoAberto(true);
     if (somRef.current) {
       void api.ilhaFocus().then(
-        (f) => !f.main && !f.ilha && tocarAviso(a.resultado !== "ok"),
+        (f) => !f.main && !f.ilha && !f.opcoes && tocarAviso(a.resultado !== "ok"),
         () => undefined,
       );
     }
@@ -525,7 +541,13 @@ function useGeometria(
   const ah = area?.altura;
   useEffect(() => {
     if (ax == null || ay == null || aw == null || ah == null) return;
-    void api.ilhaAreaClicavel(ax, ay, aw, ah).catch(() => undefined);
+    // Com a moldura fixa a janela não muda de tamanho e o `resize` nunca
+    // dispara: a ilha abria só com as linhas da lista, sem fundo nem borda
+    // (print de 12/12/2026). Repinta a cada mudança da área.
+    void api
+      .ilhaAreaClicavel(ax, ay, aw, ah)
+      .then(repintarDepois)
+      .catch(() => undefined);
   }, [ax, ay, aw, ah]);
 
   if (!rel || !area) return null;

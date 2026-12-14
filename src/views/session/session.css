@@ -551,6 +551,31 @@ button.tl-diff-no:hover, button.tl-diff-no:focus-visible { opacity: 1; color: va
 .pop-fields { display: flex; flex-direction: column; gap: 6px; }
 .pop-fields > .sel-btn { width: 100%; }
 
+/* Opções da conversa: topo com "Abrir em janela" e seções que recolhem. */
+.opt-pop > * { flex: none; }
+.opt-topo { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 12px 6px; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+.opt-topo-t { flex: 1; min-width: 0; color: var(--text); font-size: var(--fs-2); font-weight: 600; }
+.opt-janela { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.opt-janela:disabled { color: var(--text-2); opacity: .6; cursor: default; text-decoration: none; }
+.opt-sec-h { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; padding: 0 4px 4px 2px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm); }
+.opt-sec-h .pop-title { padding: 0; flex: none; }
+.opt-sec-h:hover .pop-title { color: var(--text); }
+.opt-sec-h:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.opt-sec-chev { flex: none; color: var(--text-2); transform: rotate(90deg); transition: transform var(--dur-fast) var(--ease-out); }
+.opt-sec.fechada .opt-sec-chev { transform: none; }
+.opt-sec.fechada .opt-sec-h { padding-bottom: 2px; }
+.opt-sec-resumo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--text-2); font-size: var(--fs-2); }
+.opt-sec-corpo { padding-top: 2px; }
+.opt-sec-corpo > .pop-sec { padding-left: 0; padding-right: 0; }
+.opt-sec-corpo > .pop-sec + .pop-sec { border-top: 0; }
+.opt-campo { margin: 0 2px 6px; }
+.opt-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opt-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 8px 6px; }
+.opt-limites { margin: 2px 8px 6px; }
+.opt-limites .pop-help { margin: 0 0 6px; }
+.opt-limites .aw-panel { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-2); }
+@media (prefers-reduced-motion: reduce) { .opt-sec-chev { transition: none; } }
+
 .tl-alert-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* Comando com sudo/administrador que o usuário roda no terminal (SudoCard.tsx). */

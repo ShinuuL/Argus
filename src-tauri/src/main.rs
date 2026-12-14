@@ -30,9 +30,9 @@ fn webkit_sem_dmabuf() {
 fn webkit_sem_dmabuf() {}
 
 /// A ilha flutuante precisa escolher a própria posição e ficar sempre no topo.
-/// No Wayland nativo o compositor (KWin) ignora as duas coisas e a ilha nasce
-/// no centro da tela; em XWayland funcionam. Por isso, numa sessão Wayland, o
-/// Argus sobe pelo XWayland. Quem já definiu `GDK_BACKEND` decide, e
+/// No Wayland nativo o compositor (KWin) ignora as duas coisas numa janela
+/// comum; numa superfície do gtk-layer-shell, não (ver `commands/camada.rs`).
+/// Sem a biblioteca, ou no GNOME, numa sessão Wayland o Argus sobe pelo XWayland. Quem já definiu `GDK_BACKEND` decide, e
 /// `ARGUS_WAYLAND=1` mantém o Wayland nativo (a ilha perde posição e topo).
 /// Marca que o `GDK_BACKEND` foi posto pelo Argus, para tirar depois.
 static BACKEND_POSTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -45,7 +45,13 @@ fn backend_da_ilha() {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
     let sem_x11 = std::env::var_os("DISPLAY").is_none();
-    if wayland && !sem_x11 && std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("ARGUS_WAYLAND").is_none() {
+    // Com o gtk-layer-shell a ilha se posiciona sozinha no Wayland nativo (KDE,
+    // Hyprland, Sway…), como no coucou, e o app não precisa do XWayland. O
+    // GNOME não tem layer-shell: lá segue o XWayland. `ARGUS_ILHA_X11=1` força
+    // o caminho antigo.
+    let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_ascii_uppercase().contains("GNOME"));
+    let camada = wayland && !gnome && std::env::var_os("ARGUS_ILHA_X11").is_none() && commands::ilha::camada_disponivel();
+    if wayland && !sem_x11 && !camada && std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("ARGUS_WAYLAND").is_none() {
         std::env::set_var("GDK_BACKEND", "x11");
         BACKEND_POSTO.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -272,6 +278,8 @@ fn main() {
             extra_chat::chat_project_files,
             extra_chat::chat_agents,
             extra_chat::chat_attachment_save,
+            extra_chat::chat_pick_files,
+            extra_chat::chat_attachment_from_path,
             extra_chat::chat_attachment_read,
             extra_chat::chat_attachments_cleanup,
             extra_chat::chat_agent_capabilities,
@@ -398,6 +406,10 @@ fn main() {
             ilha::ilha_mover,
             ilha::ilha_area_clicavel,
             ilha::ilha_cursor_dentro,
+            // janela flutuante das opções da conversa
+            opcoes::opcoes_abrir,
+            opcoes::opcoes_tarefa,
+            opcoes::opcoes_acao,
             // mapa de qualidade e arquivos HTML (melhorias)
             qualidade::qualidade_varrer,
             qualidade::qualidade_escolher_pasta,

@@ -17,6 +17,7 @@ pub mod media;
 pub mod memory;
 pub mod metrics;
 pub mod monitor;
+pub mod opcoes;
 pub mod pty;
 pub mod qualidade;
 pub mod remote;

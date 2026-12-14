@@ -93,6 +93,25 @@ export async function chatAttachmentSave(
   return saved;
 }
 
+/**
+ * Abre o seletor nativo de arquivos. Devolve os caminhos escolhidos, uma lista
+ * vazia se cancelou e `null` se o comando não existir nesta versão.
+ */
+export async function chatPickFiles(): Promise<Path[] | null> {
+  return await call<Path[]>("chat_pick_files", {}).catch(() => null);
+}
+
+/** Copia um arquivo do disco para a pasta de anexos, sem teto de 8 MB. */
+export async function chatAttachmentFromPath(
+  task: TaskId | null,
+  draft: string | null,
+  path: Path,
+): Promise<SavedAttachment> {
+  const saved = await call<SavedAttachment>("chat_attachment_from_path", { task, draft, path });
+  if (!saved) throw new Error("A gravação de anexos ainda não está disponível nesta versão.");
+  return saved;
+}
+
 /** Lê uma imagem da pasta de anexos como data URL; `null` se não der. */
 export async function chatAttachmentRead(path: Path): Promise<string | null> {
   try {

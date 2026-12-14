@@ -9,6 +9,8 @@ use super::{blocking, err};
 use crate::state::AppCtx;
 use base64::Engine;
 use serde::Serialize;
+use tauri::AppHandle;
+use tauri_plugin_dialog::DialogExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -292,6 +294,40 @@ pub async fn chat_attachment_save(
             .decode(data.trim())
             .map_err(|_| format!("{name}: conteúdo inválido."))?;
         save_attachment_in(&attachments_root(), task, draft.as_deref(), &name, &bytes)
+    })
+    .await
+}
+
+/// Abre o seletor nativo de arquivos para anexar. Lista vazia = cancelou.
+/// Diferente do `<input type="file">`, o diálogo devolve caminhos: o Rust lê os
+/// bytes daí, sem passar um arquivo grande pela ponte da interface.
+#[tauri::command]
+pub async fn chat_pick_files(app: AppHandle) -> Result<Vec<PathBuf>, String> {
+    blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_title("Anexar arquivos")
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| f.into_path().ok())
+            .collect())
+    })
+    .await
+}
+
+/// Copia um arquivo do disco para a pasta de anexos pelo caminho, sem o teto
+/// de 8 MB do `chat_attachment_save` (que continua servindo o celular).
+#[tauri::command]
+pub async fn chat_attachment_from_path(
+    task: Option<u64>,
+    draft: Option<String>,
+    path: PathBuf,
+) -> Result<SavedAttachment, String> {
+    blocking(move || {
+        let (path, size) = argus_core::attachments::copy_from(&attachments_root(), task, draft.as_deref(), &path)?;
+        Ok(SavedAttachment { path, size })
     })
     .await
 }

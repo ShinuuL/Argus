@@ -1,9 +1,9 @@
 /**
- * Aba "Agentes" do painel direito: tarefas da sessão, mural, lembretes e as
- * tarefas em segundo plano (subagentes, comandos de shell em segundo plano e
- * processos vivos), agrupadas por estado. O mapa compacto da sessão (agente
- * principal e subagentes em árvore vertical) fica na barra esquerda
- * (`MapaLateral`); a visão grande continua na aba "Mapa de agentes".
+ * Aba "Agentes" do painel direito: no topo o mapa compacto da sessão (agente
+ * principal e subagentes em árvore vertical, `MapaLateral`), depois tarefas da
+ * sessão, mural, lembretes e as tarefas em segundo plano (subagentes, comandos
+ * de shell em segundo plano e processos vivos), agrupadas por estado. A visão
+ * grande continua na aba "Mapa de agentes".
  */
 import { useEffect, useMemo, useState } from "react";
 import { api, formatTokensPt, isTaskActive, type OwnedProc, type Task, type TaskId } from "@/api";
@@ -139,6 +139,7 @@ function AgentsPanelFor({ taskId }: { taskId: TaskId }) {
 
   return (
     <div className="ap">
+      <MapaLateral taskId={taskId} />
       <TodoList taskId={taskId} busy={busy} />
       <Mural taskId={taskId} />
       <RemindersSection />
@@ -233,8 +234,8 @@ function AgentsPanelFor({ taskId }: { taskId: TaskId }) {
 const MAPA_RECOLHIDO = "argus.mapaLateral.recolhido";
 
 /**
- * Mapa compacto da sessão em foco, no pé da barra esquerda: o agente principal
- * e os subagentes em árvore vertical. Recolhe pelo título (lembrado entre
+ * Mapa compacto da sessão, no topo da aba Agentes do painel direito: o agente
+ * principal e os subagentes em árvore vertical. Recolhe pelo título (lembrado entre
  * aberturas); o botão do canto abre o mapa grande numa aba do editor. Sem
  * sessão em foco, não aparece.
  */
@@ -260,9 +261,9 @@ function MapaLateralDe({ taskId, recolhido, alternar }: { taskId: TaskId; recolh
   const nodes = useMemo(() => mapNodes(tree, numbers, busy, now), [tree, numbers, busy, now]);
   if (!task) return null;
   return (
-    <section className="ap-map pj-mapa" aria-label="Mapa de agentes" data-ponte="mapa-lateral">
+    <section className="ap-map ap-mapa" aria-label="Mapa de agentes" data-ponte="mapa-agentes">
       <header className="ap-head">
-        <button type="button" className="pj-mapa-t" aria-expanded={!recolhido} onClick={alternar} title={recolhido ? "Mostrar o mapa de agentes" : "Recolher o mapa de agentes"}>
+        <button type="button" className="ap-mapa-t" aria-expanded={!recolhido} onClick={alternar} title={recolhido ? "Mostrar o mapa de agentes" : "Recolher o mapa de agentes"}>
           <Icon name={recolhido ? "chevronRight" : "chevronDown"} size={13} />
           <span className="ap-head-t">
             <h3>Mapa de agentes</h3>
@@ -279,7 +280,7 @@ function MapaLateralDe({ taskId, recolhido, alternar }: { taskId: TaskId; recolh
         </button>
       </header>
       {!recolhido && loaded && (
-        <div className="pj-mapa-corpo">
+        <div className="ap-mapa-corpo">
           <RootCard task={task} onOpen={() => openChat(taskId, null)} />
           {nodes.length > 0 && (
             <ul className="ap-tree" role="list">

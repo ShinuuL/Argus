@@ -6,7 +6,7 @@
  */
 import { invoke as invokeReal } from "@tauri-apps/api/core";
 import { invokeDaGaleria } from "@/dev/galeria";
-import { ensurePtyListeners, forgetPty } from "./events";
+import { ensurePtyListeners, forgetPty, type OpcoesAcao } from "./events";
 
 /**
  * Sem cenário de galeria escolhido isto é o `invoke` do Tauri, sem desvio
@@ -883,8 +883,8 @@ export const ilhaMonitor = (): Promise<IlhaMonitor> => invoke("ilha_monitor");
 export const ilhaMonitores = (): Promise<IlhaMonitor[]> => invoke("ilha_monitores");
 /** Posição e tamanho atuais da ilha, em pixels físicos. */
 export const ilhaGeometria = (): Promise<IlhaGeometria> => invoke("ilha_geometria");
-/** Foco das duas janelas: o som do aviso só toca com as duas sem foco. */
-export const ilhaFocus = (): Promise<{ main: boolean; ilha: boolean }> => invoke("ilha_focus");
+/** Foco das janelas do app: o som do aviso só toca com todas sem foco. */
+export const ilhaFocus = (): Promise<{ main: boolean; ilha: boolean; opcoes: boolean }> => invoke("ilha_focus");
 /** Traz o Argus à frente e abre a conversa ou a área. */
 export const ilhaNav = (task: TaskId | null, area: string | null = null): Promise<void> =>
   invoke("ilha_nav", { task, area });
@@ -915,3 +915,12 @@ export const htmlSalvar = (titulo: string, nome: string, conteudo: string): Prom
   invoke("html_salvar", { titulo, nome, conteudo });
 /** Abre um HTML escolhido pelo usuário; null = cancelou. */
 export const htmlAbrir = (titulo: string): Promise<HtmlAberto | null> => invoke("html_abrir", { titulo });
+
+// ------------------------------------------------- janela das opções da conversa
+
+/** Abre a janela flutuante "Opções da conversa" com `task` (ou foca a aberta e troca a conversa). */
+export const opcoesAbrir = (task: TaskId): Promise<void> => invoke("opcoes_abrir", { task });
+/** Conversa que a janela flutuante deve mostrar ao nascer. */
+export const opcoesTarefa = (): Promise<TaskId | null> => invoke("opcoes_tarefa");
+/** Traz a principal à frente e pede uma ação da sessão (abrir, mapa de agentes, servidores). */
+export const opcoesAcao = (task: TaskId, acao: OpcoesAcao): Promise<void> => invoke("opcoes_acao", { task, acao });

@@ -9,6 +9,8 @@ import {
   errorMessage,
   formatTokensPt,
   formatUsdPt,
+  emitSessaoOpcoes,
+  onSessaoOpcoes,
   variantOf,
   type AutoWorkEvent,
   type AutoWorkSettings,
@@ -20,6 +22,8 @@ import "./autowork.css";
 
 export interface AutoWorkPanelProps {
   project: Path;
+  /** Só os limites, sem o interruptor nem a explicação (opções da conversa). */
+  soLimites?: boolean;
 }
 
 export interface AutoWorkBadgeProps {
@@ -136,17 +140,27 @@ export function AutoWorkBadge({ taskId, readOnly = false }: AutoWorkBadgeProps) 
   );
 }
 
-/** Avisa as outras telas (pílula do chat, aba Configurações) que o auto-work de um projeto mudou. */
+/**
+ * Avisa as outras telas (pílula do chat, aba Configurações) que o auto-work de
+ * um projeto mudou, nesta janela e nas outras (janela flutuante das opções).
+ */
 const SETTINGS_EVENT = "argus-autowork-settings";
 function announce(project: Path): void {
   window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: project }));
+  emitSessaoOpcoes({ task: null, project });
 }
 function onSettingsChanged(project: Path, cb: () => void): () => void {
   const handler = (e: Event) => {
     if ((e as CustomEvent<Path>).detail === project) cb();
   };
   window.addEventListener(SETTINGS_EVENT, handler);
-  return () => window.removeEventListener(SETTINGS_EVENT, handler);
+  const off = onSessaoOpcoes((p) => {
+    if (p.project === project) cb();
+  });
+  return () => {
+    window.removeEventListener(SETTINGS_EVENT, handler);
+    void off.then((f) => f());
+  };
 }
 
 /**
@@ -247,7 +261,7 @@ function NumberField(props: {
 }
 
 /** Auto-work de um projeto: liga/desliga e limites (iterações, tokens, custo equivalente em API). */
-export default function AutoWorkPanel({ project }: AutoWorkPanelProps) {
+export default function AutoWorkPanel({ project, soLimites = false }: AutoWorkPanelProps) {
   const [settings, setSettings] = useState<AutoWorkSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -293,18 +307,22 @@ export default function AutoWorkPanel({ project }: AutoWorkPanelProps) {
   const idBase = `aw-${project.replace(/[^a-zA-Z0-9]+/g, "-")}`;
   return (
     <div className="aw-panel">
-      <label className="row">
-        <input
-          type="checkbox"
-          checked={settings.enabled}
-          disabled={saving}
-          onChange={(e) => void save({ enabled: e.target.checked })}
-        />
-        <b>Auto-work neste projeto</b>
-      </label>
-      <p className="small muted aw-help">
-        Ao fim de cada turno, varre PENDENCIAS.md, TODO/FIXME e build/testes, e dispara novos turnos até tudo ficar [x].
-      </p>
+      {!soLimites && (
+        <>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={settings.enabled}
+              disabled={saving}
+              onChange={(e) => void save({ enabled: e.target.checked })}
+            />
+            <b>Auto-work neste projeto</b>
+          </label>
+          <p className="small muted aw-help">
+            Ao fim de cada turno, varre PENDENCIAS.md, TODO/FIXME e build/testes, e dispara novos turnos até tudo ficar [x].
+          </p>
+        </>
+      )}
       <div className="aw-limits">
         <NumberField
           id={`${idBase}-it`}

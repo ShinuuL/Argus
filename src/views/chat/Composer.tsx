@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { api, errorMessage, type Path, type SkillDef, type TaskId } from "@/api";
+import { api, baseName, errorMessage, isTauri, type Path, type SkillDef, type TaskId } from "@/api";
 import { Popover } from "@/shell/Popover";
 import { Icon } from "@/shell/icons";
 import { asQuote, cutQuote } from "@/views/session/quote";
@@ -22,7 +22,9 @@ import {
   fromFile,
   fromPaste,
   isBigPaste,
+  kindOfName,
   newId,
+  previewFor,
   type ChatAttachment,
   type Prepared,
   type SentAttachment,
@@ -30,9 +32,11 @@ import {
 import {
   chatAgentCapabilities,
   chatAgents,
+  chatAttachmentFromPath,
   chatAttachmentsCleanup,
   chatBriefingPrompt,
   chatPolishPrompt,
+  chatPickFiles,
   chatProjectFiles,
   type ChatAgent,
   type PolishMode,
@@ -336,6 +340,60 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     },
     [addPrepared, disabled, taskId, draftId],
   );
+
+  /**
+   * Anexo escolhido no seletor nativo: o caminho é conhecido, então o Rust copia
+   * o arquivo sem teto de tamanho e sem mandar os bytes pela ponte.
+   */
+  const addPath = useCallback(
+    (path: Path) => {
+      const name = baseName(path);
+      const att: ChatAttachment = { id: newId(), kind: kindOfName(name), name, size: 0, path: null, status: "saving" };
+      const store = useChat.getState();
+      store.addAttachment(key, att);
+      void chatAttachmentFromPath(taskId, draftId ?? null, path)
+        .then(async (saved) => {
+          // Imagem grande pode não caber na leitura de miniatura; o anexo
+          // continua pronto, só fica sem prévia.
+          const url = att.kind === "image" ? await previewFor(saved.path).catch(() => null) : null;
+          const current = useChat.getState().attachments[key]?.find((a) => a.id === att.id);
+          if (!current) return;
+          useChat.getState().updateAttachment(key, {
+            ...current,
+            path: saved.path,
+            size: saved.size,
+            status: "ready",
+            error: undefined,
+            ...(url ? { previewUrl: url } : {}),
+          });
+        })
+        .catch((e) => {
+          const current = useChat.getState().attachments[key]?.find((a) => a.id === att.id);
+          if (current) useChat.getState().updateAttachment(key, { ...current, status: "error", error: errorMessage(e) });
+        });
+    },
+    [key, taskId, draftId],
+  );
+
+  /** Clipe: diálogo nativo no app; o `<input>` segue para a tela sem Tauri. */
+  const attachFiles = useCallback(async () => {
+    setPlusOpen(false);
+    if (disabled) return;
+    if (!isTauri()) {
+      picker.current?.click();
+      return;
+    }
+    try {
+      const paths = await chatPickFiles();
+      if (paths === null) {
+        picker.current?.click();
+        return;
+      }
+      for (const path of paths) addPath(path);
+    } catch (e) {
+      setNotice({ tone: "err", text: errorMessage(e) });
+    }
+  }, [addPath, disabled]);
 
   /**
    * Modo "Apontar na tela": cada elemento clicado vira um anexo "tela N" que
@@ -921,8 +979,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   type="button"
                   className="sel-opt pop-opt"
                   onClick={() => {
-                    setPlusOpen(false);
-                    picker.current?.click();
+                    void attachFiles();
                   }}
                 >
                   <Icon name="clip" size={15} />

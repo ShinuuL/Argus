@@ -68,6 +68,9 @@ export function Popover({ anchor, open, onClose, ariaLabel, width = 320, classNa
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
+      // Lista aberta por um campo de dentro do painel (Select, em outro portal):
+      // escolher nela não é clicar fora. Sem isto o painel fechava antes do clique.
+      if (t instanceof Element && t.closest(".sel-pop") && !pop.current?.contains(t)) return;
       if (!pop.current?.contains(t) && !anchor.current?.contains(t)) onClose(false);
     };
     const shut = () => onClose(false);

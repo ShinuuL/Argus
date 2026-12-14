@@ -130,6 +130,24 @@ pub fn save(
     Ok((path, bytes.len() as u64))
 }
 
+/// Copia um arquivo existente para a pasta da tarefa (ou do rascunho), sem
+/// limite de tamanho: o Rust lê o caminho direto, os bytes nunca passam pela
+/// ponte da interface. Devolve o caminho gravado e o tamanho.
+pub fn copy_from(root: &Path, task: Option<u64>, draft: Option<&str>, src: &Path) -> Result<(PathBuf, u64), String> {
+    let meta = std::fs::metadata(src)
+        .map_err(|e| format!("{}: não foi possível ler o arquivo: {e}", src.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{}: não é um arquivo.", src.display()));
+    }
+    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "anexo".into());
+    let dir = dir_for(root, task, draft)
+        .ok_or_else(|| format!("{name}: conversa sem identificação para guardar o anexo."))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Não foi possível criar a pasta de anexos: {e}"))?;
+    let path = free_path(&dir, &sanitize_name(&name));
+    std::fs::copy(src, &path).map_err(|e| format!("Não foi possível gravar o anexo: {e}"))?;
+    Ok((path, meta.len()))
+}
+
 /// Caminhos citados nas linhas "- <caminho> (<tipo>)" do bloco de anexos de um pedido.
 fn cited_paths(prompt: &str) -> impl Iterator<Item = PathBuf> + '_ {
     prompt.lines().filter_map(|l| {
@@ -232,6 +250,28 @@ mod tests {
         assert!(dirs_for(&root, 8, &[&evil]).is_empty());
         // Pasta citada que não existe não entra.
         assert!(dirs_for(&root, 8, &[&format!("- {} (imagem)", root.join("123").join("a.png").display())]).is_empty());
+    }
+
+    #[test]
+    fn copies_an_attachment_by_path_without_the_size_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("anexos");
+        let src = tmp.path().join("relatorio grande.bin");
+        let bytes = vec![7u8; MAX_BYTES + 1]; // acima do teto do anexo por base64
+        std::fs::write(&src, &bytes).unwrap();
+        let (path, size) = copy_from(&root, Some(7), None, &src).unwrap();
+        assert_eq!(size, bytes.len() as u64);
+        assert_eq!(path.parent().unwrap(), root.join("7"));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // Nome sanitizado e nunca sobrescreve um anexo anterior.
+        assert!(path.file_name().unwrap().to_string_lossy().contains("relatorio"));
+        let (again, _) = copy_from(&root, Some(7), None, &src).unwrap();
+        assert_ne!(path, again);
+        // Sem tarefa/rascunho válido, diretório ou arquivo ausente: nada gravado.
+        assert!(copy_from(&root, None, None, &src).is_err());
+        assert!(copy_from(&root, None, Some("a/b"), &src).is_err());
+        assert!(copy_from(&root, Some(7), None, tmp.path()).is_err());
+        assert!(copy_from(&root, Some(7), None, &tmp.path().join("ausente")).is_err());
     }
 
     #[cfg(windows)]

@@ -5,11 +5,27 @@
  * quando a cópia isolada não teria o que o pedido precisa.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { api, errorMessage, type AccessMode, type IsolationReport, type ModelInfo, type Path, type TaskId, type WorkMode, type WorkModeInfo } from "@/api";
+import {
+  api,
+  errorMessage,
+  isTaskActive,
+  type AccessMode,
+  type IsolationReport,
+  type ModelInfo,
+  type Path,
+  type Task,
+  type TaskId,
+  type WorkMode,
+  type WorkModeInfo,
+} from "@/api";
+import { gravarConfig, useIlhaConfig } from "@/ilha/config";
 import { Icon } from "@/shell/icons";
 import { Popover } from "@/shell/Popover";
-import { useWorkbench } from "@/store";
-import { useAutoWork } from "@/views/autowork";
+import { useApp } from "@/store";
+import AutoWorkPanel, { useAutoWork } from "@/views/autowork";
+import { canFork } from "./actions";
+import { taskTitle } from "./events";
+import { avisarOpcoes } from "./opcoes";
 
 // ---------------------------------------------------------------------- modelo
 
@@ -130,8 +146,8 @@ export interface AgentModelPillProps {
  * (`[data-model-pill]`).
  */
 export function AgentModelPill(props: AgentModelPillProps) {
-  const { providers, provider, onProvider, providerDisabled, providerHint, model, onModel, disabled, modelHint, warning } = props;
-  const { models, loading, error, load } = useModels(provider);
+  const { providers, provider, model, disabled } = props;
+  const { models, load } = useModels(provider);
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const close = useCallback((focus: boolean) => {
@@ -144,13 +160,6 @@ export function AgentModelPill(props: AgentModelPillProps) {
   const modelLabel = model ? (info ? info.label + (info.badge ? ` · ${info.badge}` : "") : model) : "padrão";
   // Sem modelo escolhido: qual modelo o padrão resolve, se a lista já disse.
   const resolved = model ? "" : defaultResolves(models);
-  const pickModel = (m: string) => {
-    if (m !== model) onModel(m);
-    close(true);
-  };
-  const pickProvider = (id: string) => {
-    if (id !== provider) onProvider(id);
-  };
 
   return (
     <>
@@ -179,41 +188,72 @@ export function AgentModelPill(props: AgentModelPillProps) {
         </svg>
       </button>
       <Popover anchor={btn} open={open} onClose={close} ariaLabel="Agente e modelo" width={340} className="am-pop">
-        <div className="pop-sec">
-          <div className="pop-title">Agente</div>
-          {providerHint && <p className="pop-help">{providerHint}</p>}
-          <div className="pop-list" role="radiogroup" aria-label="Agente">
-            {providers.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                role="radio"
-                aria-checked={p.id === provider}
-                className={`sel-opt pop-opt${p.id === provider ? " cur" : ""}`}
-                disabled={providerDisabled && p.id !== provider}
-                onClick={() => pickProvider(p.id)}
-              >
-                <span className="sel-opt-label">{p.name}</span>
-                {p.id === provider && <Check />}
-              </button>
-            ))}
-          </div>
+        <AgentModelPanel {...props} onPicked={() => close(true)} />
+      </Popover>
+    </>
+  );
+}
+
+/**
+ * Conteúdo da escolha "agente · modelo": a lista de agentes e a de modelos.
+ * Fica no menu da pílula e, sem o foco automático na busca, na seção
+ * "Projeto e modelo" das opções da conversa.
+ */
+export function AgentModelPanel(props: AgentModelPillProps & { onPicked?(): void; autoFocus?: boolean }) {
+  const { providers, provider, onProvider, providerDisabled, providerHint, model, onModel, disabled, modelHint, warning, onPicked, autoFocus = true } = props;
+  const { models, loading, error, load } = useModels(provider);
+  const pickModel = (m: string) => {
+    if (m !== model) onModel(m);
+    onPicked?.();
+  };
+  const pickProvider = (id: string) => {
+    if (id !== provider) onProvider(id);
+  };
+  return (
+    <>
+      <div className="pop-sec">
+        <div className="pop-title">Agente</div>
+        {providerHint && <p className="pop-help">{providerHint}</p>}
+        <div className="pop-list" role="radiogroup" aria-label="Agente">
+          {providers.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={p.id === provider}
+              className={`sel-opt pop-opt${p.id === provider ? " cur" : ""}`}
+              disabled={disabled || (providerDisabled && p.id !== provider)}
+              onClick={() => pickProvider(p.id)}
+            >
+              <span className="sel-opt-label">{p.name}</span>
+              {p.id === provider && <Check />}
+            </button>
+          ))}
         </div>
+      </div>
+      {disabled ? (
+        <div className="pop-sec">
+          <p className="pop-help">
+            Modelo: <b>{model || "padrão da CLI"}</b>
+          </p>
+        </div>
+      ) : (
         <ModelPicker
           models={models}
           loading={loading}
           error={error}
           model={model}
           modelHint={modelHint}
+          autoFocus={autoFocus}
           onPick={pickModel}
           onRetry={() => void load(true)}
         />
-        {warning && (
-          <div className="sel-note sel-warn" role="note">
-            {warning}
-          </div>
-        )}
-      </Popover>
+      )}
+      {warning && (
+        <div className="sel-note sel-warn" role="note">
+          {warning}
+        </div>
+      )}
     </>
   );
 }
@@ -246,6 +286,8 @@ interface ModelPickerProps {
   error: string | null;
   model: string;
   modelHint?: string;
+  /** Foco na busca ao aparecer (no menu da pílula, sim; dentro das opções, não). */
+  autoFocus?: boolean;
   onPick(value: string): void;
   onRetry(): void;
 }
@@ -257,7 +299,7 @@ interface ModelPickerProps {
  * Setas, PageUp/PageDown e Enter navegam; Esc fecha (o Popover cuida). Quando
  * o digitado não é um modelo da lista, oferece usá-lo como nome.
  */
-function ModelPicker({ models, loading, error, model, modelHint, onPick, onRetry }: ModelPickerProps) {
+function ModelPicker({ models, loading, error, model, modelHint, autoFocus = true, onPick, onRetry }: ModelPickerProps) {
   const [typed, setTyped] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -397,7 +439,7 @@ function ModelPicker({ models, loading, error, model, modelHint, onPick, onRetry
         aria-autocomplete="list"
         aria-activedescendant={rows.length ? optId(at) : undefined}
         value={typed}
-        data-autofocus=""
+        data-autofocus={autoFocus ? "" : undefined}
         spellCheck={false}
         onChange={(e) => setTyped(e.target.value)}
         onKeyDown={onKey}
@@ -465,9 +507,29 @@ export function useWorkModeInfo(project: Path | null, rev: unknown): WorkModeInf
 
 // ------------------------------------------------------------ opções da conversa
 
+/** Rótulos e explicações do modo de acesso da conversa. */
+export const ACCESS_LABEL: Record<AccessMode, string> = { plan: "Planejar", normal: "Normal", bypass: "Bypass" };
+/** Uma linha no menu; o texto completo (`ACCESS_HELP`) fica no tooltip. */
+const ACCESS_SHORT: Record<AccessMode, string> = {
+  plan: "Só lê e propõe; no fim, \"Executar o plano\".",
+  normal: "Edita sem perguntar; shell só com comandos permitidos.",
+  bypass: "Qualquer comando, sem aprovação. Só nesta conversa.",
+};
+
+/** Uma linha no menu; o texto completo (`WORK_MODE_HELP`) fica no tooltip. */
+const WORK_MODE_SHORT: Record<WorkMode, string> = {
+  Isolated: "Numa cópia (worktree); você revisa e aplica.",
+  Direct: "Na própria pasta; vale na hora.",
+};
+
+/** Ação pedida pelo painel de opções; a janela que o hospeda decide como cumprir. */
+export type OpcoesPedido = "ramificar" | "mapa" | "servidores" | "configuracoes";
+
 export interface ComposerOptionsProps {
   project: Path | null;
   taskId: TaskId | null;
+  /** Tarefa da conversa (ações da sessão); ausente na conversa nova. */
+  task?: Task | null;
   /** Modo de trabalho em vigor (o da tarefa, ou o escolhido para a conversa nova). */
   mode: WorkMode;
   /** Padrão do projeto para conversas novas (para marcar o que foge dele). */
@@ -492,29 +554,65 @@ export interface ComposerOptionsProps {
   extra?: React.ReactNode;
   extraChanged?: number;
   extraSummary?: string;
+  /** Escolha do projeto (só na conversa nova). */
+  projectPicker?: React.ReactNode;
+  /** Escolha do agente e do modelo (as mesmas regras da pílula da barra). */
+  agent?: AgentModelPillProps;
+  /** Ações da sessão e atalhos para outras telas. */
+  onPedido?: (p: OpcoesPedido) => void;
+  /** Erros das ações do painel (renomear, ramificar). */
+  onError?: (msg: string | null) => void;
+}
+
+/** Seções recolhidas ou abertas, lembradas entre aberturas e entre janelas. */
+const SECOES_KEY = "argus.opcoes.secoes";
+
+function lerSecoes(): Record<string, boolean> {
+  try {
+    const v = JSON.parse(localStorage.getItem(SECOES_KEY) ?? "{}") as unknown;
+    return v && typeof v === "object" ? (v as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Seção do painel de opções com cabeçalho que recolhe; `resumo` aparece com ela fechada. */
+function Secao(props: { id: string; titulo: string; resumo?: string; aberta?: boolean; children: React.ReactNode }) {
+  const { id, titulo, resumo, aberta = true, children } = props;
+  const [open, setOpen] = useState(() => lerSecoes()[id] ?? aberta);
+  const corpo = useId();
+  const alternar = () => {
+    const v = !open;
+    setOpen(v);
+    try {
+      localStorage.setItem(SECOES_KEY, JSON.stringify({ ...lerSecoes(), [id]: v }));
+    } catch {
+      // sem armazenamento: vale só enquanto o painel está aberto
+    }
+  };
+  return (
+    <div className={`pop-sec opt-sec${open ? "" : " fechada"}`}>
+      <button type="button" className="opt-sec-h" aria-expanded={open} aria-controls={corpo} onClick={alternar}>
+        <Icon name="chevronRight" size={12} className="opt-sec-chev" />
+        <span className="pop-title">{titulo}</span>
+        {!open && resumo && <span className="opt-sec-resumo">{resumo}</span>}
+      </button>
+      {open && (
+        <div id={corpo} className="opt-sec-corpo">
+          {children}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
- * Botão de opções da conversa (ícone de ajustes): modo de trabalho, modo de
- * permissão e auto-work, cada um com rótulo e explicação. O botão mostra
- * quantas opções fogem do padrão.
+ * Botão de opções da conversa (ícone de ajustes): abre o painel de opções num
+ * menu preso ao botão. O botão mostra quantas opções fogem do padrão. "Abrir
+ * em janela" solta o mesmo painel numa janela flutuante (src/opcoes).
  */
-/** Rótulos e explicações do modo de acesso da conversa. */
-export const ACCESS_LABEL: Record<AccessMode, string> = { plan: "Planejar", normal: "Normal", bypass: "Bypass" };
-/** Uma linha no menu; o texto completo (`ACCESS_HELP`) fica no tooltip. */
-const ACCESS_SHORT: Record<AccessMode, string> = {
-  plan: "Só lê e propõe; no fim, \"Executar o plano\".",
-  normal: "Edita sem perguntar; shell só com comandos permitidos.",
-  bypass: "Qualquer comando, sem aprovação. Só nesta conversa.",
-};
-
-/** Uma linha no menu; o texto completo (`WORK_MODE_HELP`) fica no tooltip. */
-const WORK_MODE_SHORT: Record<WorkMode, string> = {
-  Isolated: "Numa cópia (worktree); você revisa e aplica.",
-  Direct: "Na própria pasta; vale na hora.",
-};
-
-export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditable, noGit, onMode, access = "normal", onAccess, accessLocked, brief, onBrief, extra, extraChanged = 0, extraSummary }: ComposerOptionsProps) {
+export function ComposerOptions(props: ComposerOptionsProps) {
+  const { project, taskId, mode, defaultMode, access = "normal", brief, extraChanged = 0, extraSummary } = props;
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const aw = useAutoWork(project, taskId);
@@ -535,6 +633,12 @@ export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditab
     .filter(Boolean)
     .join(", ");
 
+  const abrirJanela = () => {
+    if (taskId == null) return;
+    close(false);
+    void api.opcoesAbrir(taskId).catch((e) => props.onError?.(errorMessage(e)));
+  };
+
   return (
     <>
       <button
@@ -550,12 +654,80 @@ export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditab
         <Icon name="sliders" size={15} />
         {changed > 0 && <span className="opt-count">{changed}</span>}
       </button>
-      <Popover anchor={btn} open={open} onClose={close} ariaLabel="Opções da conversa" width={360} className="opt-pop">
-        {/* Sem projeto, modo de trabalho e auto-work não se aplicam: some a seção, fica uma dica. */}
-        {!project && <p className="pop-help pop-note">Escolha o projeto na pílula ao lado para definir o modo de trabalho e o auto-work.</p>}
-        {project && (
-        <div className="pop-sec">
-          <div className="pop-title">Modo de trabalho</div>
+      <Popover anchor={btn} open={open} onClose={close} ariaLabel="Opções da conversa" width={380} className="opt-pop">
+        <div className="opt-topo">
+          <span className="opt-topo-t">Opções da conversa</span>
+          <button
+            type="button"
+            className="pop-link opt-janela"
+            disabled={taskId == null}
+            title={
+              taskId == null
+                ? "Disponível depois do primeiro envio: a janela mostra as opções de uma conversa que já existe."
+                : "Abre este painel numa janela pequena, sempre no topo, que acompanha a conversa ativa."
+            }
+            onClick={abrirJanela}
+          >
+            <Icon name="expand" size={12} /> Abrir em janela
+          </button>
+        </div>
+        <OpcoesPainel {...props} aw={aw} onFechar={() => close(false)} />
+      </Popover>
+    </>
+  );
+}
+
+/**
+ * Corpo do painel de opções: as seções, na ordem do menu. Usado no menu do
+ * botão de ajustes e na janela flutuante.
+ */
+export function OpcoesPainel(props: ComposerOptionsProps & { aw: ReturnType<typeof useAutoWork>; onFechar?(): void }) {
+  const {
+    project,
+    task,
+    mode,
+    defaultMode,
+    modeEditable,
+    noGit,
+    onMode,
+    access = "normal",
+    onAccess,
+    accessLocked,
+    brief,
+    onBrief,
+    extra,
+    extraSummary,
+    projectPicker,
+    agent,
+    onPedido,
+    onError,
+    aw,
+    onFechar,
+  } = props;
+  const [limitesAbertos, setLimitesAbertos] = useState(false);
+  const pedir = (p: OpcoesPedido) => {
+    if (p !== "ramificar") onFechar?.();
+    onPedido?.(p);
+  };
+
+  return (
+    <>
+      {(projectPicker || agent) && (
+        <Secao
+          id="projeto-modelo"
+          titulo={projectPicker ? "Projeto e modelo" : "Agente e modelo"}
+          resumo={agent ? `${agent.providers.find((p) => p.id === agent.provider)?.name ?? agent.provider} · ${agent.model || "padrão"}` : undefined}
+          aberta={false}
+        >
+          {projectPicker && <div className="pop-fields opt-campo">{projectPicker}</div>}
+          {agent && <AgentModelPanel {...agent} autoFocus={false} />}
+        </Secao>
+      )}
+      {task && onPedido && <AcoesSessao task={task} onPedido={pedir} onError={onError} />}
+      {/* Sem projeto, modo de trabalho e auto-work não se aplicam: some a seção, fica uma dica. */}
+      {!project && <p className="pop-help pop-note">Escolha o projeto em "Projeto e modelo" para definir o modo de trabalho e o auto-work.</p>}
+      {project && (
+        <Secao id="modo" titulo="Modo de trabalho" resumo={WORK_MODE_LABEL[mode]}>
           {modeEditable ? (
             <div className="pop-list" role="radiogroup" aria-label="Modo de trabalho">
               {(["Isolated", "Direct"] as WorkMode[]).map((m) => (
@@ -585,112 +757,227 @@ export function ComposerOptions({ project, taskId, mode, defaultMode, modeEditab
               {noGit ? "o projeto não é um repositório git" : "fixo nesta conversa"}
             </p>
           )}
-        </div>
-        )}
-        {/*
-          * Seção própria, e não um campo da seção "Agente": a seção "Agente" só
-          * aparece no claude (esforço, teto, reserva são opções da CLI dele), e
-          * resumir a resposta é instrução no pedido — funciona em qualquer
-          * provedor.
-          */}
-        {onBrief && (
-          <div className="pop-sec">
-            <div className="pop-title">Resposta do agente</div>
-            <div className="pop-row">
-              <label
-                className="pop-switch"
-                title={
-                  "Pede ao agente que termine o turno em no máximo seis linhas, escrevendo para quem não acompanhou o passo a passo. " +
-                  "É instrução no pedido, não reescrita do texto pronto: não custa chamada, não atrasa o turno e não mexe em número nem em caminho de arquivo. " +
-                  "Vale a partir do próximo turno."
-                }
-              >
-                <input type="checkbox" checked={!!brief} onChange={(e) => onBrief(e.target.checked)} />
-                <span>{brief ? "Resumida: até seis linhas" : "Do tamanho que o agente achar"}</span>
-              </label>
-            </div>
+        </Secao>
+      )}
+      {/*
+        * Seção própria, e não um campo da seção "Agente": a seção "Agente" só
+        * aparece no claude (esforço, teto, reserva são opções da CLI dele), e
+        * resumir a resposta é instrução no pedido — funciona em qualquer
+        * provedor.
+        */}
+      {onBrief && (
+        <Secao id="resposta" titulo="Resposta do agente" resumo={brief ? "resumida" : "livre"}>
+          <div className="pop-row">
+            <label
+              className="pop-switch"
+              title={
+                "Pede ao agente que termine o turno em no máximo seis linhas, escrevendo para quem não acompanhou o passo a passo. " +
+                "É instrução no pedido, não reescrita do texto pronto: não custa chamada, não atrasa o turno e não mexe em número nem em caminho de arquivo. " +
+                "Vale a partir do próximo turno."
+              }
+            >
+              <input type="checkbox" checked={!!brief} onChange={(e) => onBrief(e.target.checked)} />
+              <span>{brief ? "Resumida: até seis linhas" : "Do tamanho que o agente achar"}</span>
+            </label>
           </div>
-        )}
-        {extra && (
-          <div className="pop-sec">
-            <div className="pop-title">Agente</div>
-            <div className="pop-fields">{extra}</div>
-          </div>
-        )}
-        <div className="pop-sec">
-          <div className="pop-title">Acesso nesta conversa</div>
-          {accessLocked ? (
-            <p className="pop-help">{accessLocked}</p>
-          ) : onAccess ? (
-            <div className="pop-list" role="radiogroup" aria-label="Acesso nesta conversa">
-              {(["plan", "normal", "bypass"] as AccessMode[]).map((a) => (
-                <button
-                  key={a}
-                  type="button"
-                  role="radio"
-                  aria-checked={a === access}
-                  className={`sel-opt pop-opt pop-opt-tall${a === access ? " cur" : ""}`}
-                  onClick={() => {
-                    if (a !== access) onAccess(a);
-                  }}
-                >
-                  <span className="pop-opt-text">
-                    <span className="sel-opt-label">
-                      {ACCESS_LABEL[a]}
-                      {a === "normal" && <span className="pop-tag">padrão</span>}
-                      {a === "bypass" && <span className="pop-tag bypass-tag">perigoso</span>}
-                    </span>
-                    <span className="pop-help">{ACCESS_SHORT[a]}</span>
-                  </span>
-                  {a === access && <Check />}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="pop-help">Conversa encerrada.</p>
-          )}
-          {/* O antigo "Modo de permissão" (só leitura) é o que vale no Normal: vira este atalho. */}
-          <button
-            type="button"
-            className="pop-link"
-            onClick={() => {
-              close(false);
-              useWorkbench.getState().openPage("settings");
-            }}
-          >
-            Comandos permitidos
-          </button>
-        </div>
-        {project && (
-        <div className="pop-sec">
-          <div className="pop-title">Auto-work</div>
-          {(
-            <>
-              <div className="pop-row">
-                <label
-                  className="pop-switch"
-                  title={`Ao fim de cada turno, o Argus verifica as pendências e dispara novos turnos sozinho, dentro dos limites.${aw.detail ? ` ${aw.detail}` : ""}`}
-                >
-                  <input type="checkbox" checked={aw.on} disabled={!aw.ready || aw.busy} onChange={() => void aw.toggle()} />
-                  <span>{aw.on ? `Ligado neste projeto${aw.progress ? ` (${aw.progress.trim()})` : ""}` : "Desligado neste projeto"}</span>
-                </label>
-                <button
+        </Secao>
+      )}
+      {extra && (
+        <Secao id="agente" titulo="Agente" resumo={extraSummary || "padrão"}>
+          <div className="pop-fields">{extra}</div>
+        </Secao>
+      )}
+      <Secao id="acesso" titulo="Acesso nesta conversa" resumo={accessLocked ? "fixo" : ACCESS_LABEL[access]}>
+        {accessLocked ? (
+          <p className="pop-help">{accessLocked}</p>
+        ) : onAccess ? (
+          <div className="pop-list" role="radiogroup" aria-label="Acesso nesta conversa">
+            {(["plan", "normal", "bypass"] as AccessMode[]).map((a) => (
+              <button
+                key={a}
                 type="button"
-                className="pop-link"
+                role="radio"
+                aria-checked={a === access}
+                className={`sel-opt pop-opt pop-opt-tall${a === access ? " cur" : ""}`}
                 onClick={() => {
-                  close(false);
-                  useWorkbench.getState().openPage("settings");
+                  if (a !== access) onAccess(a);
                 }}
               >
-                  Limites
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+                <span className="pop-opt-text">
+                  <span className="sel-opt-label">
+                    {ACCESS_LABEL[a]}
+                    {a === "normal" && <span className="pop-tag">padrão</span>}
+                    {a === "bypass" && <span className="pop-tag bypass-tag">perigoso</span>}
+                  </span>
+                  <span className="pop-help">{ACCESS_SHORT[a]}</span>
+                </span>
+                {a === access && <Check />}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="pop-help">Conversa encerrada.</p>
         )}
-      </Popover>
+        {/* O antigo "Modo de permissão" (só leitura) é o que vale no Normal: vira este atalho. */}
+        {onPedido && (
+          <button type="button" className="pop-link" onClick={() => pedir("configuracoes")}>
+            Comandos permitidos
+          </button>
+        )}
+      </Secao>
+      {project && (
+        <Secao id="autowork" titulo="Auto-work" resumo={aw.on ? `ligado${aw.progress}` : "desligado"}>
+          <div className="pop-row">
+            <label
+              className="pop-switch"
+              title={`Ao fim de cada turno, o Argus verifica as pendências e dispara novos turnos sozinho, dentro dos limites.${aw.detail ? ` ${aw.detail}` : ""}`}
+            >
+              <input type="checkbox" checked={aw.on} disabled={!aw.ready || aw.busy} onChange={() => void aw.toggle()} />
+              <span>{aw.on ? `Ligado neste projeto${aw.progress ? ` (${aw.progress.trim()})` : ""}` : "Desligado neste projeto"}</span>
+            </label>
+            <button type="button" className="pop-link" aria-expanded={limitesAbertos} onClick={() => setLimitesAbertos((v) => !v)}>
+              {limitesAbertos ? "Ocultar limites" : "Limites"}
+            </button>
+          </div>
+          {limitesAbertos && (
+            <div className="opt-limites">
+              <p className="pop-help">Valem para todas as conversas deste projeto, como em Configurações.</p>
+              <AutoWorkPanel project={project} soLimites />
+            </div>
+          )}
+        </Secao>
+      )}
+      <Notificacoes />
     </>
+  );
+}
+
+/** Ramificar, renomear, mapa de agentes e servidores de uma conversa já criada. */
+function AcoesSessao({ task, onPedido, onError }: { task: Task; onPedido(p: OpcoesPedido): void; onError?(msg: string | null): void }) {
+  const [renomeando, setRenomeando] = useState(false);
+  const servidores = useApp((s) => s.servers.filter((x) => x.owner.kind === "Session" && x.owner.id === task.id).length);
+  const ativo = isTaskActive(task.state);
+  const falhar = (e: unknown) => onError?.(errorMessage(e));
+
+  /** Grava o nome novo; vazio apaga o título e volta ao texto do primeiro pedido. */
+  const gravarNome = async (valor: string) => {
+    setRenomeando(false);
+    if (valor.trim() === taskTitle(task)) return;
+    try {
+      await api.taskSetTitle(task.id, valor);
+      await useApp.getState().refreshTasks();
+      avisarOpcoes(task.id);
+      onError?.(null);
+    } catch (e) {
+      falhar(e);
+    }
+  };
+
+  // Mesma regra do menu da lista de sessões: devolve o último nome do titler;
+  // se a conversa nunca teve um, pede ao titler.
+  const nomeAutomatico = async () => {
+    try {
+      const voltou = await api.taskRestoreAutoTitle(task.id);
+      if (!voltou && !ativo) await api.taskRetitle(task.id);
+      await useApp.getState().refreshTasks();
+      avisarOpcoes(task.id);
+      onError?.(null);
+    } catch (e) {
+      falhar(e);
+    }
+  };
+
+  return (
+    <Secao id="acoes" titulo="Ações da sessão" resumo={taskTitle(task)}>
+      {renomeando ? (
+        <input
+          autoFocus
+          className="sel-search pop-input"
+          aria-label={`Novo nome da sessão #${task.id}`}
+          placeholder="Vazio volta ao texto do primeiro pedido"
+          defaultValue={taskTitle(task)}
+          onBlur={(e) => void gravarNome(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void gravarNome(e.currentTarget.value);
+            // Escape só fecha a edição; o `blur` que vem junto não grava.
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              e.preventDefault();
+              setRenomeando(false);
+            }
+          }}
+        />
+      ) : (
+        <p className="pop-help opt-nome" title={taskTitle(task)}>
+          <b>{taskTitle(task)}</b> · #{task.id}
+        </p>
+      )}
+      <div className="opt-acoes">
+        <button type="button" className="ui-btn g sm" onClick={() => setRenomeando(true)} disabled={renomeando}>
+          <Icon name="pencil" size={12} /> Renomear
+        </button>
+        {task.title && !task.title_auto && (
+          <button type="button" className="ui-btn g sm" onClick={() => void nomeAutomatico()}>
+            Voltar ao nome automático
+          </button>
+        )}
+        <button
+          type="button"
+          className="ui-btn g sm"
+          disabled={!canFork(task)}
+          title={
+            canFork(task)
+              ? "Abre uma cópia desta conversa em outra aba para testar outro caminho. A original continua como está (a pasta é a mesma)."
+              : "Só no modo Direto na pasta, com a sessão da CLI aberta e o turno parado."
+          }
+          onClick={() => onPedido("ramificar")}
+        >
+          <Icon name="splitH" size={12} /> Ramificar
+        </button>
+        <button
+          type="button"
+          className="ui-btn g sm"
+          title="Subagentes e tarefas em segundo plano desta sessão (painel direito)"
+          onClick={() => onPedido("mapa")}
+        >
+          <Icon name="tree" size={12} /> Mapa de agentes
+        </button>
+        <button
+          type="button"
+          className="ui-btn g sm"
+          title="Servidores iniciados por esta sessão"
+          onClick={() => onPedido("servidores")}
+        >
+          <Icon name="server" size={12} /> {servidores === 0 ? "Servidores (nenhum)" : servidores === 1 ? "1 servidor" : `${servidores} servidores`}
+        </button>
+      </div>
+    </Secao>
+  );
+}
+
+/**
+ * Som e aviso do fim do turno. Hoje são opções gerais (as mesmas de
+ * Configurações › Aparência), não da conversa: o painel diz isso.
+ */
+function Notificacoes() {
+  const cfg = useIlhaConfig();
+  return (
+    <Secao id="notificacoes" titulo="Notificações" resumo={cfg.som ? "som ligado" : "som desligado"} aberta={false}>
+      <p className="pop-help">Valem para todas as conversas, não só para esta.</p>
+      <div className="pop-row">
+        <label className="pop-switch" title="Toca só quando nem o Argus nem a ilha estão em foco.">
+          <input type="checkbox" checked={cfg.som} onChange={(e) => gravarConfig({ som: e.target.checked })} />
+          <span>Som no fim do turno</span>
+        </label>
+      </div>
+      <div className="pop-row">
+        <label className="pop-switch" title="Escondida, a ilha fica numa faixa fina na borda; o aviso de fim de turno a abre sozinho por alguns segundos.">
+          <input type="checkbox" checked={!cfg.ocultar} onChange={(e) => gravarConfig({ ocultar: !e.target.checked })} />
+          <span>Ilha sempre visível</span>
+        </label>
+      </div>
+      <p className="pop-help">O aviso de turno concluído, com falha ou parado aparece na ilha flutuante.</p>
+    </Secao>
   );
 }
 

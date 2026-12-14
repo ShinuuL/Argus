@@ -6,8 +6,10 @@ import {
   api,
   errorMessage,
   isTaskActive,
+  onOpcoesAcao,
   onOrch,
   onProjectChanged,
+  onSessaoOpcoes,
   onWorkspaceChanged,
   onPtyMissingCommand,
   onServersChanged,
@@ -16,6 +18,7 @@ import {
   type Unlisten,
 } from "@/api";
 import { useApp } from "./app";
+import { useLayout } from "./layout";
 import { useMural } from "./mural";
 import { activeTab, useWorkbench } from "./workbench";
 import { chatKey, useChat } from "@/views/chat/store";
@@ -104,6 +107,18 @@ export function startApp(): () => void {
     onProjectChanged(({ path, status }) => useApp.getState().setStatus(path, status)),
     onWorkspaceChanged((info) => useApp.getState().setProjects(info)),
     onServersChanged((servers) => useApp.setState({ servers })),
+    // Opções de uma conversa mudadas na janela flutuante (acesso, modelo, título…).
+    onSessaoOpcoes(({ task }) => {
+      if (task != null) refreshTasks();
+    }),
+    // Ações que a janela flutuante pede à principal (o Rust já a trouxe à frente).
+    onOpcoesAcao(({ task, acao }) => {
+      const wb = useWorkbench.getState();
+      if (acao === "configuracoes") return wb.openPage("settings");
+      if (acao === "servidores") return useLayout.getState().openServersPanel({ kind: "Session", id: task });
+      wb.openSession(task);
+      if (acao === "mapa") useLayout.getState().openRight("agents");
+    }),
     onPtyMissingCommand(({ command, plan }) =>
       useApp.getState().requestInstall({
         title: `Instalar ${command}?`,

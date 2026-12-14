@@ -2852,7 +2852,12 @@ impl Orchestrator {
         log.latency("result", timer.elapsed_ms());
         let st = if let Some(msg) = open_error { TaskState::Failed(msg) }
             else if was_cancelled { TaskState::Cancelled }
-            else if ended { TaskState::Completed }
+            else if ended {
+                // `Result { ok: false }` do ACP também é falha, mesmo com o
+                // fim da sessão recebido e o host preservado.
+                let falhou = self.inner.fim_turno.lock().unwrap().get(&id).is_some_and(|f| f.ok == Some(false));
+                if falhou { TaskState::Failed("o agente informou falha no turno".into()) } else { TaskState::Completed }
+            }
             else { TaskState::Failed("host ACP encerrou antes do resultado".into()) };
         Ok((st, used.load(Ordering::SeqCst)))
     }
@@ -3540,7 +3545,11 @@ impl Orchestrator {
         let st = if cancelled {
             TaskState::Cancelled
         } else if ended {
-            TaskState::Completed
+            // O `result` ter chegado não basta: a CLI pode informar falha nele
+            // (modelo inexistente, por exemplo) e manter o host vivo. A mesma
+            // regra do turno por processo vale aqui.
+            let falhou = self.inner.fim_turno.lock().unwrap().get(&id).is_some_and(|f| f.ok == Some(false));
+            if falhou { TaskState::Failed("o agente informou falha no turno".into()) } else { TaskState::Completed }
         } else {
             TaskState::Failed("host da CLI encerrou antes do resultado".into())
         };
@@ -3782,28 +3791,33 @@ impl Orchestrator {
             }
         });
 
-        let result = tokio::select! {
+        let (result, end) = tokio::select! {
             s = child.wait() => {
                 let _ = out_task.await;
                 let _ = err_task.await;
                 let s = s?;
-                (if s.success() { TaskState::Completed } else { TaskState::Failed(format!("código de saída {:?}", s.code())) },
+                (if s.success() { None } else { Some(TaskState::Failed(format!("código de saída {:?}", s.code()))) },
                  TurnEnd::Exited { ok: s.success() })
             }
             _ = cancel.notified() => {
                 kill_tree(&mut child).await;
                 out_task.abort();
                 err_task.abort();
-                (TaskState::Cancelled, TurnEnd::Cancelled)
+                (Some(TaskState::Cancelled), TurnEnd::Cancelled)
             }
         };
-        let (result, end) = result;
         log.latency("result", timer.elapsed_ms());
         let tail = tracker.lock().unwrap_or_else(|e| e.into_inner()).finish(end);
         for ev in tail {
             self.record_turn_event(id, task, turn, ev, turn_model.as_deref(), &used_model);
         }
-        Ok((result, used_model.load(Ordering::SeqCst)))
+        let st = result.unwrap_or_else(|| {
+            // Saída 0 não basta: o próprio agente pode mandar `Result { ok: false }`
+            // (modelo inexistente, por exemplo) e pedir falha com código 0.
+            let falhou = self.inner.fim_turno.lock().unwrap().get(&id).is_some_and(|f| f.ok == Some(false));
+            if falhou { TaskState::Failed("o agente informou falha no turno".into()) } else { TaskState::Completed }
+        });
+        Ok((st, used_model.load(Ordering::SeqCst)))
     }
 
     /// Diff das mudanças da tarefa (inclui arquivos novos). No modo isolado, o que
@@ -5298,6 +5312,65 @@ mod tests {
         assert_eq!(cartoes(&o), base + 2, "\"Conferir de novo\" não mostrou o pedido");
     }
 
+    /// Provedor falso que informa falha no `Result` e sai com código 0, como a
+    /// CLI do claude faz quando o modelo não existe. Cada palavra da linha vira
+    /// um evento `Result` com o `ok` ajustado.
+    struct FakeResult(PathBuf);
+    impl AgentProvider for FakeResult {
+        fn id(&self) -> &str {
+            "fake-result"
+        }
+        fn display_name(&self) -> &str {
+            "Fake Result"
+        }
+        fn detect(&self) -> Option<PathBuf> {
+            None
+        }
+        fn login_status(&self) -> LoginStatus {
+            LoginStatus::Unknown
+        }
+        fn login_command(&self) -> CommandSpec {
+            CommandSpec::new("cmd")
+        }
+        fn task_command(&self, p: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd).stdin(p);
+            let script = self.0.to_string_lossy().into_owned();
+            c.args = if cfg!(windows) { vec!["/c".into(), script] } else { vec![script] };
+            c
+        }
+        fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
+            match l.trim() {
+                "RESULT_OK" => vec![AgentEvent::Result { ok: true, summary: String::new(), cost: None }],
+                "RESULT_ERRO" => vec![AgentEvent::Result { ok: false, summary: "modelo inexistente".into(), cost: None }],
+                _ => Vec::new(),
+            }
+        }
+    }
+
+    /// `Result { ok: false }` com saída 0 não pode virar "Concluída": o estado
+    /// final respeita o que o agente informou, não só o código do processo.
+    #[tokio::test]
+    async fn resultado_com_erro_e_saida_zero_e_falha() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join(if cfg!(windows) { "res.cmd" } else { "res.sh" });
+        std::fs::write(&script, "echo RESULT_ERRO\n").unwrap();
+        let dbp = dir.path().join("f.db");
+        let o = Orchestrator::with_db(vec![Arc::new(FakeResult(script))], Some(Db::open(&dbp).unwrap()));
+        let id = o.submit(dir.path(), "fake-result", "oi").unwrap();
+        match wait_final(&o, id).await {
+            TaskState::Failed(msg) => assert!(msg.contains("agente informou falha"), "{msg}"),
+            other => panic!("esperado Failed, veio {other:?}"),
+        }
+        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+
+        // O caminho de sucesso continua igual: saída 0 com `Result { ok: true }`.
+        let script = dir.path().join(if cfg!(windows) { "res2.cmd" } else { "res2.sh" });
+        std::fs::write(&script, "echo RESULT_OK\n").unwrap();
+        let o = Orchestrator::new(vec![Arc::new(FakeResult(script))]);
+        let id = o.submit(dir.path(), "fake-result", "oi").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+    }
+
     /// Provider ACP falso: um script devolve `initialize` e um erro em
     /// `session/new`, sem depender da CLI do opencode.
     struct FakeAcp(PathBuf);
@@ -5396,6 +5469,74 @@ mod tests {
             }
             if l.contains("\"result\"") {
                 vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+            } else {
+                vec![]
+            }
+        }
+        fn host_turn_ended(&self, l: &str) -> bool {
+            l.contains("\"result\"")
+        }
+    }
+
+    /// Host persistente que devolve um `result` com `is_error` ajustável. Serve
+    /// para provar o bug do claude em modo host: a CLI informa falha no `result`
+    /// mas mantém o processo vivo, então o código de saída não existe.
+    struct HostResult(PathBuf);
+    impl HostResult {
+        fn new(dir: &Path, erro: bool) -> Self {
+            let script = dir.join(if cfg!(windows) { "result.cmd" } else { "result.sh" });
+            let is_error = if erro { "true" } else { "false" };
+            let body = if cfg!(windows) {
+                format!(
+                    "@echo off\r\necho SESSION:host-result\r\n:loop\r\nset /p l=\r\nif errorlevel 1 exit /b\r\necho {{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"%l%\"],\"is_error\":{is_error}}}\r\ngoto loop\r\n"
+                )
+            } else {
+                format!(
+                    "echo SESSION:host-result; while read l; do printf '{{\"type\":\"result\",\"subtype\":\"success\",\"user_message_uuids\":[\"%s\"],\"is_error\":{is_error}}}\\n' \"$l\"; done\n"
+                )
+            };
+            std::fs::write(&script, body).unwrap();
+            Self(script)
+        }
+    }
+    impl AgentProvider for HostResult {
+        fn id(&self) -> &str {
+            "hostresult"
+        }
+        fn display_name(&self) -> &str {
+            "Host Result"
+        }
+        fn detect(&self) -> Option<PathBuf> {
+            None
+        }
+        fn login_status(&self) -> LoginStatus {
+            LoginStatus::Unknown
+        }
+        fn login_command(&self) -> CommandSpec {
+            CommandSpec::new("cmd")
+        }
+        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+            CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).stdin(prompt).cwd(cwd)
+        }
+        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+            let script = self.0.to_string_lossy().into_owned();
+            let c = if cfg!(windows) {
+                CommandSpec::new("cmd").arg("/c").arg(script)
+            } else {
+                CommandSpec::new("sh").arg(script)
+            };
+            Some(c.cwd(cwd))
+        }
+        fn host_message(&self, _prompt: &str, id: &str) -> String {
+            id.to_string()
+        }
+        fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
+            if let Some(s) = l.trim().strip_prefix("SESSION:") {
+                return vec![AgentEvent::Session(s.to_string())];
+            }
+            if l.contains("\"result\"") {
+                let erro = l.contains("\"is_error\":true");
+                vec![AgentEvent::Result { ok: !erro, summary: String::new(), cost: None }]
             } else {
                 vec![]
             }
@@ -5747,6 +5888,29 @@ mod tests {
         assert_eq!(turns.len(), 2, "dois turnos no mesmo host: {raw}");
         let hid = hosts[0].trim_start_matches("host ");
         assert!(turns.iter().all(|t| t.trim_start_matches("turno ") == hid), "{raw}");
+        o.discard_host(id);
+    }
+
+    /// O relato original do bug: o claude em host persistente manda
+    /// `Result { ok: false }` e mantém o processo vivo. Chegar do `result` não
+    /// pode virar "Concluída"; o sucesso continua igual.
+    #[tokio::test]
+    async fn host_result_com_erro_e_saida_zero_e_falha() {
+        let dir = tempfile::tempdir().unwrap();
+        let dbp = dir.path().join("f.db");
+        let o = Orchestrator::with_db(vec![Arc::new(HostResult::new(dir.path(), true))], Some(Db::open(&dbp).unwrap()));
+        let id = o.submit(dir.path(), "hostresult", "oi").unwrap();
+        match wait_final(&o, id).await {
+            TaskState::Failed(msg) => assert!(msg.contains("agente informou falha"), "{msg}"),
+            other => panic!("esperado Failed, veio {other:?}"),
+        }
+        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+        o.discard_host(id);
+
+        let dbp = dir.path().join("ok.db");
+        let o = Orchestrator::with_db(vec![Arc::new(HostResult::new(dir.path(), false))], Some(Db::open(&dbp).unwrap()));
+        let id = o.submit(dir.path(), "hostresult", "oi").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.discard_host(id);
     }
 
@@ -6640,10 +6804,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let init = r#"{"jsonrpc":"2.0","id":"argus-acp-1","result":{}}"#;
         let err = r#"{"jsonrpc":"2.0","id":"argus-acp-2","error":{"code":-32603,"message":"sessao recusada"}}"#;
+        // Espera as duas linhas que o Argus escreve (`initialize` e
+        // `session/new`) antes de responder. Com `sleep` puro, num runner
+        // carregado o processo podia sair antes do `write_line` e o teste via
+        // "broken pipe" no lugar do erro da sessão.
         let script = if cfg!(windows) {
-            format!("@echo off\r\nping -n 2 127.0.0.1 >NUL\r\necho {init}\r\necho {err}\r\n")
+            format!("@echo off\r\nset /p ini=\r\nset /p abertura=\r\necho {init}\r\necho {err}\r\nping -n 2 127.0.0.1 >NUL\r\n")
         } else {
-            format!("#!/bin/sh\nsleep 1\necho '{init}'\necho '{err}'\n")
+            format!("#!/bin/sh\nread ini\nread abertura\necho '{init}'\necho '{err}'\nsleep 1\n")
         };
         let path = dir.path().join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
         std::fs::write(&path, script).unwrap();
@@ -6774,6 +6942,42 @@ mod tests {
         assert_eq!(wait_final(&o, id).await, TaskState::Cancelled);
         let h = o.history(id);
         assert!(!h.iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })), "cancelamento confirmado não é falha: {h:?}");
+    }
+
+    /// ACP também pode fechar a sessão com `stopReason: cancelled` sem o
+    /// usuário ter pedido para parar. Isso vira `Result { ok: false }` e não
+    /// pode ser tratado como turno concluído só porque a sessão terminou.
+    #[tokio::test]
+    async fn acp_result_com_erro_nao_vira_concluido() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |stop: &str, db: &str| {
+            let init = r#"{"jsonrpc":"2.0","id":"argus-acp-1","result":{}}"#;
+            let session = r#"{"jsonrpc":"2.0","id":"argus-acp-2","result":{"sessionId":"ses_1"}}"#;
+            let prompt = format!(r#"{{"jsonrpc":"2.0","id":"argus-acp-3","result":{{"stopReason":"{stop}","usage":{{}}}}}}"#);
+            let script = if cfg!(windows) {
+                format!("@echo off\r\nset /p ini=\r\necho {init}\r\nset /p abertura=\r\necho {session}\r\nset /p pedido=\r\necho {prompt}\r\nping -n 2 127.0.0.1 >NUL\r\n")
+            } else {
+                format!("#!/bin/sh\nread ini\necho '{init}'\nread abertura\necho '{session}'\nread pedido\necho '{prompt}'\nsleep 1\n")
+            };
+            let path = dir.path().join(format!("acp-{db}.{}", if cfg!(windows) { "cmd" } else { "sh" }));
+            std::fs::write(&path, script).unwrap();
+            let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join(db)).unwrap()));
+            let id = o.submit(dir.path(), "fake-acp", "oi").unwrap();
+            (o, id)
+        };
+
+        let (o, id) = run("cancelled", "erro.db");
+        match wait_final(&o, id).await {
+            TaskState::Failed(msg) => assert!(msg.contains("agente informou falha"), "{msg}"),
+            other => panic!("esperado Failed, veio {other:?}"),
+        }
+        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+        o.discard_acp_host(id);
+
+        let (o, id) = run("end_turn", "ok.db");
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        assert!(!o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+        o.discard_acp_host(id);
     }
 
     #[tokio::test]

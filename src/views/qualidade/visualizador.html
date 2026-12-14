@@ -23,16 +23,19 @@ html,body{background:#000;color:#eef5ff;height:100%;overflow:hidden;font-family:
 #nota span{font-size:13px;color:#9fb4d4}
 #legenda{display:inline-block;background:#04080fe0;border:1px solid #1b2a45;border-radius:10px;padding:10px 14px;margin-top:16px;font:400 12.5px/1.9 Jet,monospace;color:#8c9cb8}
 #legenda i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px}
-#pastas{position:fixed;left:24px;right:390px;bottom:18px;display:flex;flex-wrap:wrap;gap:8px}
+#pastas{position:fixed;left:24px;right:390px;bottom:18px;display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;scrollbar-width:none}
+#pastas::-webkit-scrollbar{display:none}
+#pastas button{flex:none}
 #pastas button,#vistas button{font:400 13px Jet,monospace;color:#fff;background:#080d16e6;border:1px solid #22304a;border-radius:8px;padding:8px 12px;cursor:pointer}
 #pastas button:hover,#vistas button:hover,#rotulos button:hover{border-color:#2f81ff}
 #vistas{position:fixed;right:390px;top:18px;display:flex;gap:6px}
-#painel{position:fixed;right:18px;top:18px;bottom:18px;width:350px;background:#030a17ee;border:1px solid #16315c;border-radius:12px;padding:20px;overflow:auto}
+#painel{position:fixed;right:18px;top:18px;bottom:18px;width:350px;background:#030a17ee;border:1px solid #16315c;border-radius:12px;padding:20px;overflow-x:hidden;overflow-y:auto}
+#painel .lista span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
 #painel h2{font-size:21px;word-break:break-all}
 #painel p{color:#9fb4d4;font-size:14px;margin:4px 0 14px}
 #painel li{list-style:none;border-left:3px solid #2f81ff;padding:6px 0 6px 12px;margin-bottom:8px;font-size:14.5px;line-height:1.4}
 #painel li.o{border-color:#ffc04d}
-#painel .lista button{display:flex;justify-content:space-between;width:100%;background:none;border:0;border-bottom:1px solid #16315c;color:#fff;font:15px Chakra;padding:8px 0;cursor:pointer;text-align:left}
+#painel .lista button{display:flex;justify-content:space-between;gap:12px;width:100%;background:none;border:0;border-bottom:1px solid #16315c;color:#fff;font:15px Chakra;padding:8px 0;cursor:pointer;text-align:left}
 body.cheio #painel{display:none}
 body.cheio #pastas{right:24px}
 body.cheio #vistas{right:18px}
@@ -311,7 +314,7 @@ function acender(filtro) {
 function lista() {
   escolhido = null; acender(null);
   $('#painel').innerHTML = '<h2>Onde olhar primeiro</h2><p>Os piores arquivos</p><div class="lista">' +
-    [...D.units].sort((a, b) => a.nota - b.nota).slice(0, 16).map(u => `<button data-u="${esc(u.nome)}"><span>${esc(u.nome)}</span><b style="color:${hex(u.nota)}">${u.nota}</b></button>`).join('') + '</div>';
+    [...D.units].sort((a, b) => a.nota - b.nota).slice(0, 16).map(u => `<button data-u="${esc(u.nome)}" title="${esc(u.nome)}"><span>${esc(u.nome)}</span><b style="color:${hex(u.nota)}">${u.nota}</b></button>`).join('') + '</div>';
 }
 function abrir(nome, voar) {
   const u = D.units.find(x => x.nome === nome); escolhido = nome;
@@ -331,7 +334,7 @@ function distrito(nome) {
   acender(p => p.pasta === nome);
   vista({tx: d.x, tz: d.z, ty: 1, dist: Math.max(20, Math.max(d.w, d.d) * 2.1)});
   $('#painel').innerHTML = `<h2>${esc(nome)}/</h2><p>Do pior para o melhor</p><div class="lista">` +
-    D.units.filter(u => u.pasta === nome).sort((a, b) => a.nota - b.nota).map(u => `<button data-u="${esc(u.nome)}"><span>${esc(u.nome)}</span><b style="color:${hex(u.nota)}">${u.nota}</b></button>`).join('') +
+    D.units.filter(u => u.pasta === nome).sort((a, b) => a.nota - b.nota).map(u => `<button data-u="${esc(u.nome)}" title="${esc(u.nome)}"><span>${esc(u.nome)}</span><b style="color:${hex(u.nota)}">${u.nota}</b></button>`).join('') +
     '<button data-v="lista"><span>Voltar à lista geral</span></button></div>';
 }
 
@@ -368,13 +371,16 @@ const zoom = f => Blocos.camera({dist: Math.min(150, Math.max(8, Blocos.camT.dis
   const r = D.resumo;
   $('#nota').innerHTML = [[r.nota, 'nota geral', '#fff'], [r.vermelhas, 'ruins', '#ff5d66'], [r.amarelas, 'atenção', '#ffc04d'], [r.verdes, 'tranquilos', '#3fb7a3']]
     .map(([n, t, k]) => `<div><b style="color:${k}">${n}</b><span>${t}</span></div>`).join('');
-  const chip = d => `${esc(d.nome)}${d.ruins ? `<em>${d.ruins} ${d.ruins > 1 ? 'ruins' : 'ruim'}</em>` : ''}`;
+  // Caminho longo vira as duas últimas pastas: com o nome inteiro os botões
+  // quebravam em várias linhas e cobriam a legenda e a própria cidade.
+  const curto = n => { const p = n.split('/'); return p.length > 2 ? '…/' + p.slice(-2).join('/') : n; };
+  const chip = d => `${esc(curto(d.nome))}${d.ruins ? `<em>${d.ruins} ${d.ruins > 1 ? 'ruins' : 'ruim'}</em>` : ''}`;
   // Projeto com muitas pastas: rótulo na cidade e atalho embaixo só para as que têm arquivo
   // ruim (até 14); as demais continuam a um clique no próprio prédio.
   const todas = [...cidade.distritos].sort((a, b) => b.ruins - a.ruins);
   const ordem = todas.length > 14 ? todas.filter(d => d.ruins).slice(0, 14) : todas;
-  $('#rotulos').innerHTML = ordem.map(d => `<button data-d="${esc(d.nome)}">${chip(d)}</button>`).join('');
-  $('#pastas').innerHTML = ordem.map(d => `<button data-d="${esc(d.nome)}">${chip(d)}</button>`).join('');
+  $('#rotulos').innerHTML = ordem.map(d => `<button data-d="${esc(d.nome)}" title="${esc(d.nome)}">${chip(d)}</button>`).join('');
+  $('#pastas').innerHTML = ordem.map(d => `<button data-d="${esc(d.nome)}" title="${esc(d.nome)}">${chip(d)}</button>`).join('');
   Blocos.camera(Object.assign({sx: centro(), sy: .02}, GERAL, {dist: 120}), true);
   vista(GERAL); lista();
   Blocos.aoDesenhar((t, dt) => {

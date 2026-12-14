@@ -14,6 +14,7 @@ import {
   Server,
   Settings,
   Bot,
+  Crosshair,
   Smartphone,
   SquareTerminal,
 } from "lucide-react";
@@ -33,6 +34,8 @@ export const TOP: { id: Area; label: string; icon: LucideIcon }[] = [
   { id: "background", label: "Segundo plano", icon: Layers },
   // Rolo de registro: a trilha é cronológica e se lê de cima para baixo.
   { id: "audit", label: "Auditoria", icon: ScrollText },
+  // Mira: a varredura aponta onde olhar primeiro (mesmo ícone da aba antiga).
+  { id: "qualidade", label: "Mapa de qualidade", icon: Crosshair },
 ];
 
 /** Ícone de cada área (o mesmo da barra), para a paleta Ctrl+K. */

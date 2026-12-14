@@ -16,6 +16,7 @@ import SettingsArea from "./settings";
 import AgentsArea from "./agents";
 import AuditArea from "./audit";
 import BackgroundArea from "./background";
+import { QualidadePage } from "@/views/qualidade";
 
 /** "chat" e "terminal" têm layout próprio e não entram aqui. */
 export const AREA_VIEWS: Partial<Record<Area, ComponentType>> = {
@@ -26,6 +27,7 @@ export const AREA_VIEWS: Partial<Record<Area, ComponentType>> = {
   tasks: TasksArea,
   background: BackgroundArea,
   audit: AuditArea,
+  qualidade: QualidadePage,
   settings: SettingsArea,
   agents: AgentsArea,
 };

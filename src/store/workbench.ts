@@ -62,7 +62,7 @@ function toChat(): void {
   if (l.area !== "chat") l.setArea("chat");
 }
 
-const PAGE_AREAS: Partial<Record<PageId, Area>> = { devices: "devices", metrics: "metrics", settings: "settings", connections: "git" };
+const PAGE_AREAS: Partial<Record<PageId, Area>> = { devices: "devices", metrics: "metrics", settings: "settings", connections: "git", qualidade: "qualidade" };
 
 export const PAGES: { id: PageId; label: string; short: string; title: string }[] = [
   { id: "deps", label: "Dependências", short: "Deps.", title: "Dependências dos projetos" },

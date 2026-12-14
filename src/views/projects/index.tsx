@@ -20,8 +20,6 @@ import {
 } from "@/api";
 import { ContextMenu, type MenuItem } from "@/shell/ContextMenu";
 import { Icon } from "@/shell/icons";
-import { useActiveContext } from "@/shell/useActiveContext";
-import { MapaLateral } from "@/views/agentmap/AgentsPanel";
 import { activeTab, useApp, useLayout, useWorkbench } from "@/store";
 import { cancelTask, deleteClosedTasks, deleteTask, discardTask } from "@/views/session/actions";
 import { taskTitle } from "@/views/session/events";
@@ -449,8 +447,7 @@ function itensDoProjeto(p: Project, tasks: Task[]): MenuItem[] {
       disabled: !!p.missing,
       onSelect: () => {
         useApp.getState().select(p.path);
-        useLayout.getState().setArea("chat");
-        useWorkbench.getState().openPageTab("qualidade");
+        useLayout.getState().setArea("qualidade");
       },
     },
     {
@@ -467,8 +464,6 @@ function itensDoProjeto(p: Project, tasks: Task[]): MenuItem[] {
 type Menu = { x: number; y: number; items: MenuItem[] };
 
 export default function ProjectsView() {
-  // Sessão da aba em foco: o mapa de agentes do pé da barra mostra a dela.
-  const mapaTask = useActiveContext().taskId;
   const root = useApp((s) => s.root);
   const projects = useApp((s) => s.projects);
   const chatDir = useApp((s) => s.chatDir);
@@ -571,7 +566,6 @@ export default function ProjectsView() {
           </GrupoProjeto>
         ))}
       </div>
-      <MapaLateral taskId={mapaTask} />
       {(root && projects.length > 0) || sel.picking ? (
         <Rodape sel={sel} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} archivedCount={archivedCount} />
       ) : null}

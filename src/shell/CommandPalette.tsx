@@ -180,14 +180,6 @@ function abrirComoAba({ layout, wb }: Ctx, list: Cmd[]) {
     });
   }
   list.push({
-    id: "tabpage-qualidade",
-    group: "Abrir como aba",
-    label: "Mapa de qualidade",
-    keys: "mapa qualidade codigo varredura nota rotinas complexidade sql senha todo aba",
-    lead: <Icon name="crosshair" size={14} className="pal-ic" />,
-    run: () => (layout.setArea("chat"), wb.openPageTab("qualidade")),
-  });
-  list.push({
     id: "tabpage-melhorias",
     group: "Abrir como aba",
     label: "Melhorias",
