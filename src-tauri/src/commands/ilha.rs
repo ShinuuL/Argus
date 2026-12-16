@@ -157,6 +157,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     if !camada {
         marcar_utilitaria(&janela);
     }
+    vigiar_ponteiro(&janela);
     sem_aceleracao(&janela);
     janela.show()?;
     // Na camada não: no GTK isso zera o recorte de entrada, e a superfície do
@@ -228,25 +229,6 @@ fn preparar_camada(janela: &tauri::WebviewWindow) -> bool {
     }
     CAMADA.store(true, Ordering::Relaxed);
     eprintln!("ilha: superfície de camada (gtk-layer-shell), realizada={}", w.is_realized());
-    // No Wayland a página não recebe o `mouseleave` quando o ponteiro sai da
-    // região de entrada, e a posição global do ponteiro não existe: a ilha
-    // aberta só recolhia com clique dentro e depois fora. A entrada e a saída
-    // da superfície chegam ao GTK pelo compositor; repassa para a página.
-    // `Inferior` é o ponteiro passando para uma subjanela nossa, não saída.
-    for dentro in [true, false] {
-        let j = janela.clone();
-        let avisar = move |e: &gtk::gdk::EventCrossing| {
-            if e.detail() != gtk::gdk::NotifyType::Inferior {
-                let _ = j.emit_to(ILHA, ILHA_PONTEIRO, dentro);
-            }
-            gtk::glib::Propagation::Proceed
-        };
-        if dentro {
-            w.connect_enter_notify_event(move |_, e| avisar(e));
-        } else {
-            w.connect_leave_notify_event(move |_, e| avisar(e));
-        }
-    }
     // O WebKitGTK numa superfície de camada recém-mapeada não pinta o primeiro
     // quadro (visto no coucou); esconder e mostrar uma vez, logo depois do
     // primeiro `map`, resolve. O GTK refaz a região de entrada a cada `map`.
@@ -274,6 +256,75 @@ fn preparar_camada(janela: &tauri::WebviewWindow) -> bool {
 fn preparar_camada(_janela: &tauri::WebviewWindow) -> bool {
     false
 }
+
+/// Entrada e saída do ponteiro na ilha, do jeito do coucou
+/// (`watch_pointer_leave` em `platform/linux.rs`), avisadas à página por
+/// `ilha-ponteiro` só quando mudam.
+///
+/// Na camada a página não recebe `mouseleave`, e os eventos de cruzamento do
+/// GTK mentem: toda mudança da região de entrada (cada troca de estado da
+/// ilha) solta uma saída seguida de reentrada com o ponteiro parado em cima.
+/// Repassados um a um, a ilha recolhia debaixo do mouse. O vigia lê a cada
+/// 100 ms o foco do ponteiro do GDK (o `wl_pointer` do compositor; no X11, a
+/// janela sob o ponteiro): sobre a nossa é dentro, sobre outra é fora. Quando
+/// o GDK não sabe (foco vazio logo depois de a região mudar), vale o último
+/// cruzamento. A saída só é avisada depois de dois toques seguidos fora, para
+/// a saída falsa com reentrada logo em seguida não passar.
+#[cfg(target_os = "linux")]
+fn vigiar_ponteiro(janela: &tauri::WebviewWindow) {
+    use gtk::prelude::{DeviceExt, ObjectExt, SeatExt, WidgetExt};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let Ok(w) = janela.gtk_window() else { return };
+    // Último cruzamento do GTK. `Inferior` é o ponteiro indo para uma
+    // subjanela nossa, não saída.
+    let cruzou = Rc::new(Cell::new(false));
+    for dentro in [true, false] {
+        let c = cruzou.clone();
+        let marcar = move |e: &gtk::gdk::EventCrossing| {
+            if e.detail() != gtk::gdk::NotifyType::Inferior {
+                c.set(dentro);
+            }
+            gtk::glib::Propagation::Proceed
+        };
+        if dentro {
+            w.connect_enter_notify_event(move |_, e| marcar(e));
+        } else {
+            w.connect_leave_notify_event(move |_, e| marcar(e));
+        }
+    }
+    let j = janela.clone();
+    let fraca = w.downgrade();
+    // Começa como "fora" sem avisar: até o primeiro "dentro" a página segue
+    // pelos próprios eventos.
+    let avisado = Cell::new(false);
+    let fora_seguidas = Cell::new(0u8);
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+        let Some(w) = fraca.upgrade() else { return gtk::glib::ControlFlow::Break };
+        let foco = (|| {
+            let nossa = w.window()?;
+            let ponteiro = gtk::gdk::Display::default()?.default_seat()?.pointer()?;
+            let (sob, _, _) = ponteiro.window_at_position();
+            Some(sob.map(|s| s.toplevel() == nossa.toplevel()))
+        })()
+        .flatten();
+        let dentro = foco.unwrap_or_else(|| cruzou.get());
+        fora_seguidas.set(if dentro { 0 } else { fora_seguidas.get().saturating_add(1) });
+        if !dentro && fora_seguidas.get() < 2 {
+            return gtk::glib::ControlFlow::Continue;
+        }
+        if avisado.replace(dentro) != dentro {
+            if std::env::var_os("ARGUS_ILHA_LOG").is_some() {
+                eprintln!("ilha: ponteiro {} (foco do GDK: {foco:?})", if dentro { "entrou" } else { "saiu" });
+            }
+            let _ = j.emit_to(ILHA, ILHA_PONTEIRO, dentro);
+        }
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn vigiar_ponteiro(_janela: &tauri::WebviewWindow) {}
 
 /// Aplica o recorte de entrada guardado (`AREA` + deslocamento da moldura).
 /// Na camada, sem recorte conhecido, nada recebe o mouse: a superfície cobre

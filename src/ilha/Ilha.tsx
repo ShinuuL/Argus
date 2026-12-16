@@ -156,6 +156,11 @@ function usePonteiro(o: {
   const movendo = useRef(false);
   const parado = useRef<number | undefined>(undefined);
   const saida = useRef<number | undefined>(undefined);
+  /**
+   * Ponteiro sobre a ilha segundo o vigia do GTK (`vigiar_ponteiro` no Rust),
+   * só no Linux; `null` até o primeiro aviso, para não travar quem não avisa.
+   */
+  const ponteiro = useRef<boolean | null>(null);
 
   const enviarPosicao = () => {
     const p = alvo.current;
@@ -273,7 +278,8 @@ function usePonteiro(o: {
     if (!hover) return;
     let foraSeguidas = 0;
     const id = window.setInterval(() => {
-      if (arrastando.current) return;
+      // Com o vigia do GTK avisando, a saída já chega por `ilha-ponteiro`.
+      if (arrastando.current || ponteiro.current !== null) return;
       void api.ilhaCursorDentro().then(
         (dentroDela) => {
           foraSeguidas = dentroDela ? 0 : foraSeguidas + 1;
@@ -302,24 +308,25 @@ function usePonteiro(o: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Na superfície de camada (Wayland) a entrada e a saída vêm do GTK: o
-  // `mouseleave` da página não dispara e a ilha aberta não recolhia.
-  const cruzou = useRef({ onMouseEnter, onMouseLeave, hover });
-  cruzou.current = { onMouseEnter, onMouseLeave, hover };
+  // No Linux a entrada e a saída vêm do vigia do GTK: na camada o
+  // `mouseleave` da página não dispara. A entrada cancela sempre a saída
+  // pendente: antes, com `hover` ainda ligado, a reentrada era ignorada e a
+  // ilha recolhia debaixo do mouse.
+  const cruzou = useRef({ onMouseEnter, onMouseLeave });
+  cruzou.current = { onMouseEnter, onMouseLeave };
   useEffect(() => {
     const fim = onIlhaPonteiro((dentro) => {
-      const c = cruzou.current;
-      if (dentro) {
-        if (!c.hover) c.onMouseEnter();
-      } else {
-        c.onMouseLeave();
-      }
+      ponteiro.current = dentro;
+      if (dentro) cruzou.current.onMouseEnter();
+      else cruzou.current.onMouseLeave();
     });
     return () => void fim.then((f) => f());
   }, []);
 
   const handlers = {
-    onMouseEnter,
+    // O WebKitGTK pode entregar um `mouseenter` atrasado depois de o ponteiro
+    // sair da superfície; com o vigia dizendo "fora", ele não reabre a ilha.
+    onMouseEnter: () => ponteiro.current !== false && onMouseEnter(),
     onMouseLeave,
     onPointerDown,
     onPointerMove,
@@ -406,7 +413,7 @@ export default function Ilha() {
   const classe = classeDa(cfg.aparencia, cfg.borda, vert, estado, !!pedido, aviso && avisoAberto ? aviso.resultado : null);
 
   return (
-    <div className="ilha-area" style={disposicao?.area} {...handlers}>
+    <div className={MOLDURA_FIXA && (hover || expandida) ? "ilha-area ilha-area--viva" : "ilha-area"} style={disposicao?.area} {...handlers}>
       <div className={classe} style={disposicao?.ilha} data-area="ilha">
         {estado === "oculta" ? (
           <span className="ilha-faixa-oculta" aria-label="Ilha do Argus: passe o mouse para mostrar" />
