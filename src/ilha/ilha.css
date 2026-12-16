@@ -57,13 +57,7 @@ body {
 
 .ilha {
   --ilha-raio: 30px;
-  /* Opaco: na janela transparente o que fica atrás é outro app, e o texto dele vazava. */
-  --ilha-fundo:
-    var(--glass-sheen),
-    linear-gradient(160deg, color-mix(in srgb, var(--vidro-tint) 16%, transparent), transparent 60%),
-    var(--bg);
-  --ilha-mod: color-mix(in srgb, var(--text) 6%, transparent);
-  --ilha-borda: var(--ilha-luz);
+  /* Fundo, módulo e borda de cada material: materiais.css (Vidro, Nebulosa) e .ilha--oled abaixo. */
   --ilha-txt: var(--text);
   --ilha-txt-2: color-mix(in srgb, var(--text-2) 70%, var(--text));
   box-sizing: border-box;
@@ -89,7 +83,7 @@ body {
   display: block;
   width: 100%;
   height: 100%;
-  background: color-mix(in srgb, var(--vidro-tint) 55%, var(--bg));
+  background: color-mix(in srgb, var(--ilha-neb-1) 55%, var(--ilha-neb-fundo));
 }
 
 .ilha--oled .ilha-faixa-oculta {
@@ -390,7 +384,7 @@ body {
 
 .ilha--spatial .ilha-mod {
   box-shadow:
-    inset 0 1px 0 var(--glass-hilite),
+    inset 0 1px 0 color-mix(in srgb, var(--ilha-estrela) 10%, transparent),
     0 10px 24px color-mix(in srgb, var(--ilha-sombra) 50%, transparent);
 }
 
@@ -727,7 +721,7 @@ body {
 
 @media (prefers-reduced-transparency: reduce) {
   .ilha--spatial {
-    --ilha-fundo: var(--bg);
+    --ilha-fundo: var(--ilha-neb-fundo);
   }
 }
 
@@ -740,5 +734,76 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .ilha-selo--pedido {
     animation: none;
+  }
+}
+
+/* ---------- movimento ----------
+ * Com a moldura fixa (Linux) a ilha muda de tamanho pelo estilo inline da área
+ * e da ilha. As duas transitam com a mesma curva e a mesma duração, então a
+ * soma (posição na tela) também anda junto e a ilha cresce a partir do lugar
+ * dela. Abrir tem uma mola curta; recolher é mais rápido e sem mola. Sem a
+ * moldura (Windows) a janela muda de tamanho e só o conteúdo anima.
+ */
+.ilha-area {
+  --ilha-dur: 240ms;
+  --ilha-curva: cubic-bezier(0.4, 0, 0.2, 1);
+  transition: left var(--ilha-dur) var(--ilha-curva), top var(--ilha-dur) var(--ilha-curva),
+    width var(--ilha-dur) var(--ilha-curva), height var(--ilha-dur) var(--ilha-curva);
+}
+.ilha-area--aberta {
+  --ilha-dur: 360ms;
+  --ilha-curva: cubic-bezier(0.3, 1.25, 0.5, 1);
+}
+.ilha {
+  transition: left var(--ilha-dur) var(--ilha-curva), top var(--ilha-dur) var(--ilha-curva),
+    width var(--ilha-dur) var(--ilha-curva), height var(--ilha-dur) var(--ilha-curva),
+    border-radius var(--ilha-dur) var(--ilha-curva), border-color var(--dur-base) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+/* Conteúdo entra depois da forma: blocos da aberta em cascata, compacta em fade. */
+.ilha--aberta .ilha-corpo > * {
+  animation: ilha-entra 280ms var(--ease-out) both;
+}
+.ilha--aberta .ilha-corpo > :nth-child(2) { animation-delay: 30ms; }
+.ilha--aberta .ilha-corpo > :nth-child(3) { animation-delay: 60ms; }
+.ilha--aberta .ilha-corpo > :nth-child(4) { animation-delay: 90ms; }
+.ilha--aberta .ilha-corpo > :nth-child(n + 5) { animation-delay: 120ms; }
+.ilha--compacta .ilha-compacta {
+  animation: ilha-surge 200ms 60ms var(--ease-out) both;
+}
+@keyframes ilha-entra {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+@keyframes ilha-surge {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Clique: o que foi tocado afunda um pouco e volta. */
+.ilha button {
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.ilha button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.ilha-convs li > button:active {
+  transform: scale(0.98);
+}
+.ilha--compacta:not(.ilha--pedido):not(.ilha--aviso):hover {
+  border-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
+}
+.ilha--compacta:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ilha-area {
+    transition: none;
   }
 }

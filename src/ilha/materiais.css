@@ -1,0 +1,86 @@
+/*
+ * Materiais da ilha que aceitam as cores de Temas (Do tema, VS Code ou
+ * Personalizada): Vidro e Nebulosa. Os dois pintam com --ilha-neb-1/2/fundo
+ * (tokens.css; montar.tsx sobrescreve na cor Personalizada). Arquivo à parte
+ * porque a prévia de Configurações → Temas usa os mesmos materiais sem carregar
+ * o ilha.css (que mexe em html e body).
+ */
+
+/* ---------- material Vidro ----------
+ * Opaco: na janela transparente o que fica atrás é outro app, e o texto dele
+ * vazava. O vidro vem do brilho de cima, do tingimento e da borda de luz.
+ */
+.ilha--spatial {
+  --ilha-fundo:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--ilha-estrela) 7%, transparent),
+      color-mix(in srgb, var(--ilha-estrela) 1.5%, transparent) 40%,
+      transparent
+    ),
+    linear-gradient(160deg, color-mix(in srgb, var(--ilha-neb-1) 16%, transparent), transparent 60%),
+    var(--ilha-neb-fundo);
+  --ilha-mod: color-mix(in srgb, var(--text) 6%, transparent);
+  --ilha-borda: var(--ilha-luz);
+}
+
+/* ---------- material Nebulosa ----------
+ * Espaço opaco: estrelas finas, duas nuvens nas cores do tema e o fundo do tema
+ * por baixo (a última camada é sólida, nada de outro app vaza). Os módulos têm
+ * um véu escuro, para a nebulosa não competir com o texto. --ilha-int vem da
+ * intensidade escolhida em Temas (montar.tsx).
+ */
+.ilha--nebulosa {
+  --ilha-mod: color-mix(in srgb, var(--ilha-neb-fundo) 72%, transparent);
+  --ilha-borda: color-mix(in srgb, var(--accent-text) 28%, transparent);
+  --ilha-estrelas:
+    radial-gradient(1px 1px at 12% 22%, color-mix(in srgb, var(--ilha-estrela) 80%, transparent), transparent),
+    radial-gradient(1px 1px at 34% 78%, color-mix(in srgb, var(--ilha-estrela) 60%, transparent), transparent),
+    radial-gradient(1.5px 1.5px at 58% 14%, color-mix(in srgb, var(--ilha-estrela) 85%, transparent), transparent),
+    radial-gradient(1px 1px at 71% 62%, color-mix(in srgb, var(--ilha-estrela) 50%, transparent), transparent),
+    radial-gradient(1px 1px at 88% 30%, color-mix(in srgb, var(--ilha-estrela) 70%, transparent), transparent),
+    radial-gradient(1px 1px at 22% 55%, color-mix(in srgb, var(--ilha-estrela) 45%, transparent), transparent),
+    radial-gradient(1.5px 1.5px at 92% 85%, color-mix(in srgb, var(--ilha-estrela) 65%, transparent), transparent),
+    radial-gradient(1px 1px at 46% 40%, color-mix(in srgb, var(--ilha-estrela) 40%, transparent), transparent);
+  background:
+    var(--ilha-estrelas),
+    radial-gradient(60% 80% at 15% 10%, color-mix(in srgb, var(--ilha-neb-1) calc(34% * var(--ilha-int, 1)), transparent), transparent 70%),
+    radial-gradient(55% 70% at 90% 30%, color-mix(in srgb, var(--ilha-neb-2) calc(30% * var(--ilha-int, 1)), transparent), transparent 70%),
+    radial-gradient(70% 60% at 60% 110%, color-mix(in srgb, var(--ilha-neb-1) calc(22% * var(--ilha-int, 1)), transparent), transparent 70%),
+    var(--ilha-neb-fundo);
+  background-size:
+    180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px,
+    160% 160%, 160% 160%, 160% 160%, auto;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ilha-estrela) 8%, transparent);
+}
+.ilha--nebulosa.ilha--sem-estrelas {
+  --ilha-estrelas: linear-gradient(transparent, transparent);
+}
+/* Deriva só com a ilha aberta: a compacta fica parada e não repinta à toa. */
+.ilha--nebulosa.ilha--aberta:not(.ilha--parada) {
+  animation: ilha-deriva 28s ease-in-out infinite alternate;
+}
+@keyframes ilha-deriva {
+  from {
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0% 0%, 100% 0%, 50% 100%, 0 0;
+  }
+  to {
+    background-position: 30px 10px, 30px 10px, 30px 10px, 30px 10px, 30px 10px, 30px 10px, 30px 10px, 30px 10px, 30% 20%, 70% 30%, 40% 70%, 0 0;
+  }
+}
+.ilha--nebulosa .ilha-mod {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ilha-estrela) 6%, transparent);
+}
+.ilha--nebulosa .ilha-faixa-oculta {
+  background: color-mix(in srgb, var(--ilha-neb-1) 60%, var(--ilha-neb-fundo));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ilha--nebulosa {
+    background: var(--ilha-neb-fundo);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ilha--nebulosa {
+    animation: none !important;
+  }
+}

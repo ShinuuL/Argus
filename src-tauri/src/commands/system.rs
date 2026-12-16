@@ -89,6 +89,43 @@ pub async fn open_with_system(url: String) -> Result<(), String> {
     .await
 }
 
+/// Extensões que um link da conversa pode abrir no programa do sistema: a
+/// página montada no navegador e a imagem no visualizador, nunca o texto cru.
+const ABRIVEIS: &[&str] = &["html", "htm", "png", "jpg", "jpeg", "gif", "webp", "svg", "pdf"];
+
+/// Resolve o caminho de um link da conversa: absoluto como veio, relativo a
+/// partir da pasta do projeto. Só arquivo que existe e com extensão da lista.
+pub fn arquivo_abrivel(path: &str, root: Option<&str>) -> Result<PathBuf, String> {
+    let bruto = path.trim();
+    let bruto = bruto.strip_prefix("file://").unwrap_or(bruto);
+    let p = PathBuf::from(bruto);
+    let p = if p.is_absolute() {
+        p
+    } else {
+        match root {
+            Some(r) if !r.trim().is_empty() => PathBuf::from(r).join(p),
+            _ => return Err(format!("Caminho relativo sem pasta do projeto: {bruto}")),
+        }
+    };
+    let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    if !ABRIVEIS.contains(&ext.as_str()) {
+        return Err(format!("Este tipo de arquivo não abre pelo link: {}", p.display()));
+    }
+    let p = p.canonicalize().map_err(|_| format!("Arquivo não encontrado: {}", p.display()))?;
+    if !p.is_file() {
+        return Err(format!("Não é um arquivo: {}", p.display()));
+    }
+    Ok(p)
+}
+
+/// Abre no programa padrão do sistema um arquivo citado na conversa
+/// (HTML no navegador, imagem no visualizador).
+#[tauri::command]
+pub async fn system_open_file(path: String, root: Option<String>) -> Result<(), String> {
+    let p = arquivo_abrivel(&path, root.as_deref())?;
+    open_with_system(p.to_string_lossy().into_owned()).await
+}
+
 /// Caixa nativa de confirmação Sim/Não. true = Sim.
 #[tauri::command]
 pub async fn system_confirm(app: AppHandle, title: String, message: String, warn: Option<bool>) -> Result<bool, String> {
@@ -234,4 +271,24 @@ fn capturar(file: &std::path::Path, x: i32, y: i32, w: u32, h: u32) -> Result<bo
         return Ok(st.success());
     }
     Err("para fotografar a janela, instale o spectacle (KDE) ou, no X11, o ImageMagick".into())
+}
+
+#[cfg(test)]
+mod testes_arquivo_abrivel {
+    use super::arquivo_abrivel;
+
+    #[test]
+    fn so_abre_extensao_da_lista_e_arquivo_que_existe() {
+        let dir = std::env::temp_dir().join(format!("argus-abrivel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.html"), "<p>x</p>").unwrap();
+        std::fs::write(dir.join("a.sh"), "echo").unwrap();
+        let root = dir.to_string_lossy().into_owned();
+        assert!(arquivo_abrivel("a.html", Some(&root)).is_ok());
+        assert!(arquivo_abrivel(&dir.join("a.html").to_string_lossy(), None).is_ok());
+        assert!(arquivo_abrivel("a.sh", Some(&root)).is_err());
+        assert!(arquivo_abrivel("nao-existe.png", Some(&root)).is_err());
+        assert!(arquivo_abrivel("a.html", None).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

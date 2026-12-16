@@ -20,10 +20,12 @@ export { monaco };
 /** Tema do editor montado a partir dos tokens de cor; refeito quando o tema do app muda. */
 function applyEditorTheme(): void {
   const c = tokenColor;
+  /* No tema VS Code a sintaxe fica a do próprio vs-dark (Dark Modern); nos outros, a paleta do tema. */
+  const vscode = useTheme.getState().theme === "vscode";
   monaco.editor.defineTheme(MONACO_THEME, {
     base: "vs-dark",
     inherit: true,
-    rules: [
+    rules: vscode ? [] : [
       { token: "comment", foreground: c("text-2").slice(1), fontStyle: "italic" },
       { token: "keyword", foreground: c("accent-text").slice(1) },
       { token: "string", foreground: c("ok").slice(1) },

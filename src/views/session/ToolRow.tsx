@@ -6,6 +6,7 @@
 import { Fragment, memo, useState, type ReactNode } from "react";
 import { api } from "@/api";
 import { Icon, toolIcon } from "@/shell/icons";
+import { useTheme } from "@/store";
 
 type Input = Record<string, unknown>;
 
@@ -220,11 +221,38 @@ function inputText(name: string, input: unknown): string {
     .join("\n");
 }
 
+/**
+ * Uma faixa IN/OUT. No tema VS Code, como na extensão, a saída fica recortada
+ * (60 px; erro um pouco mais) com o fim desbotado, e um clique mostra tudo.
+ */
 function IoBlock({ label, text, error }: { label: "IN" | "OUT"; text: string; error?: boolean }) {
+  const corta = useTheme((s) => s.theme === "vscode") && label === "OUT";
+  const [inteira, setInteira] = useState(false);
+  const recortada = corta && !inteira && (text.split("\n").length > 3 || text.length > 240);
+  const abrir = () => {
+    if (!window.getSelection()?.toString()) setInteira(true);
+  };
   return (
-    <div className={`tl-io${error ? " error" : ""}`}>
+    <div className={`tl-io${error ? " error" : ""}${recortada ? " clip" : ""}${corta && inteira ? " full" : ""}`}>
       <span className="tl-io-label">{label}</span>
-      <pre>{text}</pre>
+      {recortada ? (
+        <pre
+          role="button"
+          tabIndex={0}
+          title="Mostrar a saída inteira"
+          onClick={abrir}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setInteira(true);
+            }
+          }}
+        >
+          {text}
+        </pre>
+      ) : (
+        <pre>{text}</pre>
+      )}
     </div>
   );
 }

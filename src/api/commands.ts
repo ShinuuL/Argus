@@ -679,6 +679,8 @@ export const systemUsage = (): Promise<SystemUsage> => invoke("system_usage");
 
 /** Abre uma URL http(s) no navegador padrão. */
 export const systemOpenUrl = (url: string): Promise<void> => invoke("system_open_url", { url });
+/** Abre no programa do sistema um .html/.png/... citado na conversa; relativo resolve pela pasta do projeto. */
+export const systemOpenFile = (path: string, root: string | null): Promise<void> => invoke("system_open_file", { path, root });
 
 /** Caixa nativa de confirmação Sim/Não; true = Sim. */
 /** `warn` = ícone de aviso (ações perigosas). */

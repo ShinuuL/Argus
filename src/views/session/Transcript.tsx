@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage, formatIntPt, formatTokensPt, formatUsdPt, type Caracterizacao, type Path, type Pricing, type TokenUsage } from "@/api";
 import { Icon } from "@/shell/icons";
+import { useLayout, useTheme } from "@/store";
 import { MessageView } from "@/views/chat";
 import { acpAskRef, isAskTool, parseAsk, splitAskBlock } from "./ask";
 import { AskCard } from "./AskCard";
@@ -1026,12 +1027,41 @@ function desenharItem(entry: ChatEntry, key: string, live: boolean, last: boolea
   }
 }
 
-/** O pedido do usuário, com "Voltar a este ponto" quando há ponto de retorno. */
+/**
+ * O pedido do usuário, com "Voltar a este ponto" quando há ponto de retorno.
+ * No tema VS Code, como na extensão, clicar no pedido o leva de volta à caixa
+ * para editar e mandar de novo (a conversa segue; o "Voltar" desfaz a pasta).
+ */
 function Pedido({ text, onRestore }: { text: string; onRestore: (() => void) | null }) {
-  if (!onRestore) return <MessageView event={{ User: text }} />;
+  const editavel = useTheme((s) => s.theme === "vscode");
+  const editar = () => {
+    // seleção de texto não é clique de editar
+    if (window.getSelection()?.toString()) return;
+    useLayout.getState().insertInComposer(text);
+  };
+  const msg = editavel ? (
+    <div
+      className="cv-user-edit"
+      role="button"
+      tabIndex={0}
+      title="Editar e mandar de novo"
+      onClick={editar}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          editar();
+        }
+      }}
+    >
+      <MessageView event={{ User: text }} />
+    </div>
+  ) : (
+    <MessageView event={{ User: text }} />
+  );
+  if (!onRestore) return msg;
   return (
     <div className="cv-user">
-      <MessageView event={{ User: text }} />
+      {msg}
       <button
         type="button"
         className="cv-restore"
@@ -1149,7 +1179,7 @@ export function Transcript(props: TranscriptProps) {
 
   return (
     <div ref={ref} className="cv-scroll" onScroll={onScroll}>
-      <div className="cv-col cv-log" data-ready={ready || undefined}>
+      <div className="cv-col cv-log" data-ready={ready || undefined} data-root={props.project ?? undefined}>
         {before}
         {turns.map((turn, t, all) => {
           const finished = t < turns.length - 1 || !taskActive;

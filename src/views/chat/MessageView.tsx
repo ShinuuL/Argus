@@ -50,6 +50,34 @@ export interface MarkdownProps {
  */
 export const Markdown = memo(function Markdown({ text, copyable = false, className }: MarkdownProps) {
   const html = useMemo(() => md(text), [text]);
+  const box = useRef<HTMLDivElement>(null);
+
+  // Nome de arquivo solto (sem pasta) só fica link se existir na pasta da conversa.
+  useEffect(() => {
+    const links = box.current?.querySelectorAll<HTMLAnchorElement>("a[data-check]");
+    if (!links?.length) return;
+    let vivo = true;
+    const desfaz = (a: HTMLAnchorElement) => a.replaceWith(document.createTextNode(a.textContent ?? ""));
+    for (const a of links) {
+      const root = a.closest<HTMLElement>("[data-root]")?.dataset.root;
+      if (!root) {
+        desfaz(a);
+        continue;
+      }
+      const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+      void api
+        .fsStat(`${root.replace(/[\\/]+$/, "")}${sep}${a.dataset.file ?? ""}`)
+        .then((st) => {
+          if (!vivo) return;
+          if (st.exists && !st.is_dir) a.removeAttribute("data-check");
+          else desfaz(a);
+        })
+        .catch(() => vivo && desfaz(a));
+    }
+    return () => {
+      vivo = false;
+    };
+  }, [html]);
 
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
@@ -58,6 +86,21 @@ export const Markdown = memo(function Markdown({ text, copyable = false, classNa
       e.preventDefault();
       const code = copy.closest(".chat-code")?.querySelector("pre")?.textContent ?? "";
       void copyText(code).then((ok) => flash(copy, ok));
+      return;
+    }
+    const file = target.closest<HTMLAnchorElement>("a[data-file]");
+    if (file) {
+      // arquivo citado: o sistema abre montado (navegador, visualizador); relativo resolve pela pasta da conversa
+      e.preventDefault();
+      const root = file.closest<HTMLElement>("[data-root]")?.dataset.root ?? null;
+      void api
+        .systemOpenFile(file.dataset.file ?? "", root)
+        .then(() => file.classList.remove("fail"))
+        .catch((err) => {
+          // sem toast no app: o motivo fica no próprio link (cor de erro + dica ao passar o mouse)
+          file.classList.add("fail");
+          file.title = String(err);
+        });
       return;
     }
     const link = target.closest<HTMLAnchorElement>("a[href]");
@@ -70,7 +113,7 @@ export const Markdown = memo(function Markdown({ text, copyable = false, classNa
 
   return (
     <div className={`chat-md-wrap${className ? ` ${className}` : ""}`}>
-      <div className="chat-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      <div ref={box} className="chat-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
       {copyable && (
         <div className="chat-msg-actions">
           <button

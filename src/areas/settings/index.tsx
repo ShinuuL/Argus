@@ -5,8 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage, formatIntPt, NO_WINDOWS, plural, samePath, type AuditAnchor, type AutostartInfo, type Path } from "@/api";
-import { CODE_FONTS, THEMES, UI_SCALES, useApp, useEditorSettings, useTheme, useWorkbench, VIDRO_PADRAO } from "@/store";
-import { gravarConfig, useIlhaConfig, type Aparencia } from "@/ilha/config";
+import { CODE_FONTS, UI_SCALES, useApp, useEditorSettings, useTheme, useWorkbench } from "@/store";
+import { gravarConfig, useIlhaConfig } from "@/ilha/config";
 import { Btn, Seg } from "@/ui/components";
 import { Chip, SideHeading, SideItem, SideList, type Tone, AreaStatus } from "@/ui";
 import ProvidersView, { useProviders } from "@/views/agents";
@@ -18,6 +18,7 @@ import PlayerPage from "@/views/player/Page";
 import { Select } from "@/shell/Select";
 import AgentDefsPage from "./AgentDefs";
 import PermissionsPage from "./Permissions";
+import TemasPage from "./Temas";
 import MemoryPage from "./Memory";
 import { McpServers, Plugins } from "./McpServers";
 import { PageBody } from "./PageBody";
@@ -28,6 +29,7 @@ import "./settings-area.css";
 
 type Page =
   | "aparencia"
+  | "temas"
   | "atalhos"
   | "inicializacao"
   | "provedores"
@@ -61,7 +63,8 @@ const GROUPS: { label: string; items: Item[] }[] = [
   {
     label: "Você",
     items: [
-      { id: "aparencia", label: "Aparência", keywords: "tema cores ardósia grafite noite oceano vidro fundo ilha flutuante som" },
+      { id: "aparencia", label: "Aparência", keywords: "tamanho escala fonte editor ilha flutuante esconder som posição" },
+      { id: "temas", label: "Temas", keywords: "tema cores bento oceano ciano âmbar violeta vidro vscode ilha nebulosa estrelas oled personalizar" },
       { id: "atalhos", label: "Atalhos", keywords: "teclado ctrl" },
     ],
   },
@@ -114,7 +117,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
 const ALL = GROUPS.flatMap((g) => g.items);
 
 /** Seção antiga do store (openSettings) → página nova. */
-const FROM_SECTION: Record<string, Page> = { theme: "aparencia", agents: "permissoes", providers: "provedores", imagens: "imagens", updates: "updates", project: "permissoes", subagentes: "subagentes", mcp: "mcp" };
+const FROM_SECTION: Record<string, Page> = { theme: "temas", agents: "permissoes", providers: "provedores", imagens: "imagens", updates: "updates", project: "permissoes", subagentes: "subagentes", mcp: "mcp" };
 
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -151,106 +154,12 @@ function useSideStatus(project: Path | null) {
 }
 
 function ThemePage() {
-  const theme = useTheme((s) => s.theme);
-  const setTheme = useTheme((s) => s.setTheme);
-  const { uiScale, setUiScale, codeFont, setCodeFont, accentColor, setAccentColor, vidroColor, setVidroColor } = useTheme();
+  const { uiScale, setUiScale, codeFont, setCodeFont } = useTheme();
   const ilha = useIlhaConfig();
   return (
-    <PageBody title="Aparência" lead="Tema, tamanho da interface e fonte do código. Vale para toda a interface, o editor e os terminais; a escolha fica lembrada.">
-      <p className="sa-group-h">Tema de cores</p>
-      <div className="set-themes" role="radiogroup" aria-label="Tema de cores">
-        {THEMES.map((t) => (
-          <button
-            key={t.id}
-            role="radio"
-            aria-checked={theme === t.id}
-            className={theme === t.id ? "set-theme on" : "set-theme"}
-            title={`Usar o tema ${t.label}`}
-            onClick={() => setTheme(t.id)}
-          >
-            <span className="set-swatch" data-theme={t.id} aria-hidden="true">
-              <span className="set-sw-side" />
-              <span className="set-sw-main">
-                <span className="set-sw-line" />
-                <span className="set-sw-line short" />
-                <span className="set-sw-btn" />
-              </span>
-            </span>
-            <span className="set-theme-name">
-              <b>{t.label}</b>
-              <span className="small">{t.hint}</span>
-            </span>
-          </button>
-        ))}
-      </div>
-      <div className="set-appear-rows">
-        {theme === "bento" && (
-          <div className="set-appear-row">
-            <div>
-              <b>Cor de destaque</b>
-              <p className="small">Troca o violeta dos botões, da seleção e do foco. Vale só no Bento e fica lembrada.</p>
-            </div>
-            <div className="set-accent-actions">
-              <input
-                type="color"
-                className="set-accent-input"
-                aria-label="Cor de destaque do tema Bento"
-                title="Escolher cor de destaque"
-                value={accentColor ?? "#7c6df2"}
-                onChange={(e) => setAccentColor(e.target.value)}
-              />
-              <button
-                type="button"
-                className="ui-btn g sm"
-                disabled={!accentColor}
-                onClick={() => setAccentColor(null)}
-              >
-                Restaurar
-              </button>
-            </div>
-          </div>
-        )}
-        {theme === "vidro" && (
-          <div className="set-appear-row">
-            <div>
-              <b>Cor do fundo</b>
-              <p className="small">
-                Tinge o fundo do Vidro e a ilha flutuante. O brilho fica sempre escuro, para o texto continuar legível.
-              </p>
-            </div>
-            <div className="set-accent-actions">
-              <input
-                type="color"
-                className="set-accent-input"
-                aria-label="Cor do fundo do tema Vidro"
-                title="Escolher a cor do fundo"
-                value={vidroColor ?? VIDRO_PADRAO}
-                onChange={(e) => setVidroColor(e.target.value)}
-              />
-              <button type="button" className="ui-btn g sm" disabled={!vidroColor} onClick={() => setVidroColor(null)}>
-                Restaurar o jade
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+    <PageBody title="Aparência" lead="Tamanho da interface, fonte do código e o comportamento da ilha flutuante. Cores e temas ficam em Temas.">
       <p className="sa-group-h">Ilha flutuante</p>
       <div className="set-appear-rows">
-        <div className="set-appear-row">
-          <div>
-            <b>Aparência da ilha</b>
-            <p className="small">Vidro segue o tema Vidro e a cor do fundo; OLED é uma pílula preta opaca, de contraste alto.</p>
-          </div>
-          <Seg
-            label="Aparência da ilha"
-            value={ilha.aparencia}
-            options={[
-              { value: "spatial", label: "Vidro" },
-              { value: "oled", label: "OLED" },
-            ]}
-            onChange={(v) => gravarConfig({ aparencia: v as Aparencia })}
-          />
-        </div>
         <div className="set-appear-row">
           <div>
             <b>Esconder a ilha</b>
@@ -770,6 +679,7 @@ export default function SettingsArea() {
       ) : (
         <div className="ui-area-main sa-main sa-page" aria-label={label}>
           {page === "aparencia" && <ThemePage />}
+          {page === "temas" && <TemasPage onAparencia={() => setPage("aparencia")} />}
           {page === "atalhos" && <ShortcutsPage />}
           {page === "provedores" && (
             <PageBody title="Provedores" lead="As CLIs de agente instaladas e o login de cada uma.">

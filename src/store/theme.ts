@@ -7,7 +7,7 @@ import { applyVidro, storedVidro, VIDRO_KEY } from "./vidro";
 
 export { VIDRO_PADRAO, vidroVars } from "./vidro";
 
-export type ThemeId = "bento" | "oceano" | "ciano" | "ambar" | "violeta" | "vidro";
+export type ThemeId = "bento" | "oceano" | "ciano" | "ambar" | "violeta" | "vidro" | "vscode";
 
 export const THEMES: { id: ThemeId; label: string; hint: string }[] = [
   { id: "bento", label: "Bento", hint: "cinza e violeta" },
@@ -16,6 +16,7 @@ export const THEMES: { id: ThemeId; label: string; hint: string }[] = [
   { id: "ambar", label: "Grafite", hint: "grafite e âmbar" },
   { id: "violeta", label: "Noite", hint: "noite e violeta" },
   { id: "vidro", label: "Vidro", hint: "vidro fosco, jade e ouro" },
+  { id: "vscode", label: "VS Code", hint: "Dark Modern e Claude Code" },
 ];
 
 const STORAGE_KEY = "argus.tema";

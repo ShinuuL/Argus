@@ -92,6 +92,8 @@
   --scrim: rgba(0, 0, 0, 0.6);
   --paper: #ffffff;
   --paper-ink: #000000;
+  /* Só o canal alfa dos gradientes de máscara (fade de borda); não é cor visível. */
+  --mask-solid: #000000;
 
   /* Derivados (nomes usados pelos componentes) */
   --bg-activity: var(--bg);
@@ -289,3 +291,70 @@
   --ilha-sombra: rgba(0, 0, 0, 0.45);
   --ilha-luz: rgba(255, 255, 255, 0.16);
 }
+
+/* ---------- VS Code: Dark Modern + a conversa da extensão do Claude Code ----------
+ * Paleta do tema Dark Modern do VS Code (editor #1f1f1f, barra lateral #181818,
+ * borda #2b2b2b, campo #313131/#3c3c3c, foco #0078d4). Os --vsc-* são só da
+ * conversa (src/styles/vscode.css): pontos da linha do tempo e botão de enviar
+ * nas cores da extensão. As cores de estado globais (--ok, --err...) ficam as
+ * mesmas dos outros temas.
+ */
+[data-theme="vscode"] {
+  --bg: #1f1f1f;
+  --page: #181818;
+  --surface: #181818;
+  --surface-2: #313131;
+  --border: #2b2b2b;
+  --border-strong: #3c3c3c;
+  --text: #cccccc;
+  --text-2: #9d9d9d;
+  --accent: #0078d4;
+  --accent-hover: #026ec1;
+  --on-accent: #ffffff;
+  --accent-text: #4daafc;
+  --selection: #04395e;
+  --focus: #0078d4;
+  --status-bg: #181818;
+  --on-status: #cccccc;
+  --bg-hover: #2a2d2e;
+  --bg-tabs: #181818;
+  --radius-panel: 0px;
+  --radius-lg: 8px;
+  --radius-xl: 8px;
+  --font-sans: system-ui, "Segoe WPC", "Segoe UI", "Ubuntu", "Droid Sans", sans-serif;
+  --font-mono-family: "Droid Sans Mono", "Cascadia Mono", Consolas, "Courier New", monospace;
+  --font-ui: 13px/1.4 var(--font-sans);
+  --font-mono: 12px var(--font-mono-family);
+
+  /* Só deste tema (vscode.css). */
+  --vsc-dot-ok: #74c991;
+  --vsc-dot-err: #c74e39;
+  --vsc-dot-warn: #e1c08d;
+  --vsc-clay: #c6613f;
+  --vsc-ivory: #faf9f5;
+  --vsc-orange: #d97757;
+  --vsc-tool-bg: #1f1f1f;
+}
+
+/* ---------- Ilha: material Nebulosa ----------
+ * Duas cores de nebulosa sobre o fundo do tema, com estrelas. A primeira é o
+ * acento do tema; a segunda é a cor vizinha de cada tema. O VS Code usa um
+ * fundo quase preto azulado e só azuis. Na cor "Personalizada" a ilha
+ * sobrescreve --ilha-neb-1/2/fundo (montar.tsx), escurecendo o fundo com
+ * --ilha-neb-escuro. Vale também em qualquer [data-theme], para a prévia em
+ * Temas pintar com o tema dela e não com o da janela.
+ */
+:root,
+[data-theme] {
+  --ilha-neb-1: var(--accent);
+  --ilha-neb-2: #3f6fd1;
+  --ilha-neb-fundo: var(--bg);
+  --ilha-neb-escuro: #000000;
+  --ilha-estrela: #ffffff;
+}
+[data-theme="bento"] { --ilha-neb-2: #d0609a; }
+[data-theme="ciano"] { --ilha-neb-2: #3f6fd1; }
+[data-theme="ambar"] { --ilha-neb-2: #c9563a; }
+[data-theme="violeta"] { --ilha-neb-2: #c95fc4; }
+[data-theme="vidro"] { --ilha-neb-1: var(--vidro-tint); --ilha-neb-2: #2f8fd6; }
+[data-theme="vscode"] { --ilha-neb-2: #1e3a8a; --ilha-neb-fundo: #0e1116; }

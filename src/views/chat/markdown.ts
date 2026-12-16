@@ -11,20 +11,62 @@ export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
+/**
+ * Arquivos que um link da conversa abre no programa do sistema (página montada
+ * no navegador, imagem no visualizador). A mesma lista está em
+ * `src-tauri/src/commands/system.rs` (`ABRIVEIS`), que é quem decide de fato.
+ */
+const OPENABLE = /\.(?:html?|png|jpe?g|gif|webp|svg|pdf)$/i;
+/** Caminho solto no texto: absoluto (/..., C:\...), ./ ou ../, ou pasta/arquivo. */
+const BARE_PATH = /(^|[\s([])((?:\/|\.{1,2}\/|[A-Za-z]:[\\/]|[\w.-]+\/)[^\s<>()\u0000\u0001]*?\.(?:html?|png|jpe?g|gif|webp|svg|pdf))(?=$|[\s).,;:!?\]])/gi;
+
+/**
+ * Nome solto sem pasta (`pagina.html`): vira link "a confirmar" (`data-check`).
+ * Prosa cita nomes que não existem ("um index.html qualquer"); quem decide é o
+ * `Markdown`, que confere na pasta da conversa e desfaz o link se não achar.
+ */
+const BARE_NAME = /(^|[\s([])(\w[\w-]*(?:\.[\w-]+)*\.(?:html?|png|jpe?g|gif|webp|svg|pdf))(?=$|[\s).,;:!?\]])/gi;
+
+function isOpenablePath(p: string): boolean {
+  return OPENABLE.test(p) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(p.replace(/^file:\/\//i, ""));
+}
+
+function fileLink(path: string, label: string, check = false): string {
+  return `<a class="chat-file" data-file="${path}"${check ? " data-check" : ""} title="Abrir ${path}">${label}</a>`;
+}
+
 /** Marcações de dentro da linha (o texto já vem escapado). */
 function inline(s: string): string {
   const codes: string[] = [];
+  const files: string[] = [];
+  const keep = (html: string) => {
+    files.push(html);
+    return `\u0001${files.length - 1}\u0001`;
+  };
   // o código primeiro, para nada dentro dele virar negrito ou link
   let out = s.replace(/`([^`\n]+)`/g, (_, c: string) => {
     codes.push(c);
     return `\u0000${codes.length - 1}\u0000`;
   });
+  // links para arquivo antes da ênfase: um "_" no caminho não pode virar itálico
+  out = out
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (all, label: string, target: string) =>
+      isOpenablePath(target) ? keep(fileLink(target, label)) : all,
+    )
+    .replace(BARE_PATH, (_, pre: string, path: string) => pre + keep(fileLink(path, path)))
+    .replace(BARE_NAME, (_, pre: string, name: string) => pre + keep(fileLink(name, name, true)));
   out = out
     .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
     .replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, "$1<i>$2</i>")
     .replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, "$1<i>$2</i>")
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" title="$2">$1</a>');
-  return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => `<code>${codes[Number(i)]}</code>`);
+  return out
+    .replace(/\u0001(\d+)\u0001/g, (_, i: string) => files[Number(i)])
+    .replace(/\u0000(\d+)\u0000/g, (_, i: string) => {
+      const c = codes[Number(i)];
+      const path = c.replace(/:\d+(?::\d+)?$/, "");
+      return isOpenablePath(path) ? fileLink(path, `<code>${c}</code>`) : `<code>${c}</code>`;
+    });
 }
 
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;

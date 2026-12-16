@@ -423,6 +423,7 @@ fn main() {
             // sistema
             system::system_usage,
             system::system_open_url,
+            system::system_open_file,
             memory::memory_get,
             memory::memory_set_prefs,
             memory::memory_open_obsidian,

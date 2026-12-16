@@ -218,3 +218,300 @@
    `.sa-page`: estava em 20 px e 12 px, menor que todo o resto da página. */
 .sa .sa-main .ui-seg { border-radius: var(--radius-md); }
 .sa .sa-main .ui-seg > button { min-height: 28px; padding: 4px 12px; font-size: var(--fs-3); }
+
+/*
+ * Temas (mockup .argus/mockups/temas.html): opções em lista à esquerda e a
+ * prévia da ilha presa ao lado. A ilha da prévia pinta com o material
+ * (ilha/materiais.css) e o data-theme dela; a moldura usa os tokens da janela.
+ */
+.tm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 28px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .tm {
+    grid-template-columns: 1fr;
+  }
+}
+.tm-grupo {
+  margin: 22px 0 8px;
+  font-size: var(--fs-1);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.tm-opcoes > .tm-grupo:first-child {
+  margin-top: 0;
+}
+.tm-temas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: var(--space-2);
+}
+.tm-tema {
+  display: block;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.tm-tema[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.tm-tema i {
+  display: block;
+  height: 34px;
+  margin-bottom: 5px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, var(--bg) 55%, var(--accent));
+}
+.tm-tema small {
+  display: block;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tm-linhas {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.tm-linhas--depois {
+  margin-top: var(--space-2);
+}
+.tm-linha {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 11px 14px;
+}
+.tm-linha + .tm-linha {
+  border-top: 1px solid var(--border);
+}
+.tm-linha b {
+  font-weight: 600;
+}
+.tm-linha p {
+  margin: 2px 0 0;
+  max-width: 420px;
+  font-size: var(--fs-2);
+  color: var(--text-2);
+}
+.tm-linha > :last-child:not(:first-child) {
+  flex: none;
+}
+.tm-linha--sub {
+  padding-left: 30px;
+  background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+}
+.tm-cores {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.tm-cores label {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font-size: var(--fs-1);
+  color: var(--text-2);
+}
+.tm-cores input[type="color"] {
+  width: 30px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+
+/* ---------- prévia ---------- */
+.tm-previa {
+  position: sticky;
+  top: var(--space-3);
+}
+.tm-previa h2 {
+  margin: 0 0 8px;
+  font-size: var(--fs-3);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.tm-mesa {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: 20px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: radial-gradient(120% 100% at 20% 0%, var(--surface-2), var(--page));
+}
+.tm-rot {
+  margin-bottom: -10px;
+  font-size: var(--fs-1);
+  color: var(--text-2);
+}
+.tm-ilha {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 410px;
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  overflow: hidden;
+  border-radius: 30px;
+  border: 1px solid var(--ilha-borda);
+  color: var(--text);
+  font: 12.5px/1.45 var(--font-sans);
+}
+/* Vidro e OLED pintam pelo --ilha-fundo; a Nebulosa tem o próprio fundo. */
+.tm-ilha:not(.ilha--nebulosa) {
+  background: var(--ilha-fundo);
+}
+.tm-ilha.ilha--oled {
+  --ilha-fundo: var(--ilha-oled-bg);
+  --ilha-mod: var(--ilha-oled-mod);
+  --ilha-borda: var(--ilha-oled-border);
+  --text: var(--ilha-oled-text);
+  --text-2: var(--ilha-oled-text-2);
+}
+.tm-ilha--compacta {
+  max-width: 380px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 8px;
+  border-radius: 23px;
+}
+.tm-ilha small {
+  color: var(--text-2);
+}
+.tm-capa {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  background: conic-gradient(from 210deg, var(--ilha-neb-1), var(--ilha-neb-2), var(--ilha-neb-1));
+}
+.tm-capa--g {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.tm-faixa {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tm-ponto {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent-text);
+  box-shadow: 0 0 8px var(--accent);
+}
+.tm-num {
+  color: var(--accent-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tm-num--fraco {
+  color: var(--text-2);
+}
+.tm-topo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+.tm-topo > span:nth-child(2) {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.tm-alca {
+  width: 30px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 25%, transparent);
+}
+.tm-link {
+  font-size: 12px;
+  color: var(--accent-text);
+}
+.tm-mod {
+  padding: 9px 12px;
+  border-radius: 18px;
+  background: var(--ilha-mod);
+  border: 1px solid color-mix(in srgb, var(--ilha-borda) 60%, transparent);
+}
+.tm-mod b {
+  display: block;
+  font-weight: 600;
+}
+.tm-mod small {
+  display: block;
+}
+.tm-midia {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tm-midia > div {
+  flex: 1;
+  min-width: 0;
+}
+.tm-barra {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+.tm-barra i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent-text);
+}
+.tm-uso {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.tm-conv {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 2px;
+}
+.tm-conv + .tm-conv {
+  border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+}
+.tm-conv > span:nth-child(2) {
+  flex: 1;
+}
+.tm-av {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--ilha-neb-1) 30%, var(--ilha-neb-fundo));
+}

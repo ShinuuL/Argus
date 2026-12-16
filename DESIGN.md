@@ -290,6 +290,14 @@ A assinatura do produto. Cada bloco da resposta é uma linha de grade (14px de m
 ### Indicador de estado do agente
 Ícone + cor (+ rótulo em pílula quando há espaço): trabalhando em Rodando com ícone girando, atenção em Aviso com fundo de aviso, falhou em Erro com fundo de erro, concluído/aplicado em Ok, ocioso/na fila/interrompido em Névoa. O rótulo some abaixo de 520px de contêiner, o ícone fica.
 
+### Ilha flutuante: material Nebulosa
+Decisão de 16/12/2026, estilo **Gradient Mesh / Aurora Evolved** (`gradient-mesh-aurora-evolved`), mockups em `.argus/mockups/ilha-fundo.html` (variação C) e `temas.html`. Padrão da ilha; Vidro e OLED continuam como opção em Configurações → Temas.
+- **Fundo opaco:** a última camada é sempre sólida (`--ilha-neb-fundo`). Na janela transparente o que fica atrás é outro app e o desfoque do CSS não alcança; o vidro e o espaço são desenhados na própria ilha.
+- **Camadas:** 8 estrelas de 1–1,5px em `--ilha-estrela` (ladrilho 180×120), três nuvens radiais (`--ilha-neb-1` a 34%, `--ilha-neb-2` a 30%, `--ilha-neb-1` a 22%, vezes a intensidade 0,6 / 1 / 1,4) e o fundo. Borda `--accent-text` a 28%, raio 30px.
+- **Cores:** Do tema (acento do tema + cor vizinha por tema em `tokens.css`), VS Code (`#0078d4` + `#1e3a8a` sobre `#0e1116`, só azuis, pedido do usuário: mais escuro) ou Personalizada (duas cores livres; o fundo é misturado a 18% com preto para o texto manter AA). As mesmas cores valem para o material Vidro; o OLED não muda.
+- **Adaptado da referência:** a página do estilo pede neon claro sem véu e não recomenda telas de texto; aqui os módulos têm véu do fundo a 72% para a leitura, e as cores são as do tema.
+- **Movimento:** deriva de 28s só com a ilha aberta (a compacta não repinta à toa). Abrir: forma em 360ms com mola curta `cubic-bezier(.3,1.25,.5,1)`, blocos entrando em cascata de 30ms; recolher: 240ms sem mola. Clique afunda o alvo (0,94 nos botões, 0,97 na compacta). Movimento reduzido desliga tudo; transparência reduzida deixa só o fundo sólido.
+
 ## Do's and Don'ts
 
 ### Do:

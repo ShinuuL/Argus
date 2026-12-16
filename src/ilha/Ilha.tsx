@@ -23,9 +23,11 @@ const AVISO_MS = 8000;
 /** Tempo que um pedido (pergunta, permissão) mantém a ilha aberta sem o mouse. */
 const PEDIDO_MS = 20000;
 /** Mouse parado sobre a compacta por este tempo abre a completa. */
-const PARADO_MS = 700;
+const PARADO_MS = 450;
 /** Atraso para esconder depois que o mouse sai. */
 const SAIDA_MS = 350;
+/** Duração da troca de forma (ilha.css, `--ilha-dur` da aberta) com folga. */
+const FORMA_MS = 420;
 
 function faltam(resetsAt: number | null): string {
   if (!resetsAt) return "";
@@ -362,6 +364,7 @@ export default function Ilha() {
   }, [pedidoAberto, hover, pedido, recolherUm]);
   const estado: Estado = expandida ? "expandida" : hover || !cfg.ocultar ? "compacta" : "oculta";
   const vert = vertical(cfg.borda);
+  const mudandoForma = useMudandoForma(estado);
 
   const [monitor, setMonitor] = useMonitor(cfg.monitor, setErro);
   const [alturaConteudo, medir] = useAlturaConteudo();
@@ -410,10 +413,25 @@ export default function Ilha() {
   const aviso = avisos[0] ?? null;
   const pct = d.limite5h?.utilization != null ? Math.round(d.limite5h.utilization * 100) : null;
 
-  const classe = classeDa(cfg.aparencia, cfg.borda, vert, estado, !!pedido, aviso && avisoAberto ? aviso.resultado : null);
+  const classe = [
+    classeDa(cfg.aparencia, cfg.borda, vert, estado, !!pedido, aviso && avisoAberto ? aviso.resultado : null),
+    cfg.aparencia === "nebulosa" && !cfg.estrelas ? "ilha--sem-estrelas" : "",
+    cfg.aparencia === "nebulosa" && !cfg.movimento ? "ilha--parada" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  // A repintura inteira (`--viva`) segue até a forma terminar de recolher:
+  // sem ela, o WebKitGTK deixava pedaços da ilha aberta na tela.
+  const area = [
+    "ilha-area",
+    MOLDURA_FIXA && (hover || expandida || mudandoForma) ? "ilha-area--viva" : "",
+    expandida ? "ilha-area--aberta" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <div className={MOLDURA_FIXA && (hover || expandida) ? "ilha-area ilha-area--viva" : "ilha-area"} style={disposicao?.area} {...handlers}>
+    <div className={area} style={disposicao?.area} {...handlers}>
       <div className={classe} style={disposicao?.ilha} data-area="ilha">
         {estado === "oculta" ? (
           <span className="ilha-faixa-oculta" aria-label="Ilha do Argus: passe o mouse para mostrar" />
@@ -435,6 +453,20 @@ export default function Ilha() {
       </div>
     </div>
   );
+}
+
+/** Verdadeiro por `FORMA_MS` depois de cada troca de estado (a forma ainda anima). */
+function useMudandoForma(estado: Estado): boolean {
+  const [mudando, setMudando] = useState(false);
+  const anterior = useRef(estado);
+  useEffect(() => {
+    if (anterior.current === estado) return;
+    anterior.current = estado;
+    setMudando(true);
+    const id = window.setTimeout(() => setMudando(false), FORMA_MS);
+    return () => window.clearTimeout(id);
+  }, [estado]);
+  return mudando;
 }
 
 /** Avisos de fim de turno: lista, se a ilha está aberta por um deles, e o som. */

@@ -1,0 +1,121 @@
+/*
+ * Tema VS Code. Só vale com data-theme="vscode" e só usa tokens de tokens.css.
+ *
+ * A conversa reproduz a leitura da webview da extensão do Claude Code (medidas
+ * conferidas no CSS dela, sem copiar código): pedido do usuário numa caixa de
+ * campo com raio 6, ponto de 7 px na linha do tempo nas cores da extensão,
+ * passo rodando piscando em vez do halo, ferramenta em caixa de raio 5 com
+ * borda fina, rótulos IN/OUT apagados e o botão de enviar quadrado em argila.
+ */
+
+/* Pedido do usuário: a caixa de campo da extensão (input background + borda). */
+[data-theme="vscode"] .cv .chat-msg.user {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+/* Linha do tempo: fio na cor da borda, pontos nas cores da extensão. */
+[data-theme="vscode"] .tl-mark::after { background: var(--border-strong); }
+[data-theme="vscode"] .tl-dot { box-shadow: 0 0 0 3px var(--bg); }
+[data-theme="vscode"] .tl-dot.ok { background: var(--vsc-dot-ok); }
+[data-theme="vscode"] .tl-dot.error { background: var(--vsc-dot-err); }
+[data-theme="vscode"] .tl-dot.warn { background: var(--vsc-dot-warn); }
+[data-theme="vscode"] .tl-dot.running { background: var(--text-2); animation: vsc-blink 1s linear infinite; }
+[data-theme="vscode"] .tl-dot.running::after { display: none; }
+@keyframes vsc-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+/* Ferramenta: caixa de raio 5, borda fina, rótulo IN/OUT apagado em mono. */
+[data-theme="vscode"] .tl-detail {
+  border: .5px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--vsc-tool-bg);
+  box-shadow: none;
+}
+[data-theme="vscode"] .tl-io + .tl-io,
+[data-theme="vscode"] .tl-diff + .tl-io { border-top: .5px solid var(--border-strong); }
+[data-theme="vscode"] .tl-io-label { opacity: .5; font-size: .85em; letter-spacing: 0; }
+[data-theme="vscode"] .tl-row b { font-family: var(--font-mono-family); font-weight: 700; }
+[data-theme="vscode"] .tl-think-label { font-style: normal; }
+
+/* Sinal de trabalho no laranja do Claude. */
+[data-theme="vscode"] .cv-belt path { stroke: var(--vsc-orange); }
+
+/* Compositor: caixa de raio 8 com sombra curta; enviar quadrado em argila. */
+[data-theme="vscode"] .chat-box,
+[data-theme="vscode"] .chat-box[data-multiline="true"] {
+  border-radius: 8px;
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  box-shadow: 0 1px 2px var(--shadow);
+}
+[data-theme="vscode"] .chat-box:focus-within {
+  border-color: color-mix(in srgb, var(--focus) 65%, transparent);
+  box-shadow: 0 1px 2px var(--shadow);
+}
+[data-theme="vscode"] .chat-send {
+  width: 26px; height: 26px; border-radius: 5px;
+  background: var(--vsc-clay); border-color: var(--vsc-clay); color: var(--vsc-ivory);
+}
+[data-theme="vscode"] .chat-send:hover:not(:disabled) {
+  background: var(--vsc-clay); border-color: var(--vsc-clay); filter: brightness(1.1);
+}
+[data-theme="vscode"] .chat-send:active:not(:disabled) { filter: brightness(.9); transform: none; }
+[data-theme="vscode"] .chat-send:disabled {
+  background: var(--vsc-clay); border: 0; color: var(--vsc-ivory); opacity: .4;
+}
+
+/* Cartões de pergunta, permissão e plano: o "secondary input" da extensão. */
+[data-theme="vscode"] .ses-ask,
+[data-theme="vscode"] .ses-sudo,
+[data-theme="vscode"] .tl-plan,
+[data-theme="vscode"] .cv-denied,
+[data-theme="vscode"] .cv-hold {
+  border-radius: 8px;
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="vscode"] .tl-dot.running { animation: none; opacity: .7; }
+}
+
+/* Saída recortada (ToolRow.tsx: .clip só existe neste tema): 60 px, fim desbotado, clique abre. */
+[data-theme="vscode"] .tl-io.clip pre {
+  max-height: 60px;
+  overflow: hidden;
+  cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, var(--mask-solid) 44px, transparent 60px);
+  mask-image: linear-gradient(to bottom, var(--mask-solid) 44px, transparent 60px);
+}
+[data-theme="vscode"] .tl-io.clip.error pre {
+  max-height: 10em;
+  -webkit-mask-image: linear-gradient(to bottom, var(--mask-solid) calc(10em - 16px), transparent 10em);
+  mask-image: linear-gradient(to bottom, var(--mask-solid) calc(10em - 16px), transparent 10em);
+}
+[data-theme="vscode"] .tl-io.clip pre:hover { background: var(--bg-hover); }
+[data-theme="vscode"] .tl-io.clip pre:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+/* Depois do clique a saída aparece inteira, sem o teto de 260 px dos outros temas. */
+[data-theme="vscode"] .tl-io.full pre { max-height: none; }
+
+/* Pedido clicável (Transcript.tsx: .cv-user-edit só existe neste tema). */
+[data-theme="vscode"] .cv-user-edit { cursor: pointer; border-radius: 6px; }
+[data-theme="vscode"] .cv-user-edit:hover .chat-msg.user { border-color: var(--focus); }
+[data-theme="vscode"] .cv-user-edit:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
+
+/*
+ * Compositor flutuante: coluna de 680 px que sobe sobre o fim da conversa, com
+ * a conversa desbotando por baixo. Fica no fluxo (margem negativa, não
+ * `position: absolute`) para a altura variável da caixa nunca cobrir a última
+ * mensagem: o log já reserva 24 px no fim, e a faixa sobreposta é essa.
+ */
+[data-theme="vscode"] .cv-foot {
+  position: relative;
+  z-index: 3;
+  margin-top: -24px;
+  padding: 24px 16px 16px;
+  background: linear-gradient(to bottom, transparent, var(--bg) 24px);
+}
+[data-theme="vscode"] .cv-foot > .cv-col { max-width: 680px; padding: 0; }
+[data-theme="vscode"] .cv-scroll::after { display: none; }

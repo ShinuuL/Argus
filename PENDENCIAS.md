@@ -532,7 +532,7 @@ _Fonte: `Revisar-formatado.docx` (bugs, paridade com a CLI e duas funções nova
 
 ### 7.18 Release 0.1.15 sem AppImage e sem `.deb` (10/12/2026)
 
-- [ ] **`release-linux` trava no `cargo test`.** Nas duas execuções da 0.1.15 (run 48687536493 e a repetição), o passo `cargo test --workspace` do `ubuntu-22.04` parou por mais de 30 minutos e a máquina "perdeu contato com o servidor"; o GitHub não guardou o log. Na 0.1.14 o fluxo inteiro levava uns 5 minutos. Localmente a suíte passa (546 testes), inclusive sem D-Bus, sem tela e com HOME vazio, e o `ci` no Windows termina os testes em 23 s. Suspeitos: testes só de Unix novos desde a 0.1.14, que abrem shells e encerram grupos de processos (`agents/shell_usuario.rs`, caracterização com tempo esgotado, `!comando` no orquestrador). **14/12/2026:** `.github/workflows/release-linux.yml` agora roda `cargo test --workspace -- --test-threads=1 --nocapture` com `timeout-minutes: 30`, `set -o pipefail`, log em `cargo-test-linux.log` e artefato `argus-testes-linux` se falhar. Não executado no CI de verdade aqui; manter em aberto até uma execução real do fluxo. Decidido em 10/12/2026 publicar a 0.1.15 só com Windows (as duas releases e o gateway) e o `argus-ide-bin` anexado à release pública.
+- [ ] **`release-linux` trava no `cargo test`.** Nas duas execuções da 0.1.15 (run 48687536493 e a repetição), o passo `cargo test --workspace` do `ubuntu-22.04` parou por mais de 30 minutos e a máquina "perdeu contato com o servidor"; o GitHub não guardou o log. Na 0.1.14 o fluxo inteiro levava uns 5 minutos. Localmente a suíte passa (546 testes), inclusive sem D-Bus, sem tela e com HOME vazio, e o `ci` no Windows termina os testes em 23 s. Suspeitos: testes só de Unix novos desde a 0.1.14, que abrem shells e encerram grupos de processos (`agents/shell_usuario.rs`, caracterização com tempo esgotado, `!comando` no orquestrador). **14/12/2026:** `.github/workflows/release-linux.yml` agora roda `cargo test --workspace -- --test-threads=1 --nocapture` com `timeout-minutes: 30`, `set -o pipefail`, log em `cargo-test-linux.log` e artefato `argus-testes-linux` se falhar. Executado de verdade em 14/12/2026 na 0.1.16 (run 49299881319): **falhou da mesma forma** — passo "Testar o workspace" sem conclusão, runner perdido depois de ~49 min (13:41→14:30), `gh run view --log-failed` devolve "log not found" e nenhum artefato `argus-testes-linux` foi criado. Ou seja, serializar os testes e pôr `timeout-minutes: 30` não bastou: o timeout do runner não disparou antes da perda de contato, e o `tee`/artefato nunca rodou. Falta a segunda parte do plano original, que não foi aplicada: `timeout` do coreutils dentro do `run` e `ulimit -u`, além de separar os testes por pacote para isolar qual conjunto mata o runner. Decidido em 10/12/2026 publicar a 0.1.15 só com Windows (as duas releases e o gateway) e o `argus-ide-bin` anexado à release pública; a 0.1.16 também saiu só com Windows."}
 
 ### 7.19 Pedidos de 11/12/2026 (prints do mapa, da ilha e do composer)
 
@@ -555,6 +555,7 @@ _Fonte: `Revisar-formatado.docx` (bugs, paridade com a CLI e duas funções nova
 - [x] Configurações do editor: "primeira edição depois de ligar Depois de uma pausa não grava" não se repetiu na reprodução limpa de 16/12/2026 (gravou na primeira edição); era efeito do roteiro da ponte.
 - [x] Configurações do editor: "Ao trocar de aba ou de painel" grava ao trocar de aba e "Ao sair da janela" grava no `blur` da janela (conferido pela ponte em 16/12/2026). Trocar de arquivo no mesmo painel grava sem formatar (o arquivo já saiu do editor); o texto de "Formatar ao salvar" foi corrigido para dizer isso.
 - [ ] Configurações do editor: fotografar o diálogo nos três temas (sessão de fotos só com a máquina parada).
+- [x] Diálogo na direção A do mockup (janela sobre o editor) medido pela ponte nos 7 temas em 16/12/2026: todos os tokens existem, 1080x720 centrado. O fundo era `--bg-panel` (= `--surface`), igual ao dos campos, do hover e da categoria selecionada; passou a `--bg`, como no mockup. Texto mais fraco agora 5,8:1 (Oceano). A borda dos campos (`--border-control`) fica entre 1,35:1 (Bento) e 2,13:1 (Oceano) sobre o campo, abaixo dos 3:1 de componente; é o token do app inteiro, não mexido.
 - [ ] Configurações do editor: formatador externo (Prettier, rustfmt) para "Formatar ao salvar"; hoje só o embutido do Monaco (TS, JS, JSON, CSS, HTML).
 - [ ] Conferir no Windows a caracterização com `powershell -File` (Bypass por `PSExecutionPolicyPreference`) e os acentos da saída em UTF-8; só foi compilado e testado no Linux.
 
@@ -580,3 +581,47 @@ Validado contra a CLI 2.1.335 (protocolo direto) e na janela pela ponte, com ban
 - [x] "(evento SubagentDetached)" não aparece mais no chat (`toEntries` ignora o evento; o cartão do subagente já mostra o segundo plano).
 - [x] Gemini: Parar o turno funciona (estado "Cancelado"). Falha do serviço ("high demand", "fetch failed") aparece como erro do turno.
 - [ ] Regressão de um turno completo no Gemini e no OpenCode: em 16/12/2026 o Gemini não respondeu (sobrecarga e "fetch failed" do lado do Google) e o OpenCode bateu no limite do modelo gratuito (429). O Codex não está instalado nesta máquina.
+
+## Acabamento visual inspirado na webview da extensão (fases 1-4, 16/12/2026)
+
+Só CSS, com tokens e `prefers-reduced-motion`; nada copiado do bundle. Gates verdes; nada visto na janela ainda.
+
+- [ ] Fase 1, transcrição (`session.css`, `chat.css`): pedido do usuário entra com deslize; dobra de passos e corpo de ferramenta entram ao abrir; fades de 12 px no topo e na base do `.cv-scroll` (pseudoelementos `sticky`). Conferir que o fade não cobre a primeira linha nem a barra de seleção e que não aparece faixa em tema claro. **16/12/2026, validado pela ponte nos 7 temas (Bento, Oceano, Ardósia, Grafite, Noite, Vidro, VS Code), com turno real do haiku:** o `.cv-log` não tem respiro no topo e, com a conversa no início, a primeira linha começava 7 px abaixo do topo, embaixo do fade de 12 px. Corrigido: o fade de cima perdeu a margem negativa e ocupa os 12 px no fluxo; a primeira linha começa a 23 px (19 no VS Code) nos 7 temas. Não há tema claro. Sem faixa onde o fundo atrás é o `--bg`; no Vidro o fundo real é #091210 e o fade é #0a1714 (emenda quase invisível). No VS Code o fade da base fica desligado (o compositor flutuante faz esse papel).
+- [ ] Fase 2, compositor e conversa nova: anel de foco no `.chat-box`, `scale` ao clicar no enviar, lista de sugestões e fila abrem com `chat-pop-in`, blocos do `.cv-welcome` em sequência (40 ms). Conferir que digitar não reinicia a animação do welcome. **16/12/2026, validado pela ponte nos 7 temas (Bento, Oceano, Ardósia, Grafite, Noite, Vidro, VS Code), com turno real do haiku:** digitar não remonta o `.cv-welcome` (mesmo nó, animação terminada); anel de foco aparece no Bento (3 px no acento a 18%); no VS Code fica a sombra curta da extensão, de propósito. Não visto: `scale` do enviar, `chat-pop-in` da fila e das sugestões.
+- [ ] Fase 3, painéis (`agentmap.css`, `shell.css`): sombra e transição nos nós e cartões, `translateY(-1px)` no hover do `.ap-card`/`.am-ramo`, abas do painel direito com transição. Conferir que o nó do grafo não se desloca no hover.
+- [ ] Fase 4, global (`components.css`): transição comum em `button`, `.ui-btn`, `.card`, `.task`, `.dep-item`, `.m-kpi`, `.m-chart`. É o seletor mais amplo da rodada: procurar botão que antes não animava e agora "pisca" na troca de estado.
+- [ ] Revisão de design (skill `revisao-design`) nos três temas antes de dar como entregue.
+
+## Tema VS Code (Dark Modern + conversa da extensão, 16/12/2026)
+
+Tokens em `src/styles/tokens.css` (`[data-theme="vscode"]`), ajustes da conversa em `src/styles/vscode.css`, entrada em `src/store/theme.ts`; no editor, a sintaxe fica a do `vs-dark` puro. Medidas tiradas do CSS da webview 2.1.347, sem copiar código. Conferido pela ponte num elemento de prova fora da tela (cores, raios, botão 26 px, pisca do ponto); a janela do usuário continuou no Bento.
+
+- [ ] Trocar para "VS Code" em Aparência e conferir a janela inteira: painéis sem raio (`--radius-panel: 0`) ainda com o vão do Bento entre eles; fonte do sistema no lugar da Geist. **16/12/2026:** raio 0 e fonte `system-ui` conferidos; o vão continua: 8 px entre a lateral (x 60-290) e o centro (x 298), e 8 px na borda direita. Falta decidir se o VS Code cola os painéis com borda de 1 px.
+- [x] Contraste do `--text-2` (#9d9d9d) sobre #313131 nos cartões e no compositor. Medido em 16/12/2026: 4,8:1 (passa AA); `--text` 8,1:1. No Oceano, `--text-2` sobre `--surface-2` dá 4,08:1 (abaixo do AA, anterior à #49).
+- [x] Comportamentos da extensão, só no tema VS Code: saída de ferramenta recortada em 60 px (erro em 10em) com fim desbotado e clique para abrir (`ToolRow.tsx`, `.clip`); clicar no pedido do usuário o põe na caixa para editar e mandar de novo (`Transcript.tsx`, `.cv-user-edit`; o "Voltar a este ponto" continua sendo quem desfaz a pasta); compositor em coluna de 680 px subindo sobre o fim da conversa (`.cv-foot`, no fluxo, sem `position: absolute`).
+- [x] Links de arquivo na resposta do agente, em todos os temas: `.html`, `.htm`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg` e `.pdf` (caminho solto, entre crases ou `[rótulo](caminho)`) abrem no programa do sistema pelo comando novo `system_open_file`; relativo resolve pela pasta da conversa (`data-root` no `.cv-log`). Falha deixa o link vermelho com o motivo na dica. Teste `so_abre_extensao_da_lista_e_arquivo_que_existe`.
+- [x] Ver na janela: recorte e clique da saída; editar pedido (com a caixa já com texto, o pedido entra emendado, não substitui); compositor flutuante não cobre a última mensagem. Conferido em 16/12/2026 pela ponte, trocando o tema pelo seletor de Aparência: no Bento não há `.clip` nem `.cv-user-edit`; no VS Code a saída do `cat` (733 px) aparece com 60 px, e o clique mostra a saída inteira (`.tl-io.full`, sem teto: 733 px no teste); clicar no pedido emenda com espaço; coluna de 680 px e 28 px entre a última linha e a caixa, igual aos outros temas.
+- [ ] Compositor flutuante com cartão de pergunta ou permissão logo acima da caixa (não houve cartão aberto na validação de 16/12/2026).
+- [x] Links de arquivo: o `.html` abriu pelo clique (sem `fail`); arquivo inexistente fica vermelho com "Arquivo não encontrado: <caminho absoluto>", resolvido pela pasta da conversa. Nesta máquina o padrão do `image/png` também é o Brave, então o `.png` abre no navegador. Conferido em 16/12/2026.
+- [x] Nome de arquivo solto sem pasta (`pagina.html`) vira link a confirmar (`data-check`, regra `BARE_NAME` no `markdown.ts`); o `Markdown` confere com `fs_stat` na pasta da conversa e desfaz o link se o arquivo não existir ou se não houver pasta. Conferido em 16/12/2026 com turno real: `imagem.png` virou link, `relatorio-inexistente.html` voltou a texto e `exemplo.com` não foi tocado.
+
+## Ilha - Métricas em Tempo Real (16/12/2026)
+
+- [ ] **Ilha com métricas de sistema**: CPU (%) e Memória (used/total MB) agora aparecem na aba "Uso" da ilha flutuante, atualizadas a cada 2 segundos via comando `system_usage` do Tauri (usando o crate `sysinfo`).
+- [ ] **GPU**: Non disponível no momento. Requer adicionar ao comando `system_usage` no Rust (`src-tauri/src/commands/system.rs`) novo endpoint que colete informações da placa de vídeo (Windows: DirectX; Linux/macOS: Vulkan/OpenGL/Métal). Ver issue `GPU support` para tracking.
+- [ ] **Temas da ilha**: Já configurados (Nebulosa, Vidro, OLED) com personalização de intensidade, estrelas e movimento. Ver `src/ilha/config.ts` e `src/ilha/materiais.css`.
+- [ ] **Reverter alterações**: O item "Ilha no Linux continua quebrada" em PENDENCIAS.md deve ser verificado após a reversão das alterações experimentais (ver item "Ilha horizontal com abas" que foi testado e validado, mas revertido por não ser do gosto do usuário).
+
+### Itens relacionados ao frontend:
+- `src/ilha/Ilha.tsx`: `ModUso` agora busca `api.systemUsage()` a cada 2s
+- `src/ilha/materiais.css`: Estilos para materiais da ilha
+- `src/ilha/config.ts`: Tipos `Aparencia = "nebulosa" | "spatial" | "oled"`
+- `src-tauri/src/commands/system.rs`: Comando `system_usage` com `sysinfo`
+
+### Checklist de validação:
+- [ ] Tipo: `npm run typecheck` - passa
+- [ ] Build: `npm run build` - passa
+- [ ] Testes: `cargo test -p argus-desktop` - 25 testes passam
+- [ ] Island em Linux: `ARGUS_ILHA_LOG=1 npm run app:dev` - verificar métricas aparecem e atualizam
+- [ ] Temas: confirmar que Nebulosa/Vidro/OLED funcionam com as cores corretas
+- [ ] Reverter mudanças experimentais (abas horizontais) se não forem do gosto do usuário

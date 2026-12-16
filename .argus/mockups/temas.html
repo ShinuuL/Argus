@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configurações · Temas</title>
+<style>
+@property --ang { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+/* Moldura da página no tema VS Code (Dark Modern) do Argus. */
+:root {
+  --bg:#1f1f1f; --page:#181818; --surface:#181818; --surface-2:#313131; --border:#2b2b2b; --border-strong:#3c3c3c;
+  --text:#cccccc; --text-2:#9d9d9d; --accent:#0078d4; --accent-text:#4daafc; --on-accent:#fff; --bg-hover:#2a2d2e;
+  --font: system-ui, "Segoe WPC", "Segoe UI", Ubuntu, sans-serif; --mono: "Droid Sans Mono", "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin:0; font:13px/1.45 var(--font); color:var(--text); background:var(--page); -webkit-font-smoothing:antialiased; }
+button, input { font: inherit; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app { display:grid; grid-template-columns: 210px 1fr; min-height: 100vh; }
+nav { background:var(--surface); border-right:1px solid var(--border); padding:16px 8px; }
+nav h6 { margin:14px 10px 6px; font-size:11px; color:var(--text-2); text-transform:uppercase; letter-spacing:.06em; font-weight:600; }
+nav a { display:block; padding:5px 10px; border-radius:5px; color:var(--text); text-decoration:none; }
+nav a.on { background:var(--bg-hover); box-shadow: inset 2px 0 0 var(--accent); }
+nav a.novo::after { content:"novo"; margin-left:6px; font-size:10px; padding:0 5px; border-radius:6px; background:#04395e; color:var(--accent-text); }
+
+main { padding:22px 28px 40px; display:grid; grid-template-columns: minmax(420px, 1fr) 460px; gap:28px; align-items:start; background: var(--bg); }
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+h1 { margin:0 0 4px; font-size:20px; font-weight:600; }
+.lead { margin:0 0 18px; color:var(--text-2); }
+.grupo { margin: 22px 0 8px; font-size:11px; color:var(--text-2); text-transform:uppercase; letter-spacing:.06em; font-weight:600; }
+.linhas { border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.linha { display:flex; gap:16px; justify-content:space-between; align-items:center; padding:11px 14px; }
+.linha + .linha { border-top:1px solid var(--border); }
+.linha b { font-weight:600; }
+.linha p { margin:2px 0 0; color:var(--text-2); font-size:12px; max-width: 420px; }
+.linha.sub { padding-left: 30px; background: color-mix(in srgb, var(--surface) 60%, var(--bg)); }
+
+.seg { display:inline-flex; border:1px solid var(--border-strong); border-radius:6px; overflow:hidden; flex:none; }
+.seg button { color:var(--text); background:var(--surface-2); border:0; padding:4px 11px; cursor:pointer; white-space:nowrap; }
+.seg button + button { border-left:1px solid var(--border-strong); }
+.seg button[aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
+.cores { display:flex; gap:8px; align-items:center; }
+.cores input[type=color] { width:30px; height:24px; border:1px solid var(--border-strong); border-radius:5px; background:none; padding:1px; cursor:pointer; }
+.cores label { font-size:11px; color:var(--text-2); display:grid; justify-items:center; gap:2px; }
+.btn { border:1px solid var(--border-strong); background:var(--surface-2); color:var(--text); padding:4px 11px; border-radius:6px; cursor:pointer; }
+
+.temas { display:grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap:8px; }
+.tema { border:1px solid var(--border-strong); border-radius:8px; background:var(--surface); color:var(--text); padding:6px; text-align:left; cursor:pointer; }
+.tema[aria-checked="true"] { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.tema i { display:block; height:34px; border-radius:5px; margin-bottom:5px; }
+.tema small { color:var(--text-2); }
+
+/* ---------- Prévia ao vivo ---------- */
+.previa { position:sticky; top:20px; }
+.previa .mesa { border-radius:10px; padding:20px 14px; display:grid; justify-items:center; gap:16px;
+  background: radial-gradient(120% 100% at 20% 0%, #2a2f3a, #121317); border:1px solid var(--border); }
+.previa h2 { margin:0 0 8px; font-size:13px; font-weight:600; color:var(--text-2); }
+.previa .rot { font-size:11px; color:var(--text-2); }
+
+.ilha { --raio:30px; position:relative; color:var(--i-text); border-radius:var(--raio); font-size:12.5px; overflow:hidden; font-family: system-ui, sans-serif; }
+.ilha.compacta { width:380px; height:46px; display:flex; align-items:center; gap:10px; padding:0 12px 0 8px; border-radius:23px; }
+.ilha.aberta { width:410px; padding:12px; display:grid; gap:9px; }
+.capa { width:30px; height:30px; border-radius:50%; flex:none; background:conic-gradient(from 210deg, var(--n1), var(--n2), var(--n1)); }
+.capa.g { width:44px; height:44px; border-radius:12px; }
+.faixa { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.faixa small, .mod small, .conv em { color:var(--i-text-2); }
+.ponto { width:8px; height:8px; border-radius:50%; background:var(--i-acc); box-shadow:0 0 8px var(--i-acc); }
+.num { font-variant-numeric:tabular-nums; color:var(--i-acc); font-weight:600; }
+.topo { display:flex; align-items:center; gap:8px; padding:0 4px; }
+.alca { width:30px; height:4px; border-radius:2px; background:color-mix(in srgb, var(--i-text) 25%, transparent); }
+.topo span:nth-child(2) { flex:1; color:var(--i-text-2); font-size:12px; }
+.topo a { color:var(--i-acc); font-size:12px; text-decoration:none; }
+.mod { border-radius:18px; padding:9px 12px; }
+.midia { display:flex; gap:10px; align-items:center; }
+.midia b, .uso b { display:block; font-weight:600; }
+.barra { height:4px; border-radius:2px; margin-top:6px; background:color-mix(in srgb, var(--i-text) 14%, transparent); }
+.barra i { display:block; height:100%; width:52%; border-radius:2px; background:var(--i-acc); }
+.uso { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.conv { display:flex; align-items:center; gap:9px; padding:5px 2px; }
+.conv + .conv { border-top:1px solid color-mix(in srgb, var(--i-text) 9%, transparent); }
+.av { width:24px; height:24px; border-radius:8px; display:grid; place-items:center; font-size:10px; font-weight:700; background:color-mix(in srgb, var(--n1) 30%, var(--base)); }
+.conv span:nth-child(2) { flex:1; } .conv em { font-style:normal; font-size:11.5px; }
+
+/* Material: Nebulosa (variação C) */
+.m-nebulosa {
+  --estrelas:
+    radial-gradient(1px 1px at 12% 22%, #fffc, transparent), radial-gradient(1px 1px at 34% 78%, #fff9, transparent),
+    radial-gradient(1.5px 1.5px at 58% 14%, #fffd, transparent), radial-gradient(1px 1px at 71% 62%, #fff8, transparent),
+    radial-gradient(1px 1px at 88% 30%, #fffb, transparent), radial-gradient(1px 1px at 22% 55%, #fff7, transparent),
+    radial-gradient(1.5px 1.5px at 92% 85%, #fffa, transparent), radial-gradient(1px 1px at 46% 40%, #fff6, transparent);
+  background:
+    var(--estrelas),
+    radial-gradient(60% 80% at 15% 10%, color-mix(in srgb, var(--n1) calc(34% * var(--int)), transparent), transparent 70%),
+    radial-gradient(55% 70% at 90% 30%, color-mix(in srgb, var(--n2) calc(30% * var(--int)), transparent), transparent 70%),
+    radial-gradient(70% 60% at 60% 110%, color-mix(in srgb, var(--n1) calc(22% * var(--int)), transparent), transparent 70%),
+    var(--base);
+  background-size: 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 160% 160%, 160% 160%, 160% 160%, auto;
+  border:1px solid color-mix(in srgb, var(--i-acc) 28%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 18px 40px -12px rgb(0 0 0 / .55);
+  animation: derivar 28s ease-in-out infinite alternate;
+}
+.sem-estrelas .m-nebulosa { --estrelas: linear-gradient(transparent, transparent); }
+.parada .m-nebulosa { animation:none; }
+.m-nebulosa .mod { background:color-mix(in srgb, var(--base) 72%, transparent); border:1px solid rgb(255 255 255 / .07); }
+@keyframes derivar {
+  from { background-position: 0 0,0 0,0 0,0 0,0 0,0 0,0 0,0 0, 0% 0%, 100% 0%, 50% 100%, 0 0; }
+  to   { background-position: 30px 10px,30px 10px,30px 10px,30px 10px,30px 10px,30px 10px,30px 10px,30px 10px, 30% 20%, 70% 30%, 40% 70%, 0 0; }
+}
+/* Material: Vidro (o de hoje) */
+.m-vidro {
+  background: linear-gradient(180deg, rgb(255 255 255 / .07), rgb(255 255 255 / .015) 40%, transparent),
+    linear-gradient(160deg, color-mix(in srgb, var(--n1) 16%, transparent), transparent 60%), var(--base);
+  border:1px solid rgb(255 255 255 / .14);
+}
+.m-vidro .mod { background:color-mix(in srgb, var(--i-text) 6%, transparent); }
+/* Material: OLED */
+.m-oled { background:#000; border:1px solid rgb(255 255 255 / .12); --i-text:#fff; --i-text-2:#a6a6a6; }
+.m-oled .mod { background:#141414; }
+
+@media (prefers-reduced-motion: reduce) { .m-nebulosa { animation:none; } }
+@media (prefers-reduced-transparency: reduce) { .m-nebulosa, .m-vidro { background: var(--base); } .m-nebulosa .mod, .m-vidro .mod { background: color-mix(in srgb, var(--i-text) 8%, var(--base)); } }
+.nota { grid-column: 1 / -1; color:var(--text-2); font-size:12px; margin:0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav aria-label="Seções das configurações">
+    <h6>Você</h6>
+    <a href="#">Aparência</a>
+    <a href="#" class="on novo" aria-current="page">Temas</a>
+    <a href="#">Atalhos</a>
+    <h6>Agentes</h6>
+    <a href="#">Provedores</a><a href="#">Subagentes</a><a href="#">Contexto</a>
+  </nav>
+  <main>
+    <section>
+      <h1>Temas</h1>
+      <p class="lead">Tema do Argus e da ilha flutuante, com as cores e os efeitos de cada um. A prévia ao lado muda na hora; a escolha fica lembrada.</p>
+
+      <p class="grupo">Tema do Argus</p>
+      <div class="temas" role="radiogroup" aria-label="Tema do Argus" id="temas"></div>
+      <div class="linhas" style="margin-top:8px">
+        <div class="linha"><div><b>Cor de destaque</b><p>Botões, seleção e foco. Só nos temas que aceitam troca (Bento, Vidro).</p></div><div class="cores"><input type="color" value="#7c6df2" aria-label="Cor de destaque"><button class="btn">Restaurar</button></div></div>
+      </div>
+
+      <p class="grupo">Ilha flutuante</p>
+      <div class="linhas">
+        <div class="linha"><div><b>Material</b><p>Nebulosa: fundo de espaço com estrelas. Vidro: o fundo de hoje. OLED: pílula preta de contraste alto.</p></div>
+          <div class="seg" data-k="material"><button data-v="nebulosa" aria-pressed="true">Nebulosa</button><button data-v="vidro" aria-pressed="false">Vidro</button><button data-v="oled" aria-pressed="false">OLED</button></div></div>
+        <div class="linha" data-so="nebulosa vidro"><div><b>Cores</b><p>Do tema segue o tema do Argus. VS Code usa o azul do Dark Modern sobre um fundo quase preto, com qualquer tema.</p></div>
+          <div class="seg" data-k="cores"><button data-v="tema" aria-pressed="true">Do tema</button><button data-v="vscode" aria-pressed="false">VS Code</button><button data-v="livre" aria-pressed="false">Personalizada</button></div></div>
+        <div class="linha sub" data-so-cores="livre"><div><b>Cores personalizadas</b><p>Fundo fica sempre escuro, para o texto continuar legível.</p></div>
+          <div class="cores">
+            <label><input type="color" id="c1" value="#22c1c3">Cor 1</label>
+            <label><input type="color" id="c2" value="#fd6a9b">Cor 2</label>
+            <label><input type="color" id="c0" value="#0d1020">Fundo</label>
+          </div></div>
+      </div>
+
+      <p class="grupo" data-so="nebulosa">Personalização da nebulosa</p>
+      <div class="linhas" data-so="nebulosa">
+        <div class="linha"><div><b>Intensidade</b><p>Quanto a cor da nebulosa aparece atrás dos blocos.</p></div>
+          <div class="seg" data-k="int"><button data-v=".6" aria-pressed="false">Suave</button><button data-v="1" aria-pressed="true">Média</button><button data-v="1.4" aria-pressed="false">Forte</button></div></div>
+        <div class="linha"><div><b>Estrelas</b></div>
+          <div class="seg" data-k="estrelas"><button data-v="on" aria-pressed="true">Mostrar</button><button data-v="off" aria-pressed="false">Esconder</button></div></div>
+        <div class="linha"><div><b>Movimento</b><p>Deriva lenta da nebulosa. Para sozinha com movimento reduzido no sistema.</p></div>
+          <div class="seg" data-k="mov"><button data-v="on" aria-pressed="true">Ligado</button><button data-v="off" aria-pressed="false">Parado</button></div></div>
+      </div>
+      <p class="grupo">Comportamento da ilha</p>
+      <div class="linhas"><div class="linha"><div><b>Esconder, som e posição</b><p>Continuam em Aparência (ou vêm para cá; ver pergunta).</p></div></div></div>
+    </section>
+
+    <aside class="previa" aria-label="Prévia da ilha">
+      <h2>Prévia</h2>
+      <div class="mesa" id="mesa">
+        <span class="rot">compacta</span>
+        <div class="ilha compacta" role="img" aria-label="Ilha compacta">
+          <span class="capa"></span><span class="faixa">Só Tinha de Ser Com Você <small>· Elis Regina</small></span>
+          <span class="ponto"></span><span class="num">2</span><span class="num" style="color:var(--i-text-2)">63%</span>
+        </div>
+        <span class="rot">aberta</span>
+        <div class="ilha aberta" role="img" aria-label="Ilha aberta">
+          <div class="topo"><span class="alca"></span><span>2 trabalhando</span><a href="#" tabindex="-1">Abrir no Argus</a></div>
+          <div class="mod midia"><span class="capa g"></span><div style="flex:1;min-width:0"><b>Só Tinha de Ser Com Você</b><small>Elis Regina · 1:42 / 3:18</small><div class="barra"><i></i></div></div></div>
+          <div class="mod uso"><div><small>Hoje</small><b class="num">128,4 mil tokens</b><small>US$ 3,82</small></div><div><small>Janela de 5h</small><b class="num">63%</b><small>renova às 14:20</small><div class="barra"><i style="width:63%"></i></div></div></div>
+          <div class="mod">
+            <div class="conv"><span class="av">CC</span><span>Corrigir foco do editor<br><em>Claude Code · trabalhando</em></span><span class="ponto"></span></div>
+            <div class="conv"><span class="av">OC</span><span>Permissões no Windows<br><em>OpenCode · pede permissão</em></span></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+    <p class="nota">Prévia de design, sem ligação com o Argus em execução. A moldura da página está no tema VS Code. Troque o tema do Argus, o material e as cores para ver a ilha mudar.</p>
+  </main>
+</div>
+<script>
+// Paletas dos temas (tokens.css). n2 de cada tema é proposta: a segunda cor da nebulosa.
+const TEMAS = {
+  bento:   { nome:"Bento",   base:"#0d0d10", n1:"#7c6df2", n2:"#d0609a", text:"#ececf1", t2:"#a7a7b3", acc:"#a59bf6" },
+  oceano:  { nome:"Oceano",  base:"#0d1b2a", n1:"#778da9", n2:"#3f6fd1", text:"#e0e1dd", t2:"#a9b0b8", acc:"#a9b8cc" },
+  ciano:   { nome:"Ciano",   base:"#0b1418", n1:"#2bb3b1", n2:"#3f6fd1", text:"#e3eef0", t2:"#a4a8a9", acc:"#5fd4d1" },
+  ambar:   { nome:"Âmbar",   base:"#131211", n1:"#e0a23b", n2:"#c9563a", text:"#efe9e1", t2:"#a5a3a0", acc:"#f0bd66" },
+  violeta: { nome:"Violeta", base:"#100f19", n1:"#8b7cf6", n2:"#c95fc4", text:"#e9e7f5", t2:"#a5a3ac", acc:"#b0a6ff" },
+  vidro:   { nome:"Vidro",   base:"#0a1714", n1:"#10b981", n2:"#2f8fd6", text:"#eef6f3", t2:"#a8b5b0", acc:"#6ee0b5" },
+  vscode:  { nome:"VS Code", base:"#0e1116", n1:"#0078d4", n2:"#1e3a8a", text:"#cccccc", t2:"#9d9d9d", acc:"#4daafc" },
+};
+const st = { tema:"vscode", material:"nebulosa", cores:"tema", int:"1", estrelas:"on", mov:"on" };
+const mesa = document.getElementById("mesa");
+document.getElementById("temas").innerHTML = Object.entries(TEMAS).map(([id, t]) =>
+  `<button class="tema" role="radio" data-tema="${id}" aria-checked="${id === st.tema}"><i style="background:linear-gradient(135deg, ${t.base} 55%, ${t.n1})"></i>${t.nome}<br><small>${id === "vscode" ? "Dark Modern" : "escuro"}</small></button>`).join("");
+
+function aplicar() {
+  const t = TEMAS[st.tema];
+  let p = { base:t.base, n1:t.n1, n2:t.n2 };
+  if (st.cores === "vscode") p = { base:TEMAS.vscode.base, n1:TEMAS.vscode.n1, n2:TEMAS.vscode.n2 };
+  if (st.cores === "livre") p = { base:c0.value, n1:c1.value, n2:c2.value };
+  const tx = st.cores === "vscode" ? TEMAS.vscode : t;
+  Object.assign(mesa.style, {});
+  mesa.style.setProperty("--base", p.base); mesa.style.setProperty("--n1", p.n1); mesa.style.setProperty("--n2", p.n2);
+  mesa.style.setProperty("--i-text", tx.text); mesa.style.setProperty("--i-text-2", tx.t2);
+  mesa.style.setProperty("--i-acc", st.cores === "livre" ? `color-mix(in srgb, ${p.n1} 60%, white)` : tx.acc);
+  mesa.style.setProperty("--int", st.int);
+  mesa.classList.toggle("sem-estrelas", st.estrelas === "off");
+  mesa.classList.toggle("parada", st.mov === "off");
+  mesa.querySelectorAll(".ilha").forEach((i) => i.className = i.className.replace(/ m-\w+/g, "") + " m-" + st.material);
+  document.querySelectorAll("[data-so]").forEach((e) => e.hidden = !e.dataset.so.split(" ").includes(st.material));
+  document.querySelectorAll("[data-so-cores]").forEach((e) => e.hidden = st.material === "oled" || st.cores !== e.dataset.soCores);
+}
+document.querySelectorAll(".seg[data-k]").forEach((seg) => seg.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  seg.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  st[seg.dataset.k] = b.dataset.v; aplicar();
+}));
+document.getElementById("temas").addEventListener("click", (e) => {
+  const b = e.target.closest(".tema"); if (!b) return;
+  document.querySelectorAll(".tema").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+  st.tema = b.dataset.tema; aplicar();
+});
+["c0","c1","c2"].forEach((id) => document.getElementById(id).addEventListener("input", aplicar));
+aplicar();
+</script>
+</body>
+</html>

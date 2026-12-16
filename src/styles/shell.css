@@ -92,7 +92,8 @@ input::placeholder, textarea::placeholder { color: var(--text-2); opacity: 0.8; 
 .rp { width: var(--right-width); flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; background: var(--surface); border-left: 1px solid var(--border); }
 .rp-tabs { display: flex; flex: none; height: var(--tab-height); background: var(--bg-tabs); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .rp-tabs::-webkit-scrollbar { display: none; }
-.rp-tab { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-2); font-size: var(--fs-2); }
+.rp-tab { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-2); font-size: var(--fs-2); transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .rp-tab { transition: none; } }
 /* O ícone só aparece na aba ativa: os quatro rótulos precisam caber inteiros. */
 .rp-tab-ic { display: none; }
 .rp-tab.on .rp-tab-ic { display: inline-block; }
