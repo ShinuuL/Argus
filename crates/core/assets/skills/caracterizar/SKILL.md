@@ -55,7 +55,7 @@ que deve acontecer, não o que já acontece).
 
    ```json
    {
-     "comando": { "windows": "powershell -NoProfile -File testes/rodar.ps1", "unix": "sh testes/rodar.sh" },
+     "comando": { "windows": "powershell -NoProfile -ExecutionPolicy Bypass -File testes/rodar.ps1", "unix": "sh testes/rodar.sh" },
      "esperado": "testes/esperado.txt",
      "atual": "testes/atual.txt",
      "tempo_s": 120

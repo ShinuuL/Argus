@@ -103,7 +103,16 @@ async fn cauda<R: tokio::io::AsyncRead + Unpin>(mut r: R) -> (Vec<u8>, bool) {
 pub async fn rodar(cwd: &Path, comando: &str, tempo: Duration) -> Saida {
     let mut cmd = if cfg!(windows) {
         let mut c = tokio::process::Command::new("powershell.exe");
-        c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", comando]);
+        // Saída em UTF-8: sem isso o PowerShell (e o `powershell -File` que o
+        // comando abrir) escreve na página OEM e os acentos chegam como "n�o".
+        // O console é um só para o shell e os filhos, então vale para todos.
+        let script = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8; {comando}");
+        c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+        // A política de execução padrão do Windows (Restricted) recusa qualquer
+        // `.ps1`. O escopo Process mora nesta variável e passa para os filhos:
+        // o `powershell -File testes/rodar.ps1` da caracterização herda o Bypass,
+        // sem mexer na política da máquina.
+        c.env("PSExecutionPolicyPreference", "Bypass");
         c
     } else {
         let shell = std::env::var("SHELL").ok().filter(|s| s.ends_with("bash") || s.ends_with("zsh")).unwrap_or_else(|| "bash".into());
