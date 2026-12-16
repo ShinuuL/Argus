@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { baseName, isTaskActive, samePath } from "@/api";
 import { requestNewTask } from "@/areas/tasks/intent";
-import { AREAS, PAGES, tabTitle, useApp, useLayout, useWorkbench, type Area } from "@/store";
+import { AREAS, PAGES, tabTitle, useApp, useEditorSettings, useLayout, useWorkbench, type Area } from "@/store";
 import { taskTitle } from "@/views/session/events";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Icon, type IconName } from "./icons";
@@ -135,6 +135,15 @@ function projetos({ layout, wb, app }: Ctx, list: Cmd[]) {
 function acoes({ layout, wb, app, go }: Ctx, list: Cmd[]) {
   list.push(
     { id: "new-chat", group: "Ações", lead: <Icon name="chat" size={14} className="pal-ic" />, label: "Nova conversa", meta: <span className="kbd">Ctrl N</span>, run: () => wb.openNewChat(app.selected) },
+    {
+      id: "editor-settings",
+      group: "Ações",
+      lead: <Icon name="sliders" size={14} className="pal-ic" />,
+      label: "Configurações do editor",
+      meta: <span className="kbd">Ctrl ,</span>,
+      keys: "settings preferencias fonte salvar automaticamente formatar tabulacao",
+      run: () => useEditorSettings.getState().openDialog(app.selected),
+    },
     { id: "open-folder", group: "Ações", lead: <Icon name="folderOpen" size={14} className="pal-ic" />, label: "Abrir pasta", run: () => void app.pickRoot() },
     { id: "refresh", group: "Ações", lead: <Icon name="refresh" size={14} className="pal-ic" />, label: "Atualizar projetos", run: () => void app.refreshRoot() },
     { id: "inspector", group: "Ações", lead: <Icon name="sidebarRight" size={14} className="pal-ic" />, label: "Alternar o inspetor", meta: <span className="kbd">Ctrl .</span>, run: () => (layout.setArea("chat"), layout.toggleInspector()) },

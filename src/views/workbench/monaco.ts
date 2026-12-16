@@ -12,7 +12,7 @@ import HtmlWorker from "monaco-editor/esm/vs/language/html/html.worker?worker";
 import JsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
 import TsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
 import { api, languageFor, type Path } from "@/api";
-import { tokenColor, useTheme, useWorkbench } from "@/store";
+import { effectiveEditor, projectOf, tokenColor, useTheme, useWorkbench } from "@/store";
 import { MONACO_THEME } from "./theme";
 
 export { monaco };
@@ -129,6 +129,7 @@ export function openDoc(path: Path): Promise<Doc> {
           wb.setDirty(doc.path, dirty);
           // Editar fixa a aba de pré-visualização.
           if (!e.isFlush) wb.pinFile(doc.path);
+          if (!e.isFlush) agendarSalvamento(key, doc);
         });
         docs.set(key, doc);
         return doc;
@@ -138,6 +139,45 @@ export function openDoc(path: Path): Promise<Doc> {
   }
   return pending;
 }
+
+/** Documento com alteração ainda não gravada. */
+export function isDirty(doc: Doc): boolean {
+  return !doc.model.isDisposed() && doc.model.getAlternativeVersionId() !== doc.savedVersion;
+}
+
+/** Grava se tiver alteração; erro de salvamento automático só vai para o console. */
+export function saveIfDirty(path: Path): Promise<void> {
+  const doc = getDoc(path);
+  if (!doc || !isDirty(doc)) return Promise.resolve();
+  return saveDoc(path);
+}
+
+const autoSalvar = (path: Path) =>
+  void saveIfDirty(path).catch((err) => console.warn(`Salvamento automático de ${path} falhou:`, err));
+
+/** "Depois de uma pausa": cada edição reinicia o relógio do documento. */
+const relogios = new Map<string, ReturnType<typeof setTimeout>>();
+function agendarSalvamento(key: string, doc: Doc): void {
+  clearTimeout(relogios.get(key));
+  relogios.delete(key);
+  const s = effectiveEditor(projectOf(doc.path));
+  if (s.autoSave !== "afterDelay") return;
+  relogios.set(
+    key,
+    setTimeout(() => {
+      relogios.delete(key);
+      if (docs.get(key) === doc) autoSalvar(doc.path);
+    }, s.autoSaveDelay),
+  );
+}
+
+// "Ao sair da janela" (e "ao trocar de aba ou painel", que inclui sair da janela).
+window.addEventListener("blur", () => {
+  for (const doc of docs.values()) {
+    const modo = effectiveEditor(projectOf(doc.path)).autoSave;
+    if ((modo === "onWindowChange" || modo === "onFocusChange") && isDirty(doc)) autoSalvar(doc.path);
+  }
+});
 
 /** Grava o documento em disco e limpa o indicador de modificado. */
 export async function saveDoc(path: Path): Promise<void> {
@@ -152,6 +192,8 @@ export async function saveDoc(path: Path): Promise<void> {
 }
 
 function disposeDoc(key: string, doc: Doc): void {
+  clearTimeout(relogios.get(key));
+  relogios.delete(key);
   docs.delete(key);
   for (const editor of monaco.editor.getEditors()) {
     if (editor.getModel() === doc.model) editor.setModel(null);

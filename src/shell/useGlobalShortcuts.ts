@@ -1,11 +1,11 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { useApp, useLayout, useWorkbench } from "@/store";
+import { activeTab, projectOf, useApp, useEditorSettings, useLayout, useWorkbench } from "@/store";
 
 /**
  * Atalhos globais, capturados antes do Monaco e do xterm:
  * Ctrl+Tab / Ctrl+Shift+Tab (alternar abas), Ctrl+W (fechar), Ctrl+\ (dividir).
- * Ctrl+K (paleta). Fora de um terminal: Ctrl+. (inspetor), Ctrl+B (barra de projetos), Ctrl+J (terminal) e Ctrl+N (nova conversa).
+ * Ctrl+K (paleta), Ctrl+, (configurações do editor). Fora de um terminal: Ctrl+. (inspetor), Ctrl+B (barra de projetos), Ctrl+J (terminal) e Ctrl+N (nova conversa).
  */
 export function useGlobalShortcuts(): void {
   useEffect(() => {
@@ -16,6 +16,13 @@ export function useGlobalShortcuts(): void {
       const key = e.key.toLowerCase();
       let action: (() => void) | null = null;
       if (!e.shiftKey && key === "k") action = () => useLayout.getState().togglePalette();
+      else if (!e.shiftKey && (e.key === "," || e.code === "Comma"))
+        action = () => {
+          // Escopo "Este projeto": o do arquivo da aba ativa; sem arquivo, o projeto selecionado.
+          const tab = activeTab(wb.groups.find((g) => g.id === wb.activeGroup));
+          const file = tab?.kind.type === "file" ? tab.kind.path : null;
+          useEditorSettings.getState().openDialog(projectOf(file) ?? useApp.getState().selected);
+        };
       else if (!inTerminal && !e.shiftKey && (e.key === "." || e.code === "Period"))
         action = () => {
           const l = useLayout.getState();

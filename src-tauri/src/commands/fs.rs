@@ -61,6 +61,45 @@ pub async fn fs_write_file(path: PathBuf, content: String) -> Result<(), String>
     blocking(move || std::fs::write(&path, content).map_err(|e| format!("Erro ao salvar {}: {e}", path.display()))).await
 }
 
+/// Configurações do editor deste projeto (`.argus/editor.json`). Texto vazio
+/// quando o arquivo não existe: o projeto só segue o global.
+#[tauri::command]
+pub async fn editor_settings_read(project: PathBuf) -> Result<String, String> {
+    blocking(move || match std::fs::read_to_string(project.join(".argus").join("editor.json")) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("Erro ao ler as configurações do editor do projeto: {e}")),
+    })
+    .await
+}
+
+/// Grava `.argus/editor.json`, criando a pasta `.argus` se faltar. Conteúdo
+/// vazio apaga o arquivo (o projeto volta a seguir o global). Só aceita JSON
+/// de objeto: a interface nunca manda outra coisa.
+#[tauri::command]
+pub async fn editor_settings_write(project: PathBuf, content: String) -> Result<(), String> {
+    blocking(move || {
+        if !project.is_dir() {
+            return Err(format!("A pasta do projeto não existe: {}", project.display()));
+        }
+        let dir = project.join(".argus");
+        let file = dir.join("editor.json");
+        if content.trim().is_empty() {
+            return match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Erro ao apagar {}: {e}", file.display())),
+                _ => Ok(()),
+            };
+        }
+        match serde_json::from_str::<serde_json::Value>(&content) {
+            Ok(serde_json::Value::Object(_)) => {}
+            _ => return Err("Configurações do editor inválidas.".into()),
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Erro ao criar {}: {e}", dir.display()))?;
+        std::fs::write(&file, content).map_err(|e| format!("Erro ao salvar {}: {e}", file.display()))
+    })
+    .await
+}
+
 /// Lista um diretório (pastas primeiro).
 #[tauri::command]
 pub async fn fs_list_dir(path: PathBuf, show_hidden: Option<bool>) -> Result<Vec<DirEntry>, String> {

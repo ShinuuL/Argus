@@ -3,7 +3,7 @@ import type * as Monaco from "monaco-editor";
 import { errorMessage, samePath, type Path } from "@/api";
 import { loadMonaco } from "./lazy";
 import { MONACO_THEME } from "./theme";
-import { useApp, useLayout, useTheme, useWorkbench } from "@/store";
+import { effectiveEditor, projectOf, useApp, useEditorSettings, useLayout, useTheme, useWorkbench, type EditorSettings } from "@/store";
 import { addToChatText, useEditorContext, type EditorFocus } from "./editorContext";
 
 type Editor = Monaco.editor.IStandaloneCodeEditor;
@@ -13,6 +13,46 @@ interface Props {
   path: Path | null;
   /** Grupo com o foco: o editor pega o teclado ao trocar de arquivo. */
   focused: boolean;
+}
+
+/** Opções do editor a partir das configurações (as de modelo vão em `modelOptions`). */
+function editorOptions(s: EditorSettings, codeFont: number): Monaco.editor.IEditorOptions {
+  return {
+    fontSize: s.fontSize ?? codeFont,
+    // "" devolve a fonte padrão do Monaco.
+    fontFamily: s.fontFamily.trim() || undefined,
+    fontLigatures: s.fontLigatures,
+    wordWrap: s.wordWrap,
+    minimap: { enabled: s.minimap },
+    lineNumbers: s.lineNumbers,
+    renderWhitespace: s.renderWhitespace,
+    guides: { bracketPairs: s.bracketGuides ? "active" : false },
+    bracketPairColorization: { enabled: s.bracketGuides },
+    cursorStyle: s.cursorStyle,
+    cursorBlinking: s.cursorBlinking,
+    smoothScrolling: s.smoothScrolling,
+  };
+}
+
+/** Tabulação do arquivo: a do próprio arquivo quando "Detectar indentação" está ligado. */
+function modelOptions(model: Monaco.editor.ITextModel, s: EditorSettings): void {
+  if (s.detectIndentation) model.detectIndentation(s.insertSpaces, s.tabSize);
+  else model.updateOptions({ tabSize: s.tabSize, indentSize: s.tabSize, insertSpaces: s.insertSpaces });
+}
+
+/** Formata (se ligado e se a linguagem tiver formatador) e grava. */
+async function formatAndSave(ed: Monaco.editor.IStandaloneCodeEditor, save: (path: Path) => Promise<void>, path: Path): Promise<void> {
+  if (effectiveEditor(projectOf(path)).formatOnSave) {
+    const action = ed.getAction("editor.action.formatDocument");
+    if (action?.isSupported()) {
+      try {
+        await action.run();
+      } catch {
+        // formatador falhou: grava como está
+      }
+    }
+  }
+  await save(path);
 }
 
 /**
@@ -36,22 +76,35 @@ export function GroupEditor({ path, focused }: Props) {
     let alive = true;
     let created: Editor | null = null;
     loadMonaco().then(
-      ({ monaco, saveDoc }) => {
+      ({ monaco, saveDoc, saveIfDirty, getDoc, isDirty }) => {
         if (!alive || !el.current) return;
         const ed = monaco.editor.create(el.current, {
           automaticLayout: true,
           theme: MONACO_THEME,
           model: null,
-          fontSize: useTheme.getState().codeFont,
+          ...editorOptions(effectiveEditor(null), useTheme.getState().codeFont),
           dropIntoEditor: { enabled: false },
         });
+        /** Aplica as configurações do projeto do arquivo aberto (lendo o `.argus/editor.json` na primeira vez). */
+        const applySettings = () => {
+          const model = ed.getModel();
+          const project = model ? projectOf(model.uri.fsPath) : null;
+          void useEditorSettings.getState().ensureProject(project);
+          const st = effectiveEditor(project);
+          ed.updateOptions(editorOptions(st, useTheme.getState().codeFont));
+          if (model) modelOptions(model, st);
+        };
+        const settingsSub = useEditorSettings.subscribe((st, prev) => {
+          if (st.global !== prev.global || st.projects !== prev.projects) applySettings();
+        });
+        ed.onDidDispose(settingsSub);
         ed.onKeyDown((e) => {
           if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.keyCode === monaco.KeyCode.KeyS) {
             e.preventDefault();
             e.stopPropagation();
             const uri = ed.getModel()?.uri;
             if (!uri) return;
-            saveDoc(uri.fsPath).then(
+            formatAndSave(ed, saveDoc, uri.fsPath).then(
               () => setError(null),
               (err) => setError(`Erro ao salvar ${uri.fsPath}: ${errorMessage(err)}`),
             );
@@ -107,9 +160,25 @@ export function GroupEditor({ path, focused }: Props) {
         ed.onDidChangeCursorSelection(() => {
           if (ed.hasTextFocus() || focusedRef.current) publish();
         });
-        ed.onDidChangeModel(() => {
+        ed.onDidChangeModel((e) => {
+          applySettings();
+          // "Ao trocar de aba ou de painel": o arquivo que saiu deste editor é gravado.
+          const old = e.oldModelUrl?.fsPath;
+          if (old && effectiveEditor(projectOf(old)).autoSave === "onFocusChange") {
+            void saveIfDirty(old).catch((err) => setError(`Erro ao salvar ${old}: ${errorMessage(err)}`));
+          }
           if (focusedRef.current) publish();
           else if (!ed.getModel()) forget();
+        });
+        ed.onDidBlurEditorText(() => {
+          const path = ed.getModel()?.uri.fsPath;
+          if (!path || effectiveEditor(projectOf(path)).autoSave !== "onFocusChange") return;
+          const doc = getDoc(path);
+          if (!doc || !isDirty(doc)) return;
+          formatAndSave(ed, saveDoc, path).then(
+            () => setError(null),
+            (err) => setError(`Erro ao salvar ${path}: ${errorMessage(err)}`),
+          );
         });
         const markersSub = monaco.editor.onDidChangeMarkers((uris) => {
           const m = ed.getModel();
@@ -137,9 +206,21 @@ export function GroupEditor({ path, focused }: Props) {
             setTimeout(() => useLayout.getState().insertInComposer(text), 0);
           },
         });
-        // Fonte do código escolhida em Aparência: vale na hora para editores abertos.
+        ed.addAction({
+          id: "argus.editorSettings",
+          label: "Configurações do editor",
+          keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Comma],
+          contextMenuGroupId: "z_argus",
+          contextMenuOrder: 9,
+          run: () => {
+            const path = ed.getModel()?.uri.fsPath;
+            useEditorSettings.getState().openDialog(projectOf(path) ?? useApp.getState().selected);
+          },
+        });
+        // Fonte do código escolhida em Aparência: vale na hora para editores abertos
+        // (a não ser que as configurações do editor fixem outro tamanho).
         const fontSub = useTheme.subscribe((st, prev) => {
-          if (st.codeFont !== prev.codeFont) ed.updateOptions({ fontSize: st.codeFont });
+          if (st.codeFont !== prev.codeFont) applySettings();
         });
         ed.onDidDispose(fontSub);
         created = ed;

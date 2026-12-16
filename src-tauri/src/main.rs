@@ -180,6 +180,8 @@ fn main() {
             // fs
             fs::fs_read_file,
             fs::fs_write_file,
+            fs::editor_settings_read,
+            fs::editor_settings_write,
             fs::fs_list_dir,
             fs::fs_stat,
             fs::project_checklist,

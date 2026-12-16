@@ -7,6 +7,7 @@
  * - `useTerminals`:  abas do painel inferior de terminais.
  * - `useTheme`:      tema de cores (Oceano, Ardósia, Grafite, Noite).
  * - `useMural`:      mural de arquivos (quem está mexendo em quê, agora).
+ * - `useEditorSettings`: configurações do editor, global e por projeto (`.argus/editor.json`).
  *
  * Fora de componentes, use `useApp.getState()` / `useWorkbench.getState()`.
  */
@@ -16,4 +17,5 @@ export * from "./workbench";
 export * from "./terminals";
 export * from "./theme";
 export * from "./mural";
+export * from "./editor";
 export { forgetSession, startApp } from "./bootstrap";

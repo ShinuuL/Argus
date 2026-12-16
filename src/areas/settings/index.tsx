@@ -5,9 +5,9 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage, formatIntPt, NO_WINDOWS, plural, samePath, type AuditAnchor, type AutostartInfo, type Path } from "@/api";
-import { CODE_FONTS, THEMES, UI_SCALES, useApp, useTheme, useWorkbench, VIDRO_PADRAO } from "@/store";
+import { CODE_FONTS, THEMES, UI_SCALES, useApp, useEditorSettings, useTheme, useWorkbench, VIDRO_PADRAO } from "@/store";
 import { gravarConfig, useIlhaConfig, type Aparencia } from "@/ilha/config";
-import { Seg } from "@/ui/components";
+import { Btn, Seg } from "@/ui/components";
 import { Chip, SideHeading, SideItem, SideList, type Tone, AreaStatus } from "@/ui";
 import ProvidersView, { useProviders } from "@/views/agents";
 import AutoWorkPanel from "@/views/autowork";
@@ -320,6 +320,15 @@ function ThemePage() {
             onChange={(v) => setCodeFont(Number(v) as typeof codeFont)}
           />
         </div>
+        <div className="set-appear-row">
+          <div>
+            <b>Configurações do editor</b>
+            <p className="small">Salvar automaticamente, formatar ao salvar, tabulação, quebra de linha, minimapa e cursor, para todos os projetos ou só um. Atalho: Ctrl+,</p>
+          </div>
+          <Btn variant="ghost" onClick={() => useEditorSettings.getState().openDialog(useApp.getState().selected)}>
+            Abrir
+          </Btn>
+        </div>
       </div>
     </PageBody>
   );
@@ -330,6 +339,7 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
     title: "Paleta e painéis",
     items: [
       ["Ctrl+K", "Abrir a paleta de comandos"],
+      ["Ctrl+,", "Configurações do editor"],
       ["Ctrl+.", "Mostrar ou esconder o inspetor"],
       ["Ctrl+B", "Mostrar ou esconder a lista de projetos"],
       ["Ctrl+J", "Mostrar ou esconder o painel inferior"],

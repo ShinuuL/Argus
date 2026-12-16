@@ -21,6 +21,7 @@ import WorkbenchView from "@/views/workbench";
 import { Tooltips } from "./Tooltips";
 import { BottomPanel } from "./BottomPanel";
 import { CommandPalette } from "./CommandPalette";
+import { EditorSettingsDialog } from "@/views/workbench/EditorSettings";
 import { Icon } from "./icons";
 import { NavRail } from "./NavRail";
 import { RightPanel } from "./RightPanel";
@@ -109,6 +110,7 @@ export function Shell() {
       </div>
       <StatusBar />
       <CommandPalette />
+      <EditorSettingsDialog />
       <InstallPrompt />
       <Tooltips />
     </div>

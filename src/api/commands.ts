@@ -147,6 +147,10 @@ export const fsListDir = (path: Path, showHidden = false): Promise<DirEntry[]> =
   invoke("fs_list_dir", { path, showHidden });
 
 /** Existência, tipo, tamanho e data de modificação de um caminho. */
+/** `.argus/editor.json` do projeto ("" quando não existe). */
+export const editorSettingsRead = (project: Path): Promise<string> => invoke("editor_settings_read", { project });
+/** Grava `.argus/editor.json` (cria a pasta); "" apaga o arquivo. */
+export const editorSettingsWrite = (project: Path, content: string): Promise<void> => invoke("editor_settings_write", { project, content });
 export const fsStat = (path: Path): Promise<FileStat> => invoke("fs_stat", { path });
 
 // ------------------------------------------------------------------------ pty
