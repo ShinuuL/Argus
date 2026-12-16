@@ -400,6 +400,17 @@ export const taskAcpAnswer = (
   extras: string[],
 ): Promise<void> => invoke("task_acp_answer", { id, request, groups, extras });
 
+/** Responde a um pedido de permissão do Claude (control_request), sem novo turno. */
+export const taskPermissionAnswer = (id: TaskId, request: string, allow: boolean): Promise<void> =>
+  invoke("task_permission_answer", { id, request, allow });
+
+/** Responde a um AskUserQuestion do Claude (control_request), com `answers`. */
+export const taskClaudeAskAnswer = (id: TaskId, request: string, answers: unknown): Promise<void> =>
+  invoke("task_claude_ask_answer", { id, request, answers });
+
+/** Estado dos servidores MCP da conversa Claude aberta; o resumo também vai para o chat. */
+export const taskClaudeMcpStatus = (id: TaskId): Promise<string> => invoke("task_claude_mcp_status", { id });
+
 /** Responde ao agente: novo turno na mesma sessão da CLI. */
 export const taskReply = (id: TaskId, message: string): Promise<void> => invoke("task_reply", { id, message });
 /** Entrega a mensagem ao turno em andamento; `false` = não deu (agente parado ou sem suporte), vai para a fila. */

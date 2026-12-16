@@ -632,6 +632,30 @@ pub async fn task_acp_answer(
     ctx.orch.acp_answer(id, &request, &groups, &extras).await.map_err(err)
 }
 
+/// Responde a um pedido de permissão do Claude (control_request), sem novo turno.
+#[tauri::command]
+pub async fn task_permission_answer(ctx: State<'_, AppCtx>, id: TaskId, request: String, allow: bool) -> Result<(), String> {
+    ctx.orch.claude_permission_answer(id, &request, allow).await.map_err(err)
+}
+
+/// Responde a um AskUserQuestion do Claude (control_request), devolvendo `answers`.
+#[tauri::command]
+pub async fn task_claude_ask_answer(
+    ctx: State<'_, AppCtx>,
+    id: TaskId,
+    request: String,
+    answers: serde_json::Value,
+) -> Result<(), String> {
+    ctx.orch.claude_ask_answer(id, &request, answers).await.map_err(err)
+}
+
+/// Estado dos servidores MCP da conversa Claude aberta (`mcp_status`). O resumo
+/// também vai para o chat. Erro quando a conversa não tem a CLI aberta.
+#[tauri::command]
+pub async fn task_claude_mcp_status(ctx: State<'_, AppCtx>, id: TaskId) -> Result<String, String> {
+    ctx.orch.claude_mcp_status(id).await.map_err(err)
+}
+
 /// Responde ao agente (novo turno na mesma sessão da CLI).
 #[tauri::command]
 pub async fn task_reply(ctx: State<'_, AppCtx>, id: TaskId, message: String) -> Result<(), String> {

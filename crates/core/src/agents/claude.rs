@@ -37,6 +37,9 @@ pub struct CliFlags {
     /// `--include-hook-events`: todo hook vira evento no stream (sem ele, só o
     /// `SessionStart`). É o que deixa o chat mostrar cada hook disparando.
     pub hook_events: bool,
+    /// `--permission-prompt-tool stdio`: a CLI pergunta por `control_request`
+    /// e espera `control_response` no stdin.
+    pub permission_prompt_tool: bool,
 }
 
 /// Subagentes que a CLI instalada oferece (`claude agents --json`).
@@ -67,7 +70,7 @@ pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli>
 }
 
 impl CliFlags {
-    pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true, agents: true, hook_events: true };
+    pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true, agents: true, hook_events: true, permission_prompt_tool: true };
 
     /// Lê do texto do `claude --help`.
     pub fn from_help(help: &str) -> Self {
@@ -80,6 +83,7 @@ impl CliFlags {
             limits: help.contains("--max-budget-usd") && help.contains("--fallback-model"),
             agents: help.contains("--agents"),
             hook_events: help.contains("--include-hook-events"),
+            permission_prompt_tool: help.contains("--permission-prompt-tool"),
         }
     }
 }
@@ -122,6 +126,11 @@ impl ClaudeProvider {
         // O esforço vale por processo, como o modelo.
         if let Some(e) = opts.effort.as_deref().filter(|e| flags.effort && crate::agents::todos::valid_effort(e)) {
             c = c.arg("--effort").arg(e);
+        }
+        // Paridade com a extensão: a CLI pergunta no stdio e o Argus responde.
+        // Só no modo interativo (host com stdin/stdout em stream-json).
+        if stream_input && flags.permission_prompt_tool {
+            c = c.arg("--permission-prompt-tool").arg("stdio");
         }
         if flags.limits {
             if let Some(b) = opts.max_budget_usd.filter(|b| b.is_finite() && *b > 0.0) {
@@ -247,6 +256,19 @@ impl AgentProvider for ClaudeProvider {
     /// `result` final lista o uuid das duas em `user_message_uuids`.
     fn host_steer(&self) -> bool {
         true
+    }
+
+    fn host_interrupt_message(&self, request_id: &str) -> Option<String> {
+        Some(interrupt_request(request_id))
+    }
+    fn host_set_model_message(&self, request_id: &str, model: &str) -> Option<String> {
+        Some(set_model_request(request_id, model))
+    }
+    fn host_set_permission_mode_message(&self, request_id: &str, mode: &str) -> Option<String> {
+        Some(set_permission_mode_request(request_id, mode))
+    }
+    fn host_mcp_status_message(&self, request_id: &str) -> Option<String> {
+        Some(mcp_status_request(request_id))
     }
 
     fn host_turn_ended(&self, line: &str) -> bool {
@@ -439,9 +461,124 @@ pub fn models_from_initialize(v: &Value) -> Option<Vec<ModelInfo>> {
     }
 }
 
+/// Pedido de permissão vindo da CLI (`--permission-prompt-tool stdio`).
+pub fn parse_control_request(v: &Value) -> Option<AgentEvent> {
+    let request_id = v.get("request_id").and_then(Value::as_str)?.to_string();
+    let req = v.get("request")?;
+    if req.get("subtype").and_then(Value::as_str) != Some("can_use_tool") {
+        return None;
+    }
+    let tool = req.get("tool_name").and_then(Value::as_str).unwrap_or("ferramenta").to_string();
+    let input = req.get("input").cloned().unwrap_or(Value::Null);
+    let suggestions = req.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
+    let tool_use_id = req.get("tool_use_id").and_then(Value::as_str).map(str::to_string);
+    let decision_reason = req.get("decision_reason").and_then(Value::as_str).map(str::to_string);
+    let blocked_path = req.get("blocked_path").and_then(Value::as_str).map(str::to_string);
+    Some(AgentEvent::PermissionRequest { request: request_id, tool, input, suggestions, tool_use_id, decision_reason, blocked_path })
+}
+
+/// Pedido de interrupção do turno atual (control_request), mantém o processo vivo.
+pub fn interrupt_request(request_id: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "interrupt" }
+    }).to_string()
+}
+
+/// Troca o modelo da sessão viva (control_request set_model).
+pub fn set_model_request(request_id: &str, model: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "set_model", "model": model }
+    }).to_string()
+}
+
+/// Troca o modo de permissão da sessão viva (control_request set_permission_mode).
+pub fn set_permission_mode_request(request_id: &str, mode: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "set_permission_mode", "mode": mode }
+    }).to_string()
+}
+
+/// Pede o status dos servidores MCP (control_request mcp_status).
+pub fn mcp_status_request(request_id: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "mcp_status" }
+    }).to_string()
+}
+
+/// Resumo em pt-BR da resposta do `mcp_status` (`{ mcpServers: [{ name, status }], connectorsPending? }`,
+/// conferido na CLI 2.1.335): contagem por estado e os nomes de cada grupo.
+pub fn mcp_status_summary(r: &Value) -> String {
+    const GRUPOS: [(&str, &str); 5] = [
+        ("connected", "conectados"),
+        ("needs-auth", "pedem login"),
+        ("failed", "falharam"),
+        ("pending", "conectando"),
+        ("disabled", "desligados"),
+    ];
+    let servers = r.get("mcpServers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let pending = r.get("connectorsPending").and_then(Value::as_bool).unwrap_or(false);
+    let carregando = " Os conectores da conta ainda estão carregando; peça de novo em alguns segundos.";
+    if servers.is_empty() {
+        return format!("Nenhum servidor MCP nesta conversa.{}", if pending { carregando } else { "" });
+    }
+    let mut grupos: Vec<(String, Vec<String>)> = Vec::new();
+    for sv in &servers {
+        let st = s(sv, "status");
+        let rotulo = GRUPOS.iter().find(|(k, _)| *k == st).map(|(_, r)| r.to_string()).unwrap_or_else(|| st.to_string());
+        let nome = s(sv, "name").to_string();
+        match grupos.iter_mut().find(|(r, _)| *r == rotulo) {
+            Some((_, v)) => v.push(nome),
+            None => grupos.push((rotulo, vec![nome])),
+        }
+    }
+    let ordem = |r: &str| GRUPOS.iter().position(|(_, g)| *g == r).unwrap_or(GRUPOS.len());
+    grupos.sort_by_key(|(r, _)| ordem(r));
+    let contagem: Vec<String> = grupos.iter().map(|(r, v)| format!("{} {r}", v.len())).collect();
+    let mut out = format!("Servidores MCP desta conversa: {}.", contagem.join(", "));
+    if pending {
+        out.push_str(carregando);
+    }
+    for (r, v) in &grupos {
+        let mut r = r.clone();
+        if let Some(c) = r.get(0..1) {
+            r = c.to_uppercase() + &r[1..];
+        }
+        out.push_str(&format!("\n{r}: {}.", v.join(", ")));
+    }
+    out
+}
+
+/// Resposta ao `can_use_tool` (vai no stdin da CLI).
+pub fn permission_response(request_id: &str, allow: bool, input: Value, message: Option<String>, updated_permissions: Option<Value>) -> String {
+    let response = if allow {
+        let mut o = serde_json::Map::new();
+        o.insert("behavior".into(), Value::String("allow".into()));
+        o.insert("updatedInput".into(), input);
+        if let Some(up) = updated_permissions { o.insert("updatedPermissions".into(), up); }
+        Value::Object(o)
+    } else {
+        let mut o = serde_json::Map::new();
+        o.insert("behavior".into(), Value::String("deny".into()));
+        o.insert("message".into(), Value::String(message.unwrap_or_else(|| "Negado pelo usuário no Argus.".into())));
+        Value::Object(o)
+    };
+    serde_json::json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": request_id, "response": response }
+    }).to_string()
+}
+
 /// Classifica uma linha como resposta ao `initialize`: lista de modelos ou erro
 /// (`subtype: "error"`, ou sucesso sem `models`). Outras linhas: None.
-pub fn init_reply(v: &Value) -> Option<InitReply> {
+fn init_reply(v: &Value) -> Option<InitReply> {
     if v.get("type").and_then(Value::as_str) != Some("control_response") {
         return None;
     }
@@ -642,6 +779,16 @@ fn denial_reason(v: &Value) -> Option<String> {
     Some(truncate_chars(&text, 400))
 }
 
+/// Hook que começou (`system/hook_started`): item discreto no chat.
+fn hook_started(v: &Value) -> AgentEvent {
+    let txt = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let name = Some(txt("hook_name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "hook".into());
+    let event = Some(txt("hook_event"))
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| name.split(':').next().unwrap_or("").to_string());
+    AgentEvent::Hook { name, event, outcome: "started".into(), code: None, detail: String::new() }
+}
+
 /// Hook que terminou (`system/hook_response`): vira um item do chat (nome,
 /// evento, resultado). O "falhou (código 0)" de antes era hook cancelado.
 fn hook_de(v: &Value) -> AgentEvent {
@@ -817,6 +964,18 @@ pub struct StreamParser {
     /// Motivo de cada negação informado pelo `system/permission_denied`, por
     /// `tool_use_id`: completa o `Denied` que só sai no `result`.
     denial_reasons: HashMap<String, String>,
+    /// Chamadas que o próprio usuário recusou no cartão de permissão
+    /// (`tool_result_meta[].permission_decision.source = "user_reject"`). O
+    /// `result` as lista em `permission_denials` como qualquer negação, mas não
+    /// são falta de permissão: não viram `Denied` (nem "Precisa de atenção").
+    user_rejected: std::collections::HashSet<String>,
+    /// Dono (subagente) do último `tool_use` visto. A CLI não diz de quem é um
+    /// hook de ferramenta, mas o `PreToolUse`/`PostToolUse` sai logo depois do
+    /// `tool_use` que o disparou: herda o dono dele.
+    last_tool_scope: Option<String>,
+    /// Dono de cada hook em andamento (`hook_id`): o `hook_response` vai para
+    /// o mesmo lugar do `hook_started`.
+    hook_scope: HashMap<String, Option<String>>,
 }
 
 /// Janela informada pela CLI para `model`: o nome exato ou, como a chave do
@@ -938,6 +1097,7 @@ impl StreamParser {
         // Não nulo = a mensagem pertence ao subagente com esse id.
         let parent = v.get("parent_tool_use_id").and_then(Value::as_str);
         match v.get("type").and_then(Value::as_str) {
+            Some("control_request") => parse_control_request(&v).into_iter().collect(),
             Some("assistant") => self.ler_assistant(&v, parent),
             // Mensagens `user` só interessam pelo `tool_result` que encerra um subagente.
             Some("user") => self.ler_user(&v, parent),
@@ -1023,6 +1183,7 @@ impl StreamParser {
                         }
                         _ => None,
                     };
+                    self.last_tool_scope = parent.map(str::to_string);
                     evs.push(AgentEvent::ToolUse { name: name.to_string(), input }.scoped(parent));
                     evs.extend(start);
                 }
@@ -1037,6 +1198,16 @@ impl StreamParser {
     fn ler_user(&mut self, v: &Value, parent: Option<&str>) -> Vec<AgentEvent> {
         let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else { return vec![] };
         let tur = v.get("tool_use_result");
+        if let Some(metas) = v.get("tool_result_meta").and_then(Value::as_array) {
+            for m in metas {
+                if m.pointer("/permission_decision/source").and_then(Value::as_str) == Some("user_reject") {
+                    let id = s(m, "id");
+                    if !id.is_empty() {
+                        self.user_rejected.insert(id.to_string());
+                    }
+                }
+            }
+        }
         let mut evs = Vec::new();
         for block in content {
             if block.get("type").and_then(Value::as_str) != Some("tool_result") {
@@ -1141,6 +1312,10 @@ impl StreamParser {
         // `permission_denials: [{ tool_name, tool_use_id, tool_input }]`).
         if let Some(denials) = v.get("permission_denials").and_then(Value::as_array) {
             for d in denials {
+                if self.user_rejected.remove(s(d, "tool_use_id")) {
+                    self.denial_reasons.remove(s(d, "tool_use_id"));
+                    continue;
+                }
                 let ev = AgentEvent::Denied {
                     tool: s(d, "tool_name").to_string(),
                     command: d.pointer("/tool_input/command").and_then(Value::as_str).unwrap_or_default().to_string(),
@@ -1173,6 +1348,30 @@ impl StreamParser {
         }
         evs.push(AgentEvent::Result { ok, summary, cost });
         evs
+    }
+
+    /// Dono de um hook de ferramenta. A CLI não diz (2.1.335) e a ordem não
+    /// ajuda sozinha: no subagente o `PreToolUse` sai *antes* da linha do
+    /// `tool_use` dele. Então:
+    /// - um subagente em primeiro plano aberto: o agente principal está parado
+    ///   esperando por ele, o hook é dele;
+    /// - nenhum subagente aberto: é do turno;
+    /// - vários, ou só em segundo plano: o dono do último `tool_use` visto.
+    /// Hooks que não são de ferramenta (SessionStart, Stop...) são do turno.
+    fn hook_owner(&self, v: &Value) -> Option<String> {
+        let ev = s(v, "hook_event");
+        let ev = if ev.is_empty() { s(v, "hook_name").split(':').next().unwrap_or("") } else { ev };
+        if !matches!(ev, "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest") {
+            return None;
+        }
+        if self.open.is_empty() {
+            return None;
+        }
+        let fg: Vec<&String> = self.open.iter().filter(|(_, bg)| !**bg).map(|(k, _)| k).collect();
+        match fg.as_slice() {
+            [um] => Some((*um).clone()),
+            _ => self.last_tool_scope.clone(),
+        }
     }
 
     /// Mensagens `system`: sessão, negações, subagentes, compactação, hooks, avisos e segundo plano.
@@ -1234,9 +1433,24 @@ impl StreamParser {
                     trigger: m.and_then(|m| m.get("trigger")).and_then(Value::as_str).unwrap_or("auto").to_string(),
                 }]
             }
-            // Hook que terminou: vira um item do chat (nome, evento, resultado).
-            // O "falhou (código 0)" de antes era hook cancelado, não com erro.
-            (Some("hook_response"), _) => vec![hook_de(v)],
+            // Hook que começou/terminou: vira item discreto no chat.
+            // Hook de ferramenta de um subagente vai para o chat dele.
+            (Some("hook_started"), _) => {
+                let scope = self.hook_owner(v);
+                let id = s(v, "hook_id");
+                if !id.is_empty() {
+                    self.hook_scope.insert(id.to_string(), scope.clone());
+                }
+                vec![hook_started(v).scoped(scope.as_deref())]
+            }
+            (Some("hook_response"), _) => {
+                let id = s(v, "hook_id");
+                let scope = match self.hook_scope.remove(id) {
+                    Some(sc) => sc,
+                    None => self.hook_owner(v),
+                };
+                vec![hook_de(v).scoped(scope.as_deref())]
+            }
             (Some("notification"), _) => match v.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
                 // O "ctrl+o" do texto é do terminal interativo, não daqui.
                 Some(t) => vec![AgentEvent::Notice {
@@ -1325,7 +1539,7 @@ mod tests {
     fn parses_fixtures() {
         let p = ClaudeProvider::new();
         assert_eq!(p.parse_line(INIT), vec![AgentEvent::Session("0730ecc5-b2da".into())]);
-        assert!(p.parse_line(HOOK).is_empty());
+        assert_eq!(p.parse_line(HOOK), vec![AgentEvent::Hook { name: "hook".into(), event: "hook".into(), outcome: "started".into(), code: None, detail: String::new() }]);
         let mut evs = p.parse_line(MIXED);
         assert_eq!(evs.len(), 4);
         assert_eq!(evs.remove(0), AgentEvent::Thinking("...".into()));
@@ -1344,6 +1558,10 @@ mod tests {
         );
         assert!(p.parse_line(r#"{"type":"rate_limit_event"}"#).is_empty());
         // Linhas reais (2.1.220): hook vira item do chat, notificação vira aviso.
+        assert_eq!(
+            p.parse_line(r#"{"type":"system","subtype":"hook_started","hook_name":"SessionStart:startup","hook_event":"SessionStart"}"#),
+            vec![AgentEvent::Hook { name: "SessionStart:startup".into(), event: "SessionStart".into(), outcome: "started".into(), code: None, detail: String::new() }]
+        );
         assert_eq!(
             p.parse_line(r#"{"type":"system","subtype":"hook_response","hook_name":"SessionStart:startup","output":"","stdout":"","stderr":"","exit_code":0,"outcome":"success"}"#),
             vec![AgentEvent::Hook { name: "SessionStart:startup".into(), event: "SessionStart".into(), outcome: "success".into(), code: Some(0), detail: String::new() }]
@@ -1553,6 +1771,51 @@ mod tests {
     }
 
     #[test]
+    fn permission_prompt_tool_flag() {
+        let help = "--permission-prompt-tool <tool>\n--input-format <format>";
+        let f = CliFlags::from_help(help);
+        assert!(f.permission_prompt_tool);
+        let c = ClaudeProvider::with_flags(f).host_command(Path::new("."), None, &TurnOptions::default()).unwrap();
+        let a = c.args.join(" ");
+        assert!(a.contains("--permission-prompt-tool stdio"), "{a}");
+        // spawn por turno (sem stream_input) não usa.
+        let t = ClaudeProvider::with_flags(f).task_command("oi", Path::new("."), None, &TurnOptions::default());
+        assert!(!t.args.iter().any(|a| a == "--permission-prompt-tool"));
+    }
+
+    #[test]
+    fn parses_can_use_tool_control_request() {
+        let line = r#"{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"toolu_1","permission_suggestions":[{"type":"addRules"}]}}"#;
+        let mut p = StreamParser::default();
+        let evs = p.parse(line);
+        assert_eq!(evs.len(), 1);
+        match &evs[0] {
+            AgentEvent::PermissionRequest { request, tool, input, tool_use_id, suggestions, .. } => {
+                assert_eq!(request, "req-1");
+                assert_eq!(tool, "Bash");
+                assert_eq!(input.get("command").and_then(|v| v.as_str()), Some("ls"));
+                assert_eq!(tool_use_id.as_deref(), Some("toolu_1"));
+                assert_eq!(suggestions.len(), 1);
+            }
+            other => panic!("esperava PermissionRequest, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn permission_response_shape() {
+        let allow = permission_response("req-1", true, serde_json::json!({"command":"ls"}), None, None);
+        let v: serde_json::Value = serde_json::from_str(&allow).unwrap();
+        assert_eq!(v["type"], "control_response");
+        assert_eq!(v["response"]["request_id"], "req-1");
+        assert_eq!(v["response"]["response"]["behavior"], "allow");
+        assert_eq!(v["response"]["response"]["updatedInput"]["command"], "ls");
+        let deny = permission_response("req-2", false, serde_json::json!({}), Some("nao".into()), None);
+        let v: serde_json::Value = serde_json::from_str(&deny).unwrap();
+        assert_eq!(v["response"]["response"]["behavior"], "deny");
+        assert_eq!(v["response"]["response"]["message"], "nao");
+    }
+
+    #[test]
     fn budget_and_fallback_flags() {
         let opts = TurnOptions { max_budget_usd: Some(2.5), fallback_model: Some("sonnet".into()), effort: Some("high".into()), ..Default::default() };
         let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &opts);
@@ -1568,7 +1831,7 @@ mod tests {
     fn old_cli_gets_no_new_flags() {
         let old = CliFlags::from_help("--model <model>
 --verbose");
-        assert_eq!(old, CliFlags { exclude_dynamic: false, partial_messages: false, plan: false, bypass: false, effort: false, limits: false, agents: false, hook_events: false });
+        assert_eq!(old, CliFlags { exclude_dynamic: false, partial_messages: false, plan: false, bypass: false, effort: false, limits: false, agents: false, hook_events: false, permission_prompt_tool: false });
         let c = ClaudeProvider::with_flags(old).task_command("oi", Path::new("."), None, &TurnOptions::default());
         assert!(!c.args.iter().any(|a| a == "--include-partial-messages" || a == "--exclude-dynamic-system-prompt-sections"));
         // CLI sem `--agents` não recebe o elenco: ela recusaria a opção e todo
@@ -1605,6 +1868,62 @@ mod tests {
         assert_eq!(p.parse_line(thinking), vec![AgentEvent::ThinkingDelta("hm".into())]);
         let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{}},"parent_tool_use_id":null}"#;
         assert!(p.parse_line(start).is_empty());
+    }
+
+    /// Resposta real do `mcp_status` (2.1.335, encurtada): agrupa por estado.
+    #[test]
+    fn resumo_do_status_mcp() {
+        let r = serde_json::json!({"mcpServers":[
+            {"name":"claude.ai Claude Data","status":"connected","transport":"claudeai-proxy"},
+            {"name":"claude.ai Tactiq","status":"needs-auth","neverConnected":true},
+            {"name":"claude.ai Claude Docs","status":"connected"},
+            {"name":"local","status":"failed"}]});
+        assert_eq!(
+            mcp_status_summary(&r),
+            "Servidores MCP desta conversa: 2 conectados, 1 pedem login, 1 falharam.\nConectados: claude.ai Claude Data, claude.ai Claude Docs.\nPedem login: claude.ai Tactiq.\nFalharam: local."
+        );
+        let vazio = serde_json::json!({"mcpServers":[],"connectorsPending":true});
+        assert!(mcp_status_summary(&vazio).starts_with("Nenhum servidor MCP nesta conversa. Os conectores"));
+    }
+
+    /// Hook de ferramenta vai para quem chamou a ferramenta. Ordem real (CLI
+    /// 2.1.335): no agente principal o `tool_use` vem antes do hook; no
+    /// subagente em primeiro plano o `PreToolUse` vem antes da linha dele.
+    /// SessionStart e afins continuam no turno.
+    #[test]
+    fn hook_de_ferramenta_segue_o_dono_do_tool_use() {
+        let mut p = StreamParser::new();
+        let main = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo um"}}]},"parent_tool_use_id":null,"session_id":"s1"}"#;
+        let agent = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_S","name":"Agent","input":{"description":"d","subagent_type":"general-purpose","prompt":"p"}}]},"parent_tool_use_id":null,"session_id":"s1"}"#;
+        let sub = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"pwd"}}]},"parent_tool_use_id":"toolu_S","session_id":"s1"}"#;
+        let started = |id: &str| format!(r#"{{"type":"system","subtype":"hook_started","hook_id":"{id}","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","session_id":"s1"}}"#);
+        let done = |id: &str| format!(r#"{{"type":"system","subtype":"hook_response","hook_id":"{id}","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","output":"","stdout":"","stderr":"","exit_code":0,"outcome":"success","session_id":"s1"}}"#);
+        let is_scoped = |evs: &[AgentEvent], who: &str| matches!(evs, [AgentEvent::Scoped { subagent, event }] if subagent == who && matches!(**event, AgentEvent::Hook { .. }));
+        let is_main = |evs: &[AgentEvent]| matches!(evs, [AgentEvent::Hook { .. }]);
+        p.parse(main);
+        assert!(is_main(&p.parse(&started("h1"))));
+        assert!(is_main(&p.parse(&done("h1"))));
+        p.parse(agent);
+        // O hook do subagente chega antes do tool_use dele.
+        assert!(is_scoped(&p.parse(&started("h2")), "toolu_S"));
+        p.parse(sub);
+        assert!(is_scoped(&p.parse(&done("h2")), "toolu_S"));
+        let session = r#"{"type":"system","subtype":"hook_started","hook_id":"h3","hook_name":"SessionStart:resume","hook_event":"SessionStart","session_id":"s1"}"#;
+        assert!(is_main(&p.parse(session)));
+    }
+
+    /// Recusa feita pelo usuário no cartão de permissão (linhas da CLI 2.1.335
+    /// com `--permission-prompt-tool stdio`): o `result` a lista em
+    /// `permission_denials`, mas ela não vira `Denied`. A negação por regra, no
+    /// mesmo turno, continua virando.
+    #[test]
+    fn user_reject_is_not_a_denial() {
+        let mut p = StreamParser::new();
+        let tool = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Negado pelo usuário no Argus.","is_error":true,"tool_use_id":"toolu_U"}]},"parent_tool_use_id":null,"session_id":"s1","tool_use_result":"Error: Negado pelo usuário no Argus.","tool_result_meta":[{"id":"toolu_U","non_execution_kind":"permission-rule","permission_decision":{"decision":"reject","source":"user_reject"}}]}"#;
+        let res = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"NEGADO","total_cost_usd":0.1,"modelUsage":{},"permission_denials":[{"tool_name":"Write","tool_use_id":"toolu_U","tool_input":{"file_path":"/tmp/x"}},{"tool_name":"Bash","tool_use_id":"toolu_R","tool_input":{"command":"git push"}}]}"#;
+        p.parse(tool);
+        let denied: Vec<AgentEvent> = p.parse(res).into_iter().filter(|e| matches!(e, AgentEvent::Denied { .. })).collect();
+        assert_eq!(denied, vec![AgentEvent::Denied { tool: "Bash".into(), command: "git push".into(), reason: None }]);
     }
 
     /// Linhas reais (claude 2.1.335, encurtadas): o `system/permission_denied`

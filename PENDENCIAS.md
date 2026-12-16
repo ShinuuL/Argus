@@ -547,3 +547,36 @@ _Fonte: `Revisar-formatado.docx` (bugs, paridade com a CLI e duas funções nova
 - [x] **Som do fim do turno com foco na janela flutuante de opções.** O som só olhava o foco da principal e da ilha (`ilha_focus`); com o foco na janela `opcoes` ele podia tocar. **Corrigido em 14/12/2026:** `IlhaFocus` ganhou `opcoes` e `ilha_focus` passa a olhar a janela `opcoes` junto de `main`/`ilha`; `Ilha.tsx` usa `f.main || f.ilha || f.opcoes`. Gates passaram; conferir com áudio na janela.
 - [x] **Tema da janela flutuante de opções não troca ao vivo**: ela recarregava quando a principal mudava o tema. **Corrigido em 14/12/2026:** `syncThemeFromStorage()` em `src/store/theme.ts` reaplica o tema a partir do `localStorage`, e `src/opcoes/montar.tsx` deixa de recarregar a página no `storage` (inclui `argus.fonteCodigo`). Gates passaram; conferir trocando de tema com a janela aberta.
 - [ ] **Teste instável `agents::orchestrator::tests::acp_session_new_error_ends_the_turn_once`.** Falhou uma vez no `cargo test --workspace` (12/12/2026) e passou sozinho três vezes e na suíte seguinte; sem mudança no core. Pode ser o mesmo tipo de corrida que trava o `release-linux` (7.18). **14/12/2026:** o script falso agora lê as duas linhas que o Argus escreve (`initialize` e `session/new`) antes de responder e fica vivo um instante, em vez de depender de `sleep`. Passou no `cargo test --workspace` e isolado; um passe isolado não prova estabilidade, manter em aberto até rodar em CI carregado.
+
+## Editor
+
+- [x] Tela de configurações do editor (Ctrl+,, paleta e Aparência): janela sobre o editor, escopo global (localStorage `argus.editor`) e por projeto (`.argus/editor.json`). Conferido pela ponte: busca, estado vazio, Esc, minimapa aplicado ao vivo, gravação e "Restaurar tudo" das duas camadas.
+- [x] Configurações do editor: formatar ao salvar com Ctrl+S (escopo do projeto) conferido pela ponte em 16/12/2026; "Depois de uma pausa" gravou sem formatar.
+- [x] Configurações do editor: "primeira edição depois de ligar Depois de uma pausa não grava" não se repetiu na reprodução limpa de 16/12/2026 (gravou na primeira edição); era efeito do roteiro da ponte.
+- [x] Configurações do editor: "Ao trocar de aba ou de painel" grava ao trocar de aba e "Ao sair da janela" grava no `blur` da janela (conferido pela ponte em 16/12/2026). Trocar de arquivo no mesmo painel grava sem formatar (o arquivo já saiu do editor); o texto de "Formatar ao salvar" foi corrigido para dizer isso.
+- [ ] Configurações do editor: fotografar o diálogo nos três temas (sessão de fotos só com a máquina parada).
+- [ ] Configurações do editor: formatador externo (Prettier, rustfmt) para "Formatar ao salvar"; hoje só o embutido do Monaco (TS, JS, JSON, CSS, HTML).
+- [ ] Conferir no Windows a caracterização com `powershell -File` (Bypass por `PSExecutionPolicyPreference`) e os acentos da saída em UTF-8; só foi compilado e testado no Linux.
+
+## Paridade com a extensão do Claude Code (sessão #49, validada em 16/12/2026)
+
+Validado contra a CLI 2.1.335 (protocolo direto) e na janela pela ponte, com banco e pasta raiz temporários.
+
+- [x] Item 1, permissão (`can_use_tool`): cartão aparece; Permitir grava, Negar bloqueia e o turno termina coerente.
+- [x] Item 3, `AskUserQuestion` nativo: `updatedInput.answers` como `{pergunta: resposta}` aceito pela CLI, sem turno novo.
+- [x] Item 5, Parar por `interrupt`: ack `cancelled`, host preservado e reaproveitado no turno seguinte.
+- [x] Item 8, hooks: `hook_started` aparece como "rodando" e vira "ok".
+- [x] Item 4, subagentes: cartão e resultado do subagente em segundo plano. Falta ver subagentes aninhados.
+- [x] Corrigido: pergunta nativa e plano (`ExitPlanMode`) apareciam em dois cartões; o pedido agora entra no cartão do ToolUse (`events.ts`), também no histórico.
+- [x] Corrigido: a linha "trabalhando" mostrava `__permission__`; agora "esperando sua permissão…" / "esperando sua resposta…".
+- [x] Corrigido: recusa do próprio usuário no cartão virava "Ferramenta negada" e "Precisa de atenção"; o parser descarta as negações com `permission_decision.source = "user_reject"` (teste `user_reject_is_not_a_denial`).
+- [x] Corrigido: trocar o acesso com o host vivo mandava `default`/`plan`; agora segue o spawn (Planejar `default`, Normal `acceptEdits` ou `auto`, Bypass `bypassPermissions`; teste `modo_ao_vivo_segue_o_spawn`). Aprovar plano não pede mais permissão para gravar no projeto.
+- [x] `testes/orquestrador/esperado.txt` atualizado com os 3 `Hook` do item 8 (pedido do usuário em 16/12/2026).
+- [x] Item 6, `set_model` ao vivo: mantido. Entre modelos com as mesmas permissões (haiku → `claude-haiku-4-5-20251001`) o host foi reaproveitado com o modelo novo (16/12/2026). Entre haiku e outro modelo a CLI é reaberta de propósito: o modo Auto dá argumentos diferentes ao haiku (`acceptEdits` + shell liberado) e aos demais (`auto`), e a CLI só lê isso ao abrir.
+- [x] Item 7, status MCP: `/mcp` numa conversa Claude com a CLI aberta pede `mcp_status` e põe o resumo no chat ("4 conectados, 21 pedem login" e os nomes); sem CLI aberta abre Configurações › MCP como antes (`task_claude_mcp_status`, `mcp_status_summary`, teste `resumo_do_status_mcp`).
+- [x] Respostas `control_response` correlacionadas por `request_id` (`control_waiters` no host, teste `resposta_de_controle_por_request_id`). `set_model` recusado ou sem resposta em 10 s devolve a chave do host ao modelo anterior (a próxima mensagem reabre a CLI com o modelo certo) e avisa no chat; `set_permission_mode` recusado avisa no chat. O `interrupt` segue confirmado pelo `command_lifecycle`.
+- [x] Hook de ferramenta de subagente vai para o chat dele: com um subagente em primeiro plano aberto o hook é dele (no subagente o `PreToolUse` chega antes do `tool_use`); sem subagente, do turno; vários ou só em segundo plano, o dono do último `tool_use` (teste `hook_de_ferramenta_segue_o_dono_do_tool_use`, conferido na janela).
+- [x] Linhas reais dos `control_request`/`control_response` novos cobertas por testes unitários (recusa do usuário, respostas de sucesso e erro, `mcp_status`, ordem dos hooks). A caracterização ficou como está: novas fixtures mudariam o `esperado.txt`.
+- [x] "(evento SubagentDetached)" não aparece mais no chat (`toEntries` ignora o evento; o cartão do subagente já mostra o segundo plano).
+- [x] Gemini: Parar o turno funciona (estado "Cancelado"). Falha do serviço ("high demand", "fetch failed") aparece como erro do turno.
+- [ ] Regressão de um turno completo no Gemini e no OpenCode: em 16/12/2026 o Gemini não respondeu (sobrecarga e "fetch failed" do lado do Google) e o OpenCode bateu no limite do modelo gratuito (429). O Codex não está instalado nesta máquina.

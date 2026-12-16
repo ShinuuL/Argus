@@ -114,6 +114,26 @@ pub enum AgentEvent {
     /// Não é saída de ferramenta: só fecha o cartão correspondente, no histórico
     /// e ao vivo, para ele não voltar a ficar clicável depois de recarregar.
     AcpAnswered { request: String },
+
+    /// A CLI pediu permissão para usar uma ferramenta (claude
+    /// `control_request` `can_use_tool`). O Argus mostra o cartão e responde
+    /// pelo orquestrador; `request` é o id do pedido de controle.
+    PermissionRequest {
+        request: String,
+        tool: String,
+        #[serde(default)]
+        input: serde_json::Value,
+        #[serde(default)]
+        suggestions: Vec<serde_json::Value>,
+        #[serde(default)]
+        tool_use_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision_reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocked_path: Option<String>,
+    },
+    /// O usuário respondeu a um pedido de permissão do Claude; fecha o cartão.
+    PermissionAnswered { request: String, allowed: bool },
     Result { ok: bool, summary: String, cost: Option<f64> },
     Usage(TokenUsage),
     Raw(String),
@@ -423,6 +443,8 @@ impl AgentEvent {
             AgentEvent::Thinking(_) => "Thinking",
             AgentEvent::ToolResult { .. } => "ToolResult",
             AgentEvent::AcpAnswered { .. } => "AcpAnswered",
+            AgentEvent::PermissionRequest { .. } => "PermissionRequest",
+            AgentEvent::PermissionAnswered { .. } => "PermissionAnswered",
             AgentEvent::AskAnswered { .. } => "AskAnswered",
             AgentEvent::Result { .. } => "Result",
             AgentEvent::Usage(_) => "Usage",
@@ -539,6 +561,15 @@ pub trait AgentProvider: Send + Sync {
             .then(|| command_lifecycle_id(line))
             .flatten()
     }
+    /// Pedido de interrupção via protocolo do host (ex.: control_request interrupt).
+    /// `None` = provider não suporta; o orquestrador cai no sinal de SO.
+    fn host_interrupt_message(&self, _request_id: &str) -> Option<String> { None }
+    /// Troca modelo em sessão viva (control_request). None = não suporta.
+    fn host_set_model_message(&self, _request_id: &str, _model: &str) -> Option<String> { None }
+    /// Troca modo de permissão em sessão viva (control_request). None = não suporta.
+    fn host_set_permission_mode_message(&self, _request_id: &str, _mode: &str) -> Option<String> { None }
+    /// Pede status MCP em sessão viva (control_request). None = não suporta.
+    fn host_mcp_status_message(&self, _request_id: &str) -> Option<String> { None }
     /// Aquece o que a CLI carrega ao iniciar (flags do `--help`, lista de
     /// modelos). Roda em background na abertura do app. Falha nunca atrapalha
     /// o turno: é só precaução de latência, não parte da conversa.

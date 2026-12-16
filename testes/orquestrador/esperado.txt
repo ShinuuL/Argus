@@ -147,21 +147,24 @@ turno claude_subagent.jsonl | estado final | Some(Completed)
 turno claude_subagent.jsonl | turnos | 1
 turno claude_subagent.jsonl | sessão | Some("f0be0c55-0ba2-4bb8-8ff7-2a6c3dedccdd")
 turno claude_subagent.jsonl | modo | Direct
-turno claude_subagent.jsonl | eventos | 14
+turno claude_subagent.jsonl | eventos | 17
 turno claude_subagent.jsonl | evento 00 | User pedido de teste
 turno claude_subagent.jsonl | evento 01 | Hook
 turno claude_subagent.jsonl | evento 02 | Hook
 turno claude_subagent.jsonl | evento 03 | Hook
-turno claude_subagent.jsonl | evento 04 | Session
-turno claude_subagent.jsonl | evento 05 | ToolUse Agent
-turno claude_subagent.jsonl | evento 06 | SubagentStart
-turno claude_subagent.jsonl | evento 07 | [ezfZRE] ToolUse Glob
-turno claude_subagent.jsonl | evento 08 | [ezfZRE] ToolResult ok=true 16
-turno claude_subagent.jsonl | evento 09 | SubagentStats
-turno claude_subagent.jsonl | evento 10 | SubagentEnd ok=true
-turno claude_subagent.jsonl | evento 11 | Text A pasta contém dois arquivos: `alfa.txt`
-turno claude_subagent.jsonl | evento 12 | Usage in=8 out=379
-turno claude_subagent.jsonl | evento 13 | Result ok=true custo=2.007890
+turno claude_subagent.jsonl | evento 04 | Hook
+turno claude_subagent.jsonl | evento 05 | Hook
+turno claude_subagent.jsonl | evento 06 | Hook
+turno claude_subagent.jsonl | evento 07 | Session
+turno claude_subagent.jsonl | evento 08 | ToolUse Agent
+turno claude_subagent.jsonl | evento 09 | SubagentStart
+turno claude_subagent.jsonl | evento 10 | [ezfZRE] ToolUse Glob
+turno claude_subagent.jsonl | evento 11 | [ezfZRE] ToolResult ok=true 16
+turno claude_subagent.jsonl | evento 12 | SubagentStats
+turno claude_subagent.jsonl | evento 13 | SubagentEnd ok=true
+turno claude_subagent.jsonl | evento 14 | Text A pasta contém dois arquivos: `alfa.txt`
+turno claude_subagent.jsonl | evento 15 | Usage in=8 out=379
+turno claude_subagent.jsonl | evento 16 | Result ok=true custo=2.007890
 turno claude_subagent.jsonl | subagente | ezfZRE general-purpose done=true
 turno claude_handback.jsonl | estado final | Some(Completed)
 turno claude_handback.jsonl | turnos | 1

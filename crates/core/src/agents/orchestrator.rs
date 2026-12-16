@@ -657,6 +657,26 @@ fn int_pt(n: u64) -> String {
 /// quando a linha ficaria longa demais; o nome do arquivo muda com o conteúdo),
 /// cada um com os valores que o seguem até a próxima opção. O resto (`--resume`, `--add-dir`) fica de fora:
 /// muda entre turnos sem que o processo precise ser trocado.
+/// Modo que o host vivo recebe por `set_permission_mode` quando o acesso da
+/// conversa muda no meio do caminho. Segue o que o spawn passaria
+/// (`claude.rs` + `permissions::apply`), não os nomes da CLI ao pé da letra:
+/// - Planejar: `default` (escrita passa pelo cartão de permissão). O `plan` da
+///   CLI troca o modelo escolhido por conta própria, por isso o spawn também não o usa;
+/// - Normal: `acceptEdits`, ou `auto` se o host já abriu em `auto` (modo Auto
+///   do projeto com modelo que tem classificador);
+/// - Bypass: `bypassPermissions`.
+fn live_permission_mode(access: crate::permissions::AccessMode, spawned: &[String]) -> &'static str {
+    use crate::permissions::AccessMode;
+    match access {
+        AccessMode::Plan => "default",
+        AccessMode::Bypass => "bypassPermissions",
+        AccessMode::Normal => {
+            let auto = spawned.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == "auto");
+            if auto { "auto" } else { "acceptEdits" }
+        }
+    }
+}
+
 fn permission_args(args: &[String]) -> Vec<String> {
     const FLAGS: [&str; 4] = ["--allowedTools", "--disallowedTools", "--permission-mode", "--settings"];
     let mut out = Vec::new();
@@ -696,6 +716,12 @@ enum HostLine {
     Eof,
 }
 
+#[derive(Debug, Clone)]
+struct PendingPermission {
+    input: serde_json::Value,
+    tool: String,
+}
+
 /// Processo da CLI mantido vivo entre turnos de uma conversa.
 struct AgentHost {
     child: Child,
@@ -723,6 +749,38 @@ struct AgentHost {
     /// de um comando em segundo plano, trabalhar e responder) ficava no canal
     /// até o próximo pedido do usuário, e a tela não mostrava nada.
     idle: Option<IdleWatch>,
+    /// Pedidos de permissão (`can_use_tool`) aguardando resposta do usuário.
+    permission_asks: HashMap<String, PendingPermission>,
+    /// Pedidos de controle que o Argus mandou (`set_model`, `mcp_status`...)
+    /// esperando o `control_response` com o mesmo `request_id`. O leitor do
+    /// stdout entrega a resposta aqui e não a repassa ao turno.
+    control_waiters: ControlWaiters,
+}
+
+/// Quem espera cada `control_response`, por `request_id`.
+type ControlWaiters = Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>>>;
+
+/// `request_id` e corpo de um `control_response` (o objeto `response`), ou None.
+fn control_response_of(line: &str) -> Option<(String, serde_json::Value)> {
+    if !line.contains("\"control_response\"") {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    if v.get("type").and_then(|t| t.as_str()) != Some("control_response") {
+        return None;
+    }
+    let r = v.get("response")?;
+    let id = r.get("request_id").and_then(|t| t.as_str())?.to_string();
+    Some((id, r.clone()))
+}
+
+/// Resposta de controle em texto: Ok com o corpo, Err com a mensagem da CLI.
+fn control_outcome(r: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if r.get("subtype").and_then(|t| t.as_str()) == Some("error") {
+        let msg = r.get("error").and_then(|t| t.as_str()).unwrap_or("erro sem mensagem");
+        return Err(msg.to_string());
+    }
+    Ok(r.get("response").cloned().unwrap_or(serde_json::Value::Null))
 }
 
 /// Leitor que o vigia ocioso devolve ao turno seguinte, com as linhas que
@@ -1419,6 +1477,48 @@ impl Orchestrator {
         if let Some(m) = model.filter(|m| !valid_model_name(m)) {
             return Err(OrchestratorError::InvalidModel(m.to_string()));
         }
+        // Best-effort: se há host Claude vivo, tenta trocar o modelo na sessão (control_request set_model)
+        // sem reiniciar. Se falhar, o modelo salvo vale no próximo turno.
+        if let Some(m) = model {
+            let host = self.inner.hosts.lock().unwrap().get(&id).cloned();
+            if let Some(host) = host {
+                let (prov_id, stdin, waiters) = {
+                    let h = host.lock().unwrap_or_else(|e| e.into_inner());
+                    (h.key.provider.clone(), h.stdin.clone(), h.control_waiters.clone())
+                };
+                if prov_id == "claude" {
+                    if let (Ok(prov), Ok(handle)) = (self.provider("claude"), tokio::runtime::Handle::try_current()) {
+                        let req_id = format!("argus-set-model-{}", crate::mural::agora());
+                        if let Some(line) = prov.host_set_model_message(&req_id, m) {
+                            // A chave do host passa a dizer o modelo novo para o host não ser
+                            // descartado por "modelo mudou". Se a CLI recusar ou calar, a chave
+                            // volta ao anterior e o próximo turno abre a CLI com o modelo certo.
+                            let before = {
+                                let mut h = host.lock().unwrap_or_else(|e| e.into_inner());
+                                std::mem::replace(&mut h.key.opts.model, Some(m.to_string()))
+                            };
+                            let this = self.clone();
+                            let wanted = m.to_string();
+                            handle.spawn(async move {
+                                let r = Self::host_control(stdin, waiters, req_id, line, std::time::Duration::from_secs(10)).await;
+                                if let Err(err) = r {
+                                    {
+                                        let mut h = host.lock().unwrap_or_else(|e| e.into_inner());
+                                        if h.key.opts.model.as_deref() == Some(wanted.as_str()) {
+                                            h.key.opts.model = before;
+                                        }
+                                    }
+                                    if let Some(t) = this.task(id) {
+                                        let text = format!("A conversa aberta não trocou para o modelo {wanted} ({err}). A troca vale a partir do próximo pedido.");
+                                        this.record(id, &t, 0, AgentEvent::Notice { level: "warn".into(), text });
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
         {
             let mut tasks = self.inner.tasks.lock().unwrap();
             let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
@@ -1488,6 +1588,31 @@ impl Orchestrator {
     }
 
     pub fn set_access(&self, id: TaskId, access: crate::permissions::AccessMode) -> Result<(), OrchestratorError> {
+        // Best-effort: sincroniza modo de permissão no host Claude vivo (control_request set_permission_mode).
+        // A chave do host não muda aqui: o próximo turno abre a CLI de novo com o
+        // acesso novo. A troca ao vivo só vale para o que ainda roda neste turno.
+        let host = self.inner.hosts.lock().unwrap().get(&id).cloned();
+        if let Some(host) = host {
+            let (prov_id, stdin, waiters, mode) = {
+                let h = host.lock().unwrap_or_else(|e| e.into_inner());
+                (h.key.provider.clone(), h.stdin.clone(), h.control_waiters.clone(), live_permission_mode(access, &h.key.perms))
+            };
+            if prov_id == "claude" {
+                if let (Ok(prov), Ok(handle)) = (self.provider("claude"), tokio::runtime::Handle::try_current()) {
+                    let req_id = format!("argus-set-perm-{}", crate::mural::agora());
+                    if let Some(line) = prov.host_set_permission_mode_message(&req_id, mode) {
+                        let this = self.clone();
+                        handle.spawn(async move {
+                            let r = Self::host_control(stdin, waiters, req_id, line, std::time::Duration::from_secs(10)).await;
+                            if let (Err(err), Some(t)) = (r, this.task(id)) {
+                                let text = format!("A conversa aberta não trocou o modo de permissão para {mode} ({err}). Vale a partir do próximo pedido.");
+                                this.record(id, &t, 0, AgentEvent::Notice { level: "warn".into(), text });
+                            }
+                        });
+                    }
+                }
+            }
+        }
         {
             let mut tasks = self.inner.tasks.lock().unwrap();
             let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
@@ -1833,6 +1958,9 @@ impl Orchestrator {
         let n = self.inner.cancels.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::UnknownTask(id))?;
         // Cancelar também para a conferência da caracterização em voo.
         self.parar_caracterizacao(id);
+        // Para a conferência da caracterização em voo (não entra no pai `!`).
+        // O interrupt cooperativo do turno é tratado no loop do host (control_request
+        // interrupt quando suportado, ou sinal de SO como fallback).
         // Pedido, não feito: o cancelamento é cooperativo, e o turno só vira
         // `Cancelled` quando o processo confirmar, no `finish`. Os subagentes
         // não são cancelados junto — a cascata é decisão de quem chama.
@@ -1993,6 +2121,101 @@ impl Orchestrator {
                 handle.spawn(async move { kill_pid(pid).await; });
             }
         }
+    }
+
+    /// Responde a um pedido de permissão do Claude (control_request), sem criar
+    /// novo turno. A resposta vai direto no stdin do host vivo.
+    pub async fn claude_permission_answer(&self, id: TaskId, request: &str, allow: bool) -> Result<(), OrchestratorError> {
+        let host = self.inner.hosts.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::NoSession)?;
+        let (stdin, input, tool) = {
+            let h = host.lock().unwrap_or_else(|e| e.into_inner());
+            let ask = h.permission_asks.get(request).cloned().ok_or_else(|| OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "pedido de permissão não existe mais")))?;
+            (h.stdin.clone(), ask.input, ask.tool)
+        };
+        let line = super::claude::permission_response(request, allow, input, None, None);
+        {
+            let mut sin = stdin.lock().await;
+            sin.write_all(format!("{line}\n").as_bytes()).await.map_err(OrchestratorError::Io)?;
+            let _ = sin.flush().await;
+        }
+        // ExitPlanMode aprovado: tira a conversa do modo plan (a CLI espera isso para seguir).
+        if allow && tool == "ExitPlanMode" {
+            let _ = self.set_access(id, crate::permissions::AccessMode::Normal);
+        }
+        let now = crate::mural::agora();
+        let still_waiting = {
+            let mut h = host.lock().unwrap_or_else(|e| e.into_inner());
+            h.permission_asks.remove(request);
+            !h.permission_asks.is_empty()
+        };
+        if !still_waiting {
+            self.inner.painel.permissao(id, None, false, now);
+        }
+        if let Some(t) = self.task(id) {
+            self.record(id, &t, 0, AgentEvent::PermissionAnswered { request: request.to_string(), allowed: allow });
+        }
+        Ok(())
+    }
+
+    /// Responde a um `AskUserQuestion` do Claude (control_request can_use_tool).
+    /// Devolve `updatedInput` com `answers` preenchido, como a CLI espera.
+    pub async fn claude_ask_answer(&self, id: TaskId, request: &str, answers: serde_json::Value) -> Result<(), OrchestratorError> {
+        let host = self.inner.hosts.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::NoSession)?;
+        let (stdin, mut input) = {
+            let h = host.lock().unwrap_or_else(|e| e.into_inner());
+            let ask = h.permission_asks.get(request).cloned().ok_or_else(|| OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "pedido de permissão não existe mais")))?;
+            (h.stdin.clone(), ask.input)
+        };
+        if let Some(obj) = input.as_object_mut() {
+            obj.insert("answers".into(), answers);
+        } else {
+            input = serde_json::json!({"answers": answers});
+        }
+        let line = super::claude::permission_response(request, true, input, None, None);
+        {
+            let mut sin = stdin.lock().await;
+            sin.write_all(format!("{line}\n").as_bytes()).await.map_err(OrchestratorError::Io)?;
+            let _ = sin.flush().await;
+        }
+        let now = crate::mural::agora();
+        let still_waiting = {
+            let mut h = host.lock().unwrap_or_else(|e| e.into_inner());
+            h.permission_asks.remove(request);
+            !h.permission_asks.is_empty()
+        };
+        if !still_waiting {
+            self.inner.painel.permissao(id, None, false, now);
+        }
+        if let Some(t) = self.task(id) {
+            // Reusa PermissionAnswered(allowed=true) para fechar o cartão na UI.
+            self.record(id, &t, 0, AgentEvent::PermissionAnswered { request: request.to_string(), allowed: true });
+        }
+        Ok(())
+    }
+
+    /// Pede status MCP da CLI Claude (sessão viva). Best-effort: escreve control_request.
+    /// Estado dos servidores MCP da conversa aberta (`mcp_status` no host vivo).
+    /// O resumo vai para o chat como aviso e volta para quem pediu. Sem host
+    /// Claude vivo: `NoSession` (a interface abre Configurações › MCP).
+    pub async fn claude_mcp_status(&self, id: TaskId) -> Result<String, OrchestratorError> {
+        let host = self.inner.hosts.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::NoSession)?;
+        let (prov, stdin, waiters) = {
+            let h = host.lock().unwrap_or_else(|e| e.into_inner());
+            (h.key.provider.clone(), h.stdin.clone(), h.control_waiters.clone())
+        };
+        if prov != "claude" {
+            return Err(OrchestratorError::NoSession);
+        }
+        let req_id = format!("argus-mcp-{}", crate::mural::agora());
+        let line = self.provider("claude")?.host_mcp_status_message(&req_id).ok_or(OrchestratorError::NoSession)?;
+        let body = Self::host_control(stdin, waiters, req_id, line, std::time::Duration::from_secs(15))
+            .await
+            .map_err(|e| OrchestratorError::Io(std::io::Error::other(format!("status MCP: {e}"))))?;
+        let text = super::claude::mcp_status_summary(&body);
+        if let Some(t) = self.task(id) {
+            self.record(id, &t, 0, AgentEvent::Notice { level: "info".into(), text: text.clone() });
+        }
+        Ok(text)
     }
 
     /// Responde a uma pergunta ACP pendente, sem criar novo turno.
@@ -2976,10 +3199,20 @@ impl Orchestrator {
         let stderr = child.stderr.take().unwrap();
         let (tx, rx) = mpsc::unbounded_channel();
         let log_out = log_ref.clone();
+        let waiters: ControlWaiters = Arc::new(Mutex::new(HashMap::new()));
+        let waiters_out = waiters.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 log_out.lock().unwrap_or_else(|e| e.into_inner()).line("out", &l);
+                // Resposta a um pedido de controle do Argus: vai para quem espera.
+                if let Some((rid, body)) = control_response_of(&l) {
+                    let waiter = waiters_out.lock().unwrap_or_else(|e| e.into_inner()).remove(&rid);
+                    if let Some(w) = waiter {
+                        let _ = w.send(body);
+                        continue;
+                    }
+                }
                 if tx.send(HostLine::Line(l)).is_err() {
                     break;
                 }
@@ -3010,7 +3243,31 @@ impl Orchestrator {
             keep_on_cancel: false,
             log: log_ref,
             idle: None,
+            permission_asks: HashMap::new(),
+            control_waiters: waiters,
         })
+    }
+
+    /// Manda um pedido de controle ao host vivo e espera a resposta dele
+    /// (`control_response` com o mesmo `request_id`). Err com a mensagem da
+    /// CLI, ou "sem resposta" se ela não respondeu a tempo.
+    async fn host_control(stdin: Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>, waiters: ControlWaiters, req_id: String, line: String, wait: std::time::Duration) -> Result<serde_json::Value, String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        waiters.lock().unwrap_or_else(|e| e.into_inner()).insert(req_id.clone(), tx);
+        let sent = {
+            let mut sin = stdin.lock().await;
+            sin.write_all(format!("{line}\n").as_bytes()).await.is_ok() && sin.flush().await.is_ok()
+        };
+        let out = if !sent {
+            Err("não deu para escrever no processo da CLI".to_string())
+        } else {
+            match tokio::time::timeout(wait, rx).await {
+                Ok(Ok(body)) => control_outcome(&body),
+                _ => Err("a CLI não respondeu a tempo".to_string()),
+            }
+        };
+        waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(&req_id);
+        out
     }
 
     /// Entrega o leitor do host a um vigia enquanto a conversa está parada.
@@ -3079,13 +3336,29 @@ impl Orchestrator {
                             None => std::future::pending().await,
                         }
                     } => {
-                        let pid = host.lock().unwrap_or_else(|e| e.into_inner()).child.id();
+                        let (pid, stdin) = {
+                            let h = host.lock().unwrap_or_else(|e| e.into_inner());
+                            (h.child.id(), h.stdin.clone())
+                        };
                         if let Some(b) = bg.as_mut() {
                             if b.cancel_deadline.is_none() {
                                 b.log.line("meta", "cancel: interrompendo o turno de segundo plano");
-                                if let Some(pid) = pid {
-                                    if !interrupt_host(pid).await {
-                                        b.log.line("meta", "cancel: sinal de interrupt nao entregue ao host");
+                                let mut sent_protocol = false;
+                                let req_id = format!("argus-interrupt-{}", crate::mural::agora());
+                                if let Some(line) = prov.host_interrupt_message(&req_id) {
+                                    let mut sin = stdin.lock().await;
+                                    if sin.write_all(format!("{line}\n").as_bytes()).await.is_ok() && sin.flush().await.is_ok() {
+                                        b.log.line("meta", "cancel: interrupt enviado por control_request");
+                                        sent_protocol = true;
+                                    } else {
+                                        b.log.line("meta", "cancel: falha ao enviar interrupt por control_request");
+                                    }
+                                }
+                                if !sent_protocol {
+                                    if let Some(pid) = pid {
+                                        if !interrupt_host(pid).await {
+                                            b.log.line("meta", "cancel: sinal de interrupt nao entregue ao host");
+                                        }
                                     }
                                 }
                                 b.cancel_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
@@ -3164,6 +3437,10 @@ impl Orchestrator {
             let evs = prov.parse_line(&raw);
             b.tracker.observe(&raw, &evs);
             for ev in b.tracker.transform(evs) {
+                if let AgentEvent::PermissionRequest { request, input, tool, .. } = &ev {
+                    host.lock().unwrap_or_else(|e| e.into_inner()).permission_asks.insert(request.clone(), PendingPermission { input: input.clone(), tool: tool.clone() });
+                    self.inner.painel.permissao(id, None, true, crate::mural::agora());
+                }
                 let repeating = b.guard.observe(&ev);
                 self.record_turn_event(id, &task, b.turn, ev, b.model.as_deref(), &b.used);
                 if let Some(msg) = repeating {
@@ -3298,6 +3575,8 @@ impl Orchestrator {
             let taken = h.lines.lock().unwrap_or_else(|e| e.into_inner()).take();
             (taken, h.idle.take())
         };
+        // Reaproveitar host não pode herdar pedidos de permissão do turno anterior.
+        host.lock().unwrap_or_else(|e| e.into_inner()).permission_asks.clear();
         // Entre turnos o leitor fica com o vigia ocioso: pede de volta, junto
         // com o que ele guardou enquanto este turno se preparava.
         let mut pending: std::collections::VecDeque<HostLine> = std::collections::VecDeque::new();
@@ -3406,9 +3685,23 @@ impl Orchestrator {
                     _ = cancel.notified() => {
                         cancelled = true;
                         log_out.line("meta", "cancel: interrompendo o comando deste turno");
-                        if let Some(pid) = host_pid {
-                            if !interrupt_host(pid).await {
-                                log_out.line("meta", "cancel: sinal de interrupt nao entregue ao host");
+                        let mut sent_protocol = false;
+                        let req_id = format!("argus-interrupt-{}", crate::mural::agora());
+                        if let Some(line) = prov_out.host_interrupt_message(&req_id) {
+                            let stdin = { host.lock().unwrap_or_else(|e| e.into_inner()).stdin.clone() };
+                            let mut sin = stdin.lock().await;
+                            if sin.write_all(format!("{line}\n").as_bytes()).await.is_ok() && sin.flush().await.is_ok() {
+                                log_out.line("meta", "cancel: interrupt enviado por control_request");
+                                sent_protocol = true;
+                            } else {
+                                log_out.line("meta", "cancel: falha ao enviar interrupt por control_request");
+                            }
+                        }
+                        if !sent_protocol {
+                            if let Some(pid) = host_pid {
+                                if !interrupt_host(pid).await {
+                                    log_out.line("meta", "cancel: sinal de interrupt nao entregue ao host");
+                                }
                             }
                         }
                         cancel_deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
@@ -3482,6 +3775,10 @@ impl Orchestrator {
                 tr.transform(evs)
             };
             for ev in evs {
+                if let AgentEvent::PermissionRequest { request, input, tool, .. } = &ev {
+                    host.lock().unwrap_or_else(|e| e.into_inner()).permission_asks.insert(request.clone(), PendingPermission { input: input.clone(), tool: tool.clone() });
+                    this.inner.painel.permissao(id, None, true, crate::mural::agora());
+                }
                 let repeating = guard.observe(&ev);
                 this.record_turn_event(id, &t, turn, ev, model_out.as_deref(), &used);
                 if let Some(msg) = repeating {
@@ -4892,6 +5189,38 @@ mod carac;
 
 #[cfg(test)]
 mod tests {
+    /// Respostas reais da CLI 2.1.335 a pedidos de controle: sucesso devolve o
+    /// corpo, erro devolve a mensagem; outras linhas não são resposta.
+    #[test]
+    fn resposta_de_controle_por_request_id() {
+        let ok = r#"{"type":"control_response","response":{"subtype":"success","request_id":"argus-set-model-1","response":{"model":"claude-sonnet-5-5"}}}"#;
+        let erro = r#"{"type":"control_response","response":{"subtype":"error","request_id":"bad","error":"Model 'x' not found","error_code":"not_found","model":"claude-haiku-5-5"}}"#;
+        let (id, body) = super::control_response_of(ok).unwrap();
+        assert_eq!(id, "argus-set-model-1");
+        assert_eq!(super::control_outcome(&body).unwrap()["model"], "claude-sonnet-5-5");
+        let (id, body) = super::control_response_of(erro).unwrap();
+        assert_eq!(id, "bad");
+        assert_eq!(super::control_outcome(&body).unwrap_err(), "Model 'x' not found");
+        assert!(super::control_response_of(r#"{"type":"result","subtype":"success"}"#).is_none());
+        assert!(super::control_response_of(r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool"}}"#).is_none());
+    }
+
+    /// Trocar o acesso com o host vivo manda o mesmo modo que o spawn usaria:
+    /// aprovar um plano (vira Normal) não pode deixar a CLI em `default`, que
+    /// pediria permissão até para gravar dentro do projeto.
+    #[test]
+    fn modo_ao_vivo_segue_o_spawn() {
+        use crate::permissions::AccessMode;
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let accept = s(&["--permission-mode", "acceptEdits"]);
+        let auto = s(&["--allowedTools", "Edit", "--permission-mode", "auto"]);
+        assert_eq!(super::live_permission_mode(AccessMode::Normal, &accept), "acceptEdits");
+        assert_eq!(super::live_permission_mode(AccessMode::Normal, &auto), "auto");
+        assert_eq!(super::live_permission_mode(AccessMode::Normal, &[]), "acceptEdits");
+        assert_eq!(super::live_permission_mode(AccessMode::Plan, &auto), "default");
+        assert_eq!(super::live_permission_mode(AccessMode::Bypass, &accept), "bypassPermissions");
+    }
+
     /// `/x/Proj` sem preferência própria não herda a de `/x/proj` quando as
     /// duas pastas existem, e gravar nela não apaga a da outra.
     #[cfg(target_os = "linux")]

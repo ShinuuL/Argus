@@ -52,6 +52,87 @@ function UsageLine({ usage, pricing }: { usage: TokenUsage; pricing: Pricing | n
   );
 }
 
+/** Pedido de permissão do Claude (can_use_tool): cartão com permitir/negar. */
+function PermissionCard({
+  request,
+  tool,
+  input,
+  pending,
+  allowed,
+  onAnswer,
+}: {
+  request: string;
+  tool: string;
+  input: unknown;
+  pending: boolean;
+  allowed: boolean | null;
+  onAnswer?: (request: string, allow: boolean) => Promise<void> | void;
+}) {
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const answer = async (allow: boolean) => {
+    if (!onAnswer || busy) return;
+    setBusy(allow ? "allow" : "deny");
+    setErr(null);
+    try {
+      await onAnswer(request, allow);
+    } catch (e) {
+      setErr(errorMessage(e));
+      setBusy(null);
+    }
+  };
+  const obj = input && typeof input === "object" ? (input as Record<string, unknown>) : null;
+  const command = typeof obj?.command === "string" ? obj.command : typeof obj?.cmd === "string" ? obj.cmd : null;
+  const path = typeof obj?.file_path === "string" ? obj.file_path : typeof obj?.path === "string" ? obj.path : null;
+  const plan = tool === "ExitPlanMode" && typeof obj?.plan === "string" ? obj.plan : null;
+  return (
+    <TimelineItem dot={<Dot status={pending ? "warn" : allowed ? "ok" : "error"} />}>
+      {plan ? (
+        <div className="tl-plan">
+          <div className="tl-plan-head">
+            <Icon name="listChecks" size={13} /> {pending ? "Aprovar plano?" : allowed ? "Plano aprovado" : "Plano negado"}
+          </div>
+          <MessageView event={{ Text: plan }} />
+          {pending && onAnswer && (
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <button type="button" className="btn primary" disabled={!!busy} onClick={() => void answer(true)}>
+                {busy === "allow" ? "Aprovando…" : "Aprovar plano"}
+              </button>
+              <button type="button" className="btn" disabled={!!busy} onClick={() => void answer(false)}>
+                {busy === "deny" ? "Negando…" : "Negar"}
+              </button>
+            </div>
+          )}
+          {err && <div className="muted" style={{ color: "var(--danger)", marginTop: 6 }}>{err}</div>}
+        </div>
+      ) : (
+        <>
+          <div className={`tl-alert ${pending ? "info" : allowed ? "ok" : "warn"}`} role="status">
+            <Icon name={pending ? "circleAlert" : allowed ? "check" : "circleAlert"} size={13} />
+            <span className="tl-alert-text">
+              <b>{pending ? "Permitir ação?" : allowed ? "Ação permitida" : "Ação negada"}</b>
+              {` · ${tool}`}
+              {command && <code className="tl-alert-cmd"> {command}</code>}
+              {!command && path && <code className="tl-alert-cmd"> {path}</code>}
+            </span>
+            {pending && onAnswer && (
+              <span style={{ display: "inline-flex", gap: 8, marginLeft: "auto" }}>
+                <button type="button" className="btn primary" disabled={!!busy} onClick={() => void answer(true)}>
+                  {busy === "allow" ? "Permitindo…" : "Permitir"}
+                </button>
+                <button type="button" className="btn" disabled={!!busy} onClick={() => void answer(false)}>
+                  {busy === "deny" ? "Negando…" : "Negar"}
+                </button>
+              </span>
+            )}
+          </div>
+          {err && <div className="muted" style={{ color: "var(--danger)", marginTop: 6 }}>{err}</div>}
+        </>
+      )}
+    </TimelineItem>
+  );
+}
+
 /**
  * Ferramenta negada por falta de permissão: diz qual comando foi negado e
  * oferece liberá-lo no projeto (entra em "Comandos permitidos ao agente").
@@ -171,6 +252,7 @@ function DeniedLine({
 
 /** Rótulo do resultado de um hook, como a CLI mostra no terminal. */
 function hookOutcome(outcome: string, code: number | null): string {
+  if (outcome === "started") return "rodando";
   if (outcome === "success") return "ok";
   if (outcome === "cancelled") return "cancelado";
   if (outcome === "error") return code != null && code !== 0 ? `erro (código ${code})` : "erro";
@@ -193,6 +275,12 @@ function HookLine({ entry }: { entry: Extract<ChatEntry, { type: "hook" }> }) {
           Hook <b>{entry.name}</b>
           {entry.event && !entry.name.startsWith(entry.event) && <span className="tl-hook-ev"> · {entry.event}</span>}
           <span className={`tl-hook-res ${entry.outcome}`}> · {hookOutcome(entry.outcome, entry.code)}</span>
+          {(entry.count ?? 1) > 1 && (
+            <span className="tl-hook-ev" title={`Passou ${formatIntPt(entry.count!)} vezes seguidas`}>
+              {" "}
+              · {formatIntPt(entry.count!)}×
+            </span>
+          )}
           {entry.detail && (
             <button type="button" className="tl-hook-mais" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
               {open ? "esconder saída" : "ver saída"}
@@ -454,6 +542,9 @@ export function liveActivity(entries: ChatEntry[], base: string | null): string 
     if (e.type === "user" || e.type === "answer") break;
     if (e.type === "tool") {
       if (e.result) break;
+      // Cartões que esperam você: o nome interno do pedido não vai para a tela.
+      if (e.name === "__permission__") return "esperando sua permissão…";
+      if (e.name === "AskUserQuestion") return "esperando sua resposta…";
       const sum = toolSummary(e.name, e.input, base);
       return sum ? `${e.name} · ${sum}` : e.name;
     }
@@ -545,6 +636,10 @@ export interface TranscriptProps {
   onAnswer?(text: string, picked: string[][], extra: string[]): Promise<void> | void;
   /** Responde a uma pergunta ACP pelo protocolo (sem criar novo turno). */
   onAcpAnswer?(request: string, groups: string[][], extras: string[]): Promise<void> | void;
+  /** Responde a um pedido de permissão do Claude (can_use_tool). */
+  onPermissionAnswer?(request: string, allow: boolean): Promise<void> | void;
+  /** Responde a um AskUserQuestion do Claude (control_request) com answers. */
+  onClaudeAskAnswer?(request: string, answers: unknown): Promise<void> | void;
   /** Pedidos com ponto de retorno (1 = o primeiro) e a ação de voltar a um deles. */
   checkpoints?: number[];
   onRestore?(n: number): void;
@@ -762,12 +857,42 @@ function ItemTexto({ entry, live, ctx }: { entry: Extract<ChatEntry, { type: "te
 /** Ferramenta: pergunta (cartão), plano proposto ou a linha comum de ferramenta. */
 function itemFerramenta(entry: Extract<ChatEntry, { type: "tool" }>, key: string, live: boolean, ctx: ItemCtx): ReactNode {
   const { props } = ctx;
+  if (entry.name === "__permission__") {
+    const inp = entry.input as { request?: string; tool?: string; input?: unknown } | null;
+    const request = typeof inp?.request === "string" ? inp.request : "";
+    const tool = typeof inp?.tool === "string" ? inp.tool : "ferramenta";
+    const pending = entry.result == null;
+    const allowed = entry.result == null ? null : !!entry.result.ok;
+    return <PermissionCard key={key} request={request} tool={tool} input={inp?.input} pending={pending} allowed={allowed} onAnswer={props.onPermissionAnswer} />;
+  }
   // Pergunta de múltipla escolha: cartão com as opções, não linha de ferramenta.
   const ask = isAskTool(entry.name) ? parseAsk(entry.input) : null;
   const acp = acpAskRef(entry.input);
+  const claudeAsk = !acp && entry.input && typeof entry.input === "object" && typeof (entry.input as Record<string, unknown>).__claude_ask_request === "string"
+    ? ((entry.input as Record<string, unknown>).__claude_ask_request as string)
+    : null;
   const pending = entry.result == null && (live || entry === ctx.perguntaViva);
   if (ask && acp) {
     return <AskCard key={key} questions={ask} pending={pending} onPick={(groups, extras) => props.onAcpAnswer?.(acp, groups, extras) ?? Promise.resolve()} />;
+  }
+  if (ask && claudeAsk) {
+    return (
+      <AskCard
+        key={key}
+        questions={ask}
+        pending={pending}
+        onAnswer={async (_text, picked, extra) => {
+          const answers: Record<string, string> = {};
+          ask.forEach((q, i) => {
+            const sel = (picked[i] ?? []).filter(Boolean);
+            const note = extra[i]?.trim();
+            const parts = note ? [...sel, note] : sel;
+            if (parts.length > 0) answers[q.question] = parts.join(", ");
+          });
+          await props.onClaudeAskAnswer?.(claudeAsk, answers);
+        }}
+      />
+    );
   }
   if (ask) {
     // No modo sem terminal a CLI recusa a pergunta na hora e o turno termina;

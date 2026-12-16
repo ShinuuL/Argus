@@ -79,8 +79,11 @@ export type ChatEntry =
   | { type: "denied"; tool: string; command: string; reason?: string | null }
   /** Aviso da CLI: nova tentativa na API, hook com falha, notificação. */
   | { type: "alert"; level: "info" | "warn" | "err"; text: string }
-  /** Hook que disparou: nome ("PreToolUse:Bash"), evento, resultado e o começo da saída. */
-  | { type: "hook"; name: string; event: string; outcome: string; code: number | null; detail: string }
+  /**
+   * Hook que disparou: nome ("PreToolUse:Bash"), evento, resultado e o começo da saída.
+   * `count` > 1 quando o mesmo hook passou várias vezes seguidas e virou uma linha só.
+   */
+  | { type: "hook"; name: string; event: string; outcome: string; code: number | null; detail: string; count?: number }
   /** Pasta ainda não confiada no Claude Code: o cartão oferece confiar, como o diálogo da CLI. */
   | { type: "trust"; folder: string; text: string }
   /** Conferência da caracterização que o Argus fez depois do turno. */
@@ -136,6 +139,8 @@ export function chatEntries(events: AgentEvent[], owner: string | null): ChatEnt
   const pending: Extract<ChatEntry, { type: "tool" }>[] = [];
   /** Avisos já mostrados: um hook que falha em todo turno aparece só na primeira vez. */
   const seenAlerts = new Set<string>();
+  /** Cartões criados por um PermissionRequest (não por um ToolUse). */
+  const synthetic = new Set<ChatEntry>();
   for (const raw of events) {
     const { owner: evOwner, event } = unwrap(raw);
     const { kind } = variantOf(event);
@@ -147,7 +152,9 @@ export function chatEntries(events: AgentEvent[], owner: string | null): ChatEnt
       else out.push(card);
       continue;
     }
-    if ("SubagentEnd" in event || "SubagentStats" in event) continue;
+    // Fim, números e "foi para o segundo plano" de um subagente: o cartão dele
+    // (subagentTree) mostra; no chat viravam "(evento SubagentDetached)".
+    if ("SubagentEnd" in event || "SubagentStats" in event || "SubagentDetached" in event) continue;
     if (evOwner !== owner) continue;
     // Resposta ACP: fecha o cartão do pedido, não o próximo da fila. Vai ao
     // histórico para o cartão não voltar clicável depois de recarregar a janela.
@@ -170,6 +177,60 @@ export function chatEntries(events: AgentEvent[], owner: string | null): ChatEnt
       }
       continue;
     }
+    // Pedido do Claude (control_request can_use_tool): AskUserQuestion vira cartão de pergunta; o resto vira permissão.
+    if ("PermissionRequest" in event) {
+      const r = event.PermissionRequest;
+      const tool = r.tool.toLowerCase();
+      // O ToolUse da mesma chamada já está na tela (chega antes do pedido): o
+      // pedido entra nele em vez de abrir um segundo cartão igual.
+      const same = [...pending].reverse().find((e) => e.name.toLowerCase() === tool && e.result === null);
+      if (tool === "askuserquestion") {
+        const base = same ? same.input : r.input;
+        const input = (base && typeof base === "object" && !Array.isArray(base)) ? { ...(base as Record<string, unknown>) } : {};
+        input.__claude_ask_request = r.request;
+        if (same) {
+          // Fica na fila: o ToolResult da pergunta ainda vem e é dele.
+          same.input = input;
+        } else {
+          const card = out[out.push({ type: "tool", name: "AskUserQuestion", input, result: null }) - 1] as Extract<ChatEntry, { type: "tool" }>;
+          synthetic.add(card);
+          pending.push(card);
+        }
+        continue;
+      }
+      const card = { type: "tool", name: "__permission__", input: r, result: null } as Extract<ChatEntry, { type: "tool" }>;
+      const at = tool === "exitplanmode" && same ? out.indexOf(same) : -1;
+      if (at >= 0) {
+        // O plano já aparecia como "Plano proposto": o cartão de aprovação toma
+        // o lugar dele. O ToolUse sai da tela mas continua na fila para receber
+        // o ToolResult do ExitPlanMode.
+        out[at] = card;
+      } else {
+        out.push(card);
+        pending.push(card);
+      }
+      synthetic.add(card);
+      continue;
+    }
+    // Resposta de permissão/pergunta do Claude: fecha o cartão do pedido.
+    if ("PermissionAnswered" in event) {
+      const request = event.PermissionAnswered.request;
+      const allowed = event.PermissionAnswered.allowed;
+      const at = out.findIndex((e) => {
+        if (e.type !== "tool" || !e.input || typeof e.input !== "object") return false;
+        const inp = e.input as Record<string, unknown>;
+        return (e.name === "__permission__" && inp.request === request) || (e.name === "AskUserQuestion" && inp.__claude_ask_request === request);
+      });
+      const card = at >= 0 ? out[at] : null;
+      if (card && card.type === "tool") {
+        card.result = { ok: allowed, output: allowed ? "Respondido" : "Negado" };
+        // Só o cartão criado pelo pedido sai da fila; o ToolUse real que
+        // recebeu o pedido espera o ToolResult dele.
+        const q = synthetic.has(card) ? pending.indexOf(card) : -1;
+        if (q >= 0) pending.splice(q, 1);
+      }
+      continue;
+    }
     // Um turno novo descarta saídas que nunca vieram (turno interrompido).
     // A resposta de um cartão abre turno igual, então limpa igual.
     // Fim de turno também zera: um turno cancelado deixa ferramenta sem saída, e a
@@ -184,6 +245,22 @@ export function chatEntries(events: AgentEvent[], owner: string | null): ChatEnt
       continue;
     }
     if ("Hook" in event) {
+      // O mesmo hook passando várias vezes seguidas (um PreToolUse por comando de
+      // um subagente, por exemplo) vira uma linha "· ok · 13×", não uma lista.
+      const prev = out[out.length - 1];
+      const same = prev?.type === "hook" && prev.name === event.Hook.name && prev.event === event.Hook.event ? prev : null;
+      // "started" logo depois do mesmo hook: o fim dele vem a seguir e entra na contagem.
+      if (event.Hook.outcome === "started" && same && (same.outcome === "success" || same.outcome === "started")) continue;
+      if (event.Hook.outcome === "success" && same && (same.outcome === "success" || same.outcome === "started")) {
+        const count = same.outcome === "success" ? (same.count ?? 1) + 1 : (same.count ?? 0) + 1;
+        out[out.length - 1] = { ...same, outcome: "success", count, detail: event.Hook.detail || same.detail };
+        continue;
+      }
+      // hook_started seguido de hook_response do mesmo hook: atualiza a linha (fica "rodando" -> resultado).
+      if (event.Hook.outcome !== "started" && prev?.type === "hook" && prev.outcome === "started" && prev.name === event.Hook.name && prev.event === event.Hook.event) {
+        out[out.length - 1] = { ...prev, ...event.Hook };
+        continue;
+      }
       out.push({ type: "hook", ...event.Hook });
       continue;
     }

@@ -262,7 +262,9 @@ export type AgentEvent =
   /** Ocupação da janela de contexto (último pedido do agente principal). Não vai para o histórico. */
   | { Context: ContextUsage }
   /** Usuário respondeu a uma pergunta ACP. Fecha só o cartão com esse `request`. */
-  | { AcpAnswered: { request: string } };
+  | { AcpAnswered: { request: string } }
+  | { PermissionRequest: { request: string; tool: string; input: unknown; suggestions: unknown[]; tool_use_id?: string | null; decision_reason?: string | null; blocked_path?: string | null } }
+  | { PermissionAnswered: { request: string; allowed: boolean } };
 
 /** Tokens do último pedido do agente principal ao modelo (o que ocupa a janela de contexto). */
 export interface ContextUsage {
