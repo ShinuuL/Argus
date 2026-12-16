@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { api, baseName, errorMessage, type DirEntry, type FileStatus, type Path, type ProjectStatus } from "@/api";
+import { defaultFileIconUrl, fileIconUrl, folderIconUrl } from "./materialIcons";
 import { activeTab, useApp, useTerminals, useWorkbench } from "@/store";
 import { Icon } from "@/shell/icons";
 import "./explorer.css";
@@ -28,71 +29,24 @@ const STATUS_MARKS: Record<FileStatus, StatusMark> = {
   Conflicted: { letter: "!", cls: "st-conf", title: "em conflito" },
 };
 
-/**
- * Ícones de arquivo do mockup (mesma ideia dos ícones do VS Code): uma plaqueta
- * colorida com a sigla da linguagem. A extensão decide a cor e o rótulo.
- */
-function fileIcon(name: string): { cls: string; glyph: string } {
-  const dot = name.lastIndexOf(".");
-  const ext = dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
-  switch (ext) {
-    case "ts":
-    case "tsx":
-      return { cls: "ts", glyph: "TS" };
-    case "js":
-    case "jsx":
-    case "mjs":
-    case "cjs":
-      return { cls: "js", glyph: "JS" };
-    case "css":
-    case "scss":
-    case "sass":
-    case "less":
-      return { cls: "css", glyph: "#" };
-    case "html":
-    case "htm":
-    case "xml":
-    case "svg":
-      return { cls: "html", glyph: "<>" };
-    case "rs":
-      return { cls: "rs", glyph: "RS" };
-    case "md":
-    case "mdx":
-      return { cls: "md", glyph: "MD" };
-    case "json":
-    case "jsonc":
-    case "toml":
-    case "yaml":
-    case "yml":
-    case "lock":
-      return { cls: "json", glyph: "{}" };
-    case "py":
-      return { cls: "py", glyph: "PY" };
-    case "go":
-      return { cls: "go", glyph: "GO" };
-    case "sh":
-    case "ps1":
-    case "bat":
-      return { cls: "sh", glyph: "$_" };
-    case "png":
-    case "jpg":
-    case "jpeg":
-    case "gif":
-    case "webp":
-    case "ico":
-      return { cls: "img", glyph: "IMG" };
-    default:
-      return { cls: "gen", glyph: name.slice(0, 1).toUpperCase() || "?" };
-  }
+
+/** Ícone de arquivo do Material Icon Theme (SVG). */
+function FileIcon({ name }: { name: string }) {
+  const src = fileIconUrl(name) ?? defaultFileIconUrl();
+  if (!src) return <span className="vsc-ico vsc-ico-empty" aria-hidden="true" />;
+  return (
+    <span className="vsc-ico" aria-hidden="true">
+      <img className="vsc-mi" src={src} alt="" loading="lazy" decoding="async" draggable={false} />
+    </span>
+  );
 }
 
-function FileIcon({ name }: { name: string }) {
-  const { cls, glyph } = fileIcon(name);
+function FolderIcon({ name, open }: { name: string; open: boolean }) {
+  const src = folderIconUrl(name, open);
+  if (!src) return <Icon name={open ? "folderOpen" : "folder"} filled size={15} className="vsc-folder" />;
   return (
-    <span className={`vsc-ico`}>
-      <i className={`vsc-fi fi ${cls}`} aria-hidden="true">
-        {glyph}
-      </i>
+    <span className="vsc-ico" aria-hidden="true">
+      <img className="vsc-mi" src={src} alt="" loading="lazy" decoding="async" draggable={false} />
     </span>
   );
 }
@@ -211,9 +165,7 @@ function DirNode({ entry, depth }: { entry: DirEntry; depth: number }) {
       >
         <span className="vsc-tw"><Icon name={open ? "chevronDown" : "chevronRight"} size={11} /></span>
         <Guides depth={depth} />
-        <span className="vsc-ico">
-          <Icon name={open ? "folderOpen" : "folder"} filled size={15} className="vsc-folder" />
-        </span>
+        <FolderIcon name={entry.name} open={open} />
         <span className="vsc-name">{entry.name}</span>
         {touched && (
           <span className="vsc-mod" title="contém alterações">
