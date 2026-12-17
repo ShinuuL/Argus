@@ -36,31 +36,43 @@ impl Arvore {
     fn desarmar(&mut self) {
         self.0 = None;
     }
+
+    /// Encerra o grupo agora. Diferente do `Drop`, quem chama pode esperar a
+    /// saída do shell em seguida: no fim do teste o runtime é desmontado e não
+    /// pode ficar preso ao reaper de um processo que continuou vivo.
+    fn encerrar(&mut self) {
+        if let Some(pid) = self.0.take() {
+            matar_grupo(pid);
+        }
+    }
+}
+
+fn matar_grupo(pid: u32) {
+    #[cfg(unix)]
+    {
+        // O shell nasceu líder de um grupo próprio (`process_group(0)`):
+        // o sinal no grupo alcança os netos.
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &format!("-{pid}")])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0800_0000)
+            .status();
+    }
 }
 
 impl Drop for Arvore {
     fn drop(&mut self) {
-        let Some(pid) = self.0 else { return };
-        #[cfg(unix)]
-        {
-            // O shell nasceu líder de um grupo próprio (`process_group(0)`):
-            // o sinal no grupo alcança os netos.
-            let _ = std::process::Command::new("kill")
-                .args(["-KILL", &format!("-{pid}")])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let _ = std::process::Command::new("taskkill")
-                .args(["/T", "/F", "/PID", &pid.to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags(0x0800_0000)
-                .status();
-        }
+        self.encerrar();
     }
 }
 
@@ -146,8 +158,18 @@ pub async fn rodar(cwd: &Path, comando: &str, tempo: Duration) -> Saida {
         let ((o, co), (e, ce), st) = tokio::join!(cauda(out), cauda(err), filho.wait());
         (o, e, co || ce, st)
     };
-    let (stdout, stderr, cortou, status) = match tokio::time::timeout(tempo, tudo).await {
-        Err(_) => return Saida { ok: false, output: format!("Tempo esgotado ({} s): o comando foi encerrado.", tempo.as_secs()) },
+    // A espera fica numa variável própria: o futuro de `tudo` segura `filho`
+    // emprestado, e o empréstimo precisa terminar antes do encerramento no
+    // ramo de tempo esgotado.
+    let espera = tokio::time::timeout(tempo, tudo).await;
+    let (stdout, stderr, cortou, status) = match espera {
+        Err(_) => {
+            // Tempo esgotado: encerra a árvore e espera o shell sair aqui, com
+            // prazo, em vez de deixar isso para o Drop na desmontagem do runtime.
+            arvore.encerrar();
+            let _ = tokio::time::timeout(Duration::from_secs(5), filho.wait()).await;
+            return Saida { ok: false, output: format!("Tempo esgotado ({} s): o comando foi encerrado.", tempo.as_secs()) };
+        }
         Ok((_, _, _, Err(e))) => return Saida { ok: false, output: format!("Falha ao esperar o comando: {e}") },
         Ok((o, e, c, Ok(st))) => (o, e, c, st),
     };
