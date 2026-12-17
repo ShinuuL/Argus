@@ -114,5 +114,26 @@
   .pj-belt path:nth-child(2) { display: none; }
 }
 
+/* Janela de criar projeto: nome da pasta nova dentro da raiz. */
+.pj-dialog-fundo { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: var(--scrim); }
+.pj-dialog {
+  width: min(440px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 18px 20px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border-control);
+  border-radius: var(--radius-xl); box-shadow: 0 24px 64px var(--shadow); font: var(--font-ui);
+}
+.pj-dialog h3 { margin: 0; font-size: var(--fs-4); font-weight: 600; }
+.pj-dialog p { margin: 0; color: var(--text-2); font-size: var(--fs-2); line-height: 1.5; overflow-wrap: anywhere; }
+.pj-dialog code { font: var(--font-mono); font-size: var(--fs-1); color: var(--text); overflow-wrap: anywhere; }
+.pj-dialog form { display: flex; flex-direction: column; gap: 6px; }
+.pj-dialog label { font-size: var(--fs-2); color: var(--text-2); }
+.pj-dialog input {
+  height: 32px; padding: 0 10px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-control); border-radius: var(--radius-md);
+  font: inherit; font-size: var(--fs-3);
+}
+.pj-dialog input:focus { outline: none; border-color: var(--focus); }
+.pj-dialog .pj-dialog-erro { color: var(--err); }
+.pj-dialog-acoes { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
 /* Mapa de agentes da sessão em foco, no pé da barra (antes ficava no inspetor).
    Ocupa no máximo 40% da altura e rola sozinho; a lista de sessões fica com o resto. */

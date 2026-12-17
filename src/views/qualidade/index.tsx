@@ -7,12 +7,12 @@
  * cor = quanto há de ruim), que roda isolado num `iframe` com os dados
  * injetados em `window.MAPA`.
  */
-import { useMemo, useRef, useState } from "react";
-import { api, baseName, errorMessage, formatIntPt, samePath, type Path, type QualidadeMapa } from "@/api";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { api, baseName, errorMessage, formatIntPt, samePath, type Path, type QualidadeAchado, type QualidadeArquitetura, type QualidadeMapa } from "@/api";
 import { useApp } from "@/store";
 import { useActiveContext } from "@/shell/useActiveContext";
 import { Icon } from "@/shell/icons";
-import { AreaHeader, Empty } from "@/ui/components";
+import { Empty } from "@/ui/components";
 import visualizador from "./visualizador.html?raw";
 import "./qualidade.css";
 
@@ -100,7 +100,7 @@ const OUTRA = "\u0000outra";
  * qualquer projeto da raiz ou qualquer pasta do disco. A escolha vale até o
  * usuário voltar ao projeto ativo.
  */
-function SeletorPasta({ pasta, ativo, onEscolher }: { pasta: Path | null; ativo: Path | null; onEscolher: (p: Path | null) => void }) {
+export function SeletorPasta({ pasta, ativo, onEscolher }: { pasta: Path | null; ativo: Path | null; onEscolher: (p: Path | null) => void }) {
   const projetos = useApp((s) => s.projects);
   const [erro, setErro] = useState<string | null>(null);
   const foraDaLista = pasta && !projetos.some((p) => samePath(p.path, pasta)) ? pasta : null;
@@ -146,52 +146,74 @@ export function QualidadePage() {
     setEscolhida(null);
   }
   const project = escolhida ?? ativo;
+  const [arqAberta, setArqAberta] = useState(false);
   const { estado, rodando, erro, aviso, varrer, exportar } = useVarredura(project);
   const html = useMemo(() => (estado ? htmlDoMapa(estado.mapa) : ""), [estado]);
   const r = estado?.mapa.resumo;
+  const arq = estado?.mapa.arquitetura;
   const seletor = <SeletorPasta pasta={project} ativo={ativo} onEscolher={setEscolhida} />;
+  const info =
+    r && estado
+      ? `${formatIntPt(r.arquivos)} arquivos · ${formatIntPt(r.linhas)} linhas · varrido às ${hora(estado.quando)}`
+      : null;
 
   if (!project) {
     return (
-      <div className="qm-page">
-        <Empty icon={<Icon name="chart" size={22} />} title="Nenhum projeto aberto" action={seletor}>
-          Escolha uma pasta para varrer o código dela. A varredura roda aqui mesmo, sem IA.
-        </Empty>
+      <div className="qm-page" data-area="qualidade">
+        <div className="qm-palco">
+          <Empty icon={<Icon name="chart" size={22} />} title="Nenhum projeto aberto" action={seletor}>
+            Escolha uma pasta para varrer o código dela. A varredura roda aqui mesmo, sem IA.
+          </Empty>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="qm-page" data-area="qualidade">
-      <AreaHeader
-        title="Mapa de qualidade"
-        sub={
-          r && estado
-            ? `${formatIntPt(r.arquivos)} arquivos · ${formatIntPt(r.linhas)} linhas · varrido às ${hora(estado.quando)}`
-            : "varredura local, sem IA"
-        }
-        actions={
-          <span className="qm-acoes">
+      <div className="qm-palco">
+        <Corpo estado={estado} html={html} nome={baseName(project)} rodando={rodando} onVarrer={() => void varrer()} seletor={seletor} />
+        {estado && (
+          <div className="qm-barra" role="toolbar" aria-label="Mapa de qualidade">
             {seletor}
-            {estado && (
-              <button type="button" className="ui-btn g sm" onClick={() => void exportar()} title="Salva o mapa como um HTML que abre sozinho no navegador">
-                Exportar HTML
+            {info && (
+              <span className="qm-info" title={info}>
+                {info}
+              </span>
+            )}
+            {arq && (
+              <button
+                type="button"
+                className={`ui-btn g sm${arqAberta ? " on" : ""}`}
+                aria-pressed={arqAberta}
+                onClick={() => setArqAberta((v) => !v)}
+                title="Documentos, skills, frontmatter e memória que faltam na arquitetura de pastas"
+              >
+                Arquitetura{arq.resumo.achados > 0 ? ` (${formatIntPt(arq.resumo.achados)})` : ""}
               </button>
             )}
-            <button type="button" className="ui-btn sm" disabled={rodando} onClick={() => void varrer()}>
-              {rodando ? "Varrendo…" : estado ? "Varrer de novo" : "Varrer o código"}
+            <button
+              type="button"
+              className="ui-btn g sm"
+              onClick={() => void exportar()}
+              title="Salva o mapa como um HTML que abre sozinho no navegador"
+            >
+              Exportar HTML
             </button>
-          </span>
-        }
-      />
-      {(erro || aviso || (r && r.ignorados > 0)) && (
-        <p className={`qm-faixa${erro ? " err" : ""}`} role={erro ? "alert" : "status"}>
-          {erro ??
-            aviso ??
-            `${formatIntPt(r!.ignorados)} arquivos ficaram de fora: a varredura lê no máximo 4.000 por vez.`}
-        </p>
-      )}
-      <Corpo estado={estado} html={html} nome={baseName(project)} rodando={rodando} onVarrer={() => void varrer()} />
+            <button type="button" className="ui-btn sm" disabled={rodando} onClick={() => void varrer()}>
+              {rodando ? "Varrendo…" : "Varrer de novo"}
+            </button>
+          </div>
+        )}
+        {arq && arqAberta && <PainelArquitetura arq={arq} onFechar={() => setArqAberta(false)} />}
+        {(erro || aviso || (r && r.ignorados > 0)) && (
+          <p className={`qm-faixa${erro ? " err" : ""}`} role={erro ? "alert" : "status"}>
+            {erro ??
+              aviso ??
+              `${formatIntPt(r!.ignorados)} arquivos ficaram de fora: a varredura lê no máximo 4.000 por vez.`}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
@@ -203,12 +225,14 @@ function Corpo({
   nome,
   rodando,
   onVarrer,
+  seletor,
 }: {
   estado: Varredura | null;
   html: string;
   nome: string;
   rodando: boolean;
   onVarrer: () => void;
+  seletor: ReactNode;
 }) {
   if (estado && estado.mapa.units.length === 0) {
     return (
@@ -226,13 +250,65 @@ function Corpo({
       icon={<Icon name="chart" size={22} />}
       title="Mapa de qualidade do código"
       action={
-        <button type="button" className="ui-btn" disabled={rodando} onClick={onVarrer}>
-          {rodando ? "Varrendo…" : "Varrer o código"}
-        </button>
+        <span className="qm-inicio-acoes">
+          {seletor}
+          <button type="button" className="ui-btn" disabled={rodando} onClick={onVarrer}>
+            {rodando ? "Varrendo…" : "Varrer o código"}
+          </button>
+        </span>
       }
     >
       Mede cada rotina (tamanho, decisões, aninhamento) e procura SQL montado com texto, erro engolido, senha no código e TODOs.
       A conta é sempre a mesma para o mesmo código, sem opinião de IA.
+      A varredura é local, sem IA.
     </Empty>
+  );
+}
+
+const CATEGORIAS: { id: QualidadeAchado["categoria"]; rotulo: string }[] = [
+  { id: "documento", rotulo: "Documentos do projeto" },
+  { id: "projeto", rotulo: "Mapa do projeto no cofre" },
+  { id: "skill", rotulo: "Skills" },
+  { id: "frontmatter", rotulo: "Frontmatter" },
+  { id: "memoria", rotulo: "Memória" },
+];
+
+/** Lista do que falta na arquitetura de pastas, por categoria, sobre o mapa. */
+function PainelArquitetura({ arq, onFechar }: { arq: QualidadeArquitetura; onFechar: () => void }) {
+  return (
+    <aside className="qm-arq" aria-label="Arquitetura de pastas">
+      <header>
+        <strong>Arquitetura</strong>
+        <span>
+          {arq.resumo.achados === 0
+            ? "nada faltando"
+            : `${formatIntPt(arq.resumo.faltas)} faltas · ${formatIntPt(arq.resumo.avisos)} avisos`}
+        </span>
+        <button type="button" className="ui-btn g sm" onClick={onFechar} aria-label="Fechar painel de arquitetura">
+          Fechar
+        </button>
+      </header>
+      {arq.resumo.achados === 0 ? (
+        <p className="qm-arq-ok">README, regras para agentes, pendências, skills, nota do projeto e frontmatter da memória estão no lugar.</p>
+      ) : (
+        CATEGORIAS.map(({ id, rotulo }) => {
+          const itens = arq.achados.filter((a) => a.categoria === id);
+          if (itens.length === 0) return null;
+          return (
+            <section key={id}>
+              <h4>{rotulo}</h4>
+              <ul>
+                {itens.map((a) => (
+                  <li key={`${a.caminho}|${a.mensagem}`} className={a.nivel}>
+                    <span className="qm-arq-msg">{a.mensagem}</span>
+                    <code title={a.caminho}>{a.caminho}</code>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })
+      )}
+    </aside>
   );
 }

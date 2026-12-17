@@ -168,6 +168,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             // workspace
             workspace::workspace_pick_root,
+            workspace::workspace_create_project,
             workspace::workspace_open_root,
             workspace::workspace_current,
             workspace::workspace_scan,
@@ -420,6 +421,8 @@ fn main() {
             qualidade::qualidade_escolher_pasta,
             qualidade::html_salvar,
             qualidade::html_abrir,
+            qualidade::lixeira_varrer,
+            qualidade::lixeira_limpar,
             // sistema
             system::system_usage,
             system::system_open_url,

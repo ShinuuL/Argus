@@ -210,6 +210,15 @@ export function formatTokensPt(n: number): string {
   return formatIntPt(Math.round(n));
 }
 
+/** Tamanho em disco: 512 B · 12,3 KB · 1,2 MB · 3,4 GB (base 1024). */
+export function formatBytesPt(n: number): string {
+  n = n || 0;
+  if (n >= 1024 ** 3) return `${NF_1.format(n / 1024 ** 3)} GB`;
+  if (n >= 1024 ** 2) return `${NF_1.format(n / 1024 ** 2)} MB`;
+  if (n >= 1024) return `${NF_1.format(n / 1024)} KB`;
+  return `${formatIntPt(n)} B`;
+}
+
 /** US$ 0,16; abaixo de um centavo, 4 casas (US$ 0,0042). */
 export function formatUsdPt(v: number): string {
   v = v || 0; // -0 e NaN viram 0

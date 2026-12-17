@@ -105,6 +105,13 @@ export function AgentStateIcon({ kind, size = 13, title }: { kind: AgentStateKin
 export const STALL_MS = 60_000;
 
 /**
+ * Aviso de compactação só depois deste silêncio: um resumo curto termina antes
+ * e não pisca a pílula a cada compactação automática (com limite baixo elas
+ * são frequentes). Passou disso, a espera é longa e o aviso explica o silêncio.
+ */
+export const COMPACTING_PILL_MS = 30_000;
+
+/**
  * Há quanto tempo (ms) a CLI não dá sinal de vida no turno em andamento; 0 fora
  * de turno. Medido num lugar só, para a pílula e a linha "trabalhando" nunca
  * discordarem.
@@ -150,11 +157,12 @@ const COMPACT_WHY: Record<string, string> = {
  * espera deixa de ser normal.
  *
  * Durante uma compactação o silêncio é esperado e pode durar minutos, então a
- * pílula aparece de imediato dizendo o que está acontecendo, em vez de só
- * reclamar da demora depois de um minuto.
+ * pílula aparece antes do aviso comum ([`COMPACTING_PILL_MS`]), dizendo o que
+ * está acontecendo, em vez de só reclamar da demora depois de um minuto.
  */
 export function StalledPill({ quiet, active, onStop, compacting }: StalledPillProps) {
-  if (!active || (!compacting && quiet < STALL_MS)) return null;
+  if (!active) return null;
+  if (compacting ? quiet < COMPACTING_PILL_MS : quiet < STALL_MS) return null;
   const mins = Math.floor(quiet / 60_000);
   const label = compacting
     ? `Compactando a conversa${mins >= 1 ? ` · ${mins} min` : ""}`

@@ -22,7 +22,7 @@ export interface Geometria {
 
 /** Tamanhos lógicos (px CSS) de cada estado. */
 export const TAMANHOS = {
-  horizontal: { oculta: [180, 6], compacta: [520, 58], expandida: [520, 468] },
+  horizontal: { oculta: [180, 6], compacta: [520, 58], expandida: [760, 468] },
   vertical: { oculta: [6, 180], compacta: [64, 264], expandida: [380, 560] },
 } as const;
 

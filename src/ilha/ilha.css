@@ -466,11 +466,15 @@ body {
   background: var(--err);
 }
 
-/* uso */
+/* uso: quatro colunas na horizontal; na vertical estreita, duas linhas de duas. */
 .ilha-uso {
   display: grid;
-  grid-template-columns: 1fr 1.4fr;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr);
   gap: var(--space-3);
+}
+
+.ilha--vertical .ilha-uso {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .ilha-uso > div {
@@ -482,9 +486,19 @@ body {
 
 .ilha-uso b {
   font-size: var(--fs-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.ilha-uso-5h .ilha-prog-barra {
+.ilha-uso small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ilha-uso-5h .ilha-prog-barra,
+.ilha-uso-cpu .ilha-prog-barra {
   flex: none;
   margin: 6px 0 2px;
 }

@@ -8,6 +8,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { THEMES, useTheme, VIDRO_PADRAO } from "@/store";
 import {
+  ALFA_NEBULOSA,
   gravarConfig,
   LIVRES_PADRAO,
   useIlhaConfig,
@@ -19,8 +20,6 @@ import {
 import "@/ilha/materiais.css";
 import { Seg } from "@/ui/components";
 import { PageBody } from "./PageBody";
-
-const INTENSIDADE: Record<Intensidade, string> = { suave: "0.6", media: "1", forte: "1.4" };
 
 function Linha({ titulo, texto, sub, children }: { titulo: string; texto?: string; sub?: boolean; children?: ReactNode }) {
   return (
@@ -222,7 +221,8 @@ function Previa() {
   const theme = useTheme((s) => s.theme);
   const ilha = useIlhaConfig();
   const tema = ilha.aparencia === "oled" ? "vidro" : ilha.cores === "vscode" ? "vscode" : theme;
-  const vars: Record<string, string> = { "--ilha-int": INTENSIDADE[ilha.intensidade] };
+  const [a1, a2, a3] = ALFA_NEBULOSA[ilha.intensidade];
+  const vars: Record<string, string> = { "--ilha-neb-a1": a1, "--ilha-neb-a2": a2, "--ilha-neb-a3": a3 };
   if (ilha.aparencia !== "oled" && ilha.cores === "livre") {
     vars["--ilha-neb-1"] = ilha.livres.c1;
     vars["--ilha-neb-2"] = ilha.livres.c2;
@@ -284,6 +284,16 @@ function Previa() {
               <div className="tm-barra">
                 <i style={{ width: "63%" }} />
               </div>
+            </div>
+            <div>
+              <small>CPU</small>
+              <b className="tm-num">18%</b>
+              <small>do sistema</small>
+            </div>
+            <div>
+              <small>Memória</small>
+              <b className="tm-num">7.412 MB</b>
+              <small>de 15.922 MB</small>
             </div>
           </div>
           <div className="tm-mod">

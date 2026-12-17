@@ -284,6 +284,11 @@ pub const CACHE_TTL_SECS: i64 = 60 * 60;
 /// Contexto mínimo para compactar depois de uma pausa maior que `CACHE_TTL_SECS`:
 /// abaixo disso regravar o contexto custa menos que o resumo.
 pub const IDLE_COMPACT_MIN: u64 = 60_000;
+/// Intervalo mínimo entre conferências automáticas da caracterização na mesma
+/// pasta de trabalho (segundos): o comando de teste roda depois de cada turno
+/// que mexe em arquivo e o resultado se repete. O botão "Conferir de novo" e a
+/// conferência que ficou pendente de um turno interrompido não esperam.
+const CARAC_MIN_INTERVALO_S: u64 = 10 * 60;
 
 /// Por que compactar antes do turno.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -604,6 +609,9 @@ struct Inner {
     /// Conferência interrompida por pedido novo: roda no fim do turno seguinte
     /// mesmo que ele não mexa em arquivo.
     carac_pendente: Mutex<std::collections::HashSet<TaskId>>,
+    /// Última conferência da caracterização que valeu, por pasta de trabalho
+    /// (segundos Unix): segura as automáticas dentro de `CARAC_MIN_INTERVALO_S`.
+    carac_ultima: Mutex<HashMap<PathBuf, u64>>,
     tx: broadcast::Sender<OrchestratorEvent>,
     next_id: AtomicU64,
     db: Option<Arc<Db>>,
@@ -990,6 +998,7 @@ impl Orchestrator {
                 carac_recado: Mutex::new(HashMap::new()),
                 carac_pedida: Mutex::new(HashMap::new()),
                 carac_pendente: Mutex::new(std::collections::HashSet::new()),
+                carac_ultima: Mutex::new(HashMap::new()),
                 tx,
                 next_id: AtomicU64::new(next),
                 db,
@@ -4363,7 +4372,7 @@ impl Orchestrator {
         self.emit_state(id, st);
         if conferir {
             if let Some((projeto, workdir)) = pastas {
-                self.conferir_caracterizacao(id, projeto, workdir, fim.and_then(|f| f.marca_esperado), false);
+                self.conferir_caracterizacao(id, projeto, workdir, fim.and_then(|f| f.marca_esperado), false, pendente);
             }
         }
     }
@@ -4373,10 +4382,19 @@ impl Orchestrator {
     /// resultado entra no chat e, se há algo a corrigir, vai com o próximo
     /// pedido. Uma por conversa de cada vez. `pedida_pelo_usuario` (botões do
     /// cartão): o pedido de ativar aparece mesmo que já tenha sido mostrado.
-    fn conferir_caracterizacao(&self, id: TaskId, projeto: PathBuf, workdir: PathBuf, marca: Option<String>, pedida_pelo_usuario: bool) {
+    fn conferir_caracterizacao(&self, id: TaskId, projeto: PathBuf, workdir: PathBuf, marca: Option<String>, pedida_pelo_usuario: bool, forcar: bool) {
         // Sem registro, nada a fazer (e nada de tarefa assíncrona à toa).
         if !workdir.join(crate::caracterizacao::CONFIG).is_file() {
             return;
+        }
+        // Automática só de vez em quando: o comando de teste depois de cada
+        // turno pesa e o resultado se repete. O botão do cartão e a conferência
+        // que ficou pendente de um turno interrompido passam por cima.
+        if !pedida_pelo_usuario && !forcar {
+            let ultima = self.inner.carac_ultima.lock().unwrap().get(&workdir).copied();
+            if ultima.is_some_and(|t| crate::mural::agora().saturating_sub(t) < CARAC_MIN_INTERVALO_S) {
+                return;
+            }
         }
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             tracing::warn!(task = id, "caracterização: sem runtime tokio, conferência não iniciada");
@@ -4401,6 +4419,9 @@ impl Orchestrator {
                     return;
                 }
                 voo.remove(&id);
+                // Conferência que valeu conta para o intervalo das automáticas
+                // (uma interrompida não conta: ela roda de novo no turno seguinte).
+                this.inner.carac_ultima.lock().unwrap().insert(workdir.clone(), crate::mural::agora());
                 let Some(r) = r else { return };
                 if r.estado == "aprovar" {
                     let mut pedida = this.inner.carac_pedida.lock().unwrap();
@@ -4450,7 +4471,7 @@ impl Orchestrator {
             return Err(OrchestratorError::Busy);
         }
         let workdir = t.workdir.clone().unwrap_or_else(|| t.project.clone());
-        self.conferir_caracterizacao(id, t.project, workdir, None, true);
+        self.conferir_caracterizacao(id, t.project, workdir, None, true, true);
         Ok(())
     }
 
@@ -4462,7 +4483,7 @@ impl Orchestrator {
         }
         let workdir = t.workdir.clone().unwrap_or_else(|| t.project.clone());
         crate::caracterizacao::aprovar(&t.project, &workdir, digital)?;
-        self.conferir_caracterizacao(id, t.project, workdir, None, true);
+        self.conferir_caracterizacao(id, t.project, workdir, None, true, true);
         Ok(())
     }
 
@@ -5623,22 +5644,53 @@ mod tests {
             panic!("conferência não terminou");
         }
         let base = cartoes(&o);
-        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false);
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, true);
         // Como `parar_caracterizacao` chegando tarde demais para o `abort`.
         o.inner.carac_voo.lock().unwrap().remove(&id);
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(cartoes(&o), base, "conferência interrompida gravou cartão");
         assert!(!o.inner.carac_recado.lock().unwrap().contains_key(&id));
 
-        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false);
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, true);
         pousa(&o, id).await;
         assert_eq!(cartoes(&o), base + 1);
-        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false);
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, true);
         pousa(&o, id).await;
         assert_eq!(cartoes(&o), base + 1, "pedido de ativar repetiu sozinho");
         o.conferir_caracterizacao_agora(id).unwrap();
         pousa(&o, id).await;
         assert_eq!(cartoes(&o), base + 2, "\"Conferir de novo\" não mostrou o pedido");
+    }
+
+    /// A conferência automática respeita o intervalo entre uma e outra na mesma
+    /// pasta; o pedido do usuário (forçado) roda sempre.
+    #[tokio::test]
+    async fn conferencia_automatica_respeita_intervalo() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("p");
+        std::fs::create_dir_all(proj.join(".argus")).unwrap();
+        std::fs::write(proj.join(crate::caracterizacao::CONFIG), r#"{"comando":"true","esperado":"e.txt"}"#).unwrap();
+        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        let id = o.submit(&proj, "fake-titler", "oi").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        async fn pousa(o: &Orchestrator, id: TaskId) {
+            for _ in 0..200 {
+                if !o.inner.carac_voo.lock().unwrap().contains_key(&id) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("conferência não terminou");
+        }
+        // Primeira automática: sem registro anterior, roda e grava o instante.
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, false);
+        pousa(&o, id).await;
+        // Segunda logo depois: dentro do intervalo, não roda.
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, false);
+        assert!(!o.inner.carac_voo.lock().unwrap().contains_key(&id), "automática rodou dentro do intervalo");
+        // Forçada (botão ou pendente): roda sempre.
+        o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, true);
+        assert!(o.inner.carac_voo.lock().unwrap().contains_key(&id), "conferência forçada não rodou");
     }
 
     /// Provedor falso que informa falha no `Result` e sai com código 0, como a

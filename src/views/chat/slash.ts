@@ -46,7 +46,7 @@ export const LOCAL_COMMANDS: LocalCommand[] = [
   { name: "limpar", aliases: ["clear", "reset"], description: "Limpa a conversa: começa outra na mesma pasta (como o /clear da CLI)" },
   { name: "sair", aliases: ["exit", "quit"], description: "Encerra esta conversa: para o turno e fecha a aba (como o /exit da CLI)" },
   { name: "agentes", aliases: ["agents"], description: "Abre os subagentes do projeto e da máquina (como o /agents da CLI)" },
-  { name: "mcp", aliases: [], description: "Estado de cada servidor MCP da conversa aberta (como o /mcp da CLI); sem conversa aberta, abre a página de MCP" },
+  { name: "mcp", aliases: [], description: "Abre Configurações › Ferramentas MCP" },
   { name: "qualidade", aliases: ["mapa"], description: "Abre o mapa de qualidade do código do projeto" },
   { name: "melhorias", aliases: [], description: "Abre o editor de pedidos de melhoria (texto e prints para a IA)" },
   { name: "parar", aliases: ["stop", "interrupt"], description: "Interrompe o turno em andamento", needsTask: true },

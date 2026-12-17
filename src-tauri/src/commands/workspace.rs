@@ -148,6 +148,22 @@ pub async fn workspace_pick_root(app: AppHandle) -> Result<Option<PathBuf>, Stri
     .await
 }
 
+/// Cria uma pasta de projeto dentro da raiz aberta, atualiza a varredura (e o
+/// watcher) e devolve o estado novo da raiz já com o projeto criado.
+#[tauri::command]
+pub async fn workspace_create_project(app: AppHandle, name: String) -> Result<RootInfo, String> {
+    blocking(move || {
+        let root = {
+            let ctx = app.state::<AppCtx>();
+            let root = ctx.root.lock().map_err(err)?.clone();
+            root.ok_or_else(|| "Abra uma pasta raiz antes de criar um projeto.".to_string())?
+        };
+        workspace::create_project(&root, &name).map_err(err)?;
+        refresh_root(&app, false)?.ok_or_else(|| "a pasta raiz fechou durante a criação do projeto".to_string())
+    })
+    .await
+}
+
 /// Abre `path` como pasta raiz (varre projetos, liga o watcher, emite status)
 /// e a grava como a última escolhida, para o próximo início reabri-la.
 #[tauri::command]

@@ -18,6 +18,8 @@ const invoke = invokeDaGaleria(invokeReal);
 import type {
   HtmlAberto,
   QualidadeMapa,
+  Lixo,
+  Limpo,
   Mockup,
   PreviewPlugin,
   AuditExportResult,
@@ -104,6 +106,9 @@ import type {
 
 /** Abre o seletor de pasta do sistema; null se o usuário cancelar. */
 export const workspacePickRoot = (): Promise<Path | null> => invoke("workspace_pick_root");
+
+/** Cria uma pasta de projeto nova dentro da raiz aberta e devolve a raiz atualizada. */
+export const workspaceCreateProject = (name: string): Promise<RootInfo> => invoke("workspace_create_project", { name });
 
 /** Abre `path` como pasta raiz: varre projetos, liga o watcher e dispara `project-changed` por projeto. */
 export const workspaceOpenRoot = (path: Path): Promise<RootInfo> => invoke("workspace_open_root", { path });
@@ -932,6 +937,10 @@ export const htmlSalvar = (titulo: string, nome: string, conteudo: string): Prom
   invoke("html_salvar", { titulo, nome, conteudo });
 /** Abre um HTML escolhido pelo usuário; null = cancelou. */
 export const htmlAbrir = (titulo: string): Promise<HtmlAberto | null> => invoke("html_abrir", { titulo });
+/** Lixeira: lista build, caches e logs da pasta (não apaga). */
+export const lixeiraVarrer = (raiz: Path): Promise<Lixo> => invoke("lixeira_varrer", { raiz });
+/** Lixeira: apaga os caminhos escolhidos; o core reconfere cada um. */
+export const lixeiraLimpar = (raiz: Path, caminhos: string[]): Promise<Limpo> => invoke("lixeira_limpar", { raiz, caminhos });
 
 // ------------------------------------------------- janela das opções da conversa
 

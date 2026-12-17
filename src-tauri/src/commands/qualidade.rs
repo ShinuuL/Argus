@@ -88,3 +88,22 @@ pub async fn html_abrir(app: AppHandle, titulo: String) -> Result<Option<HtmlAbe
     })
     .await
 }
+
+/// Lixeira: procura saída de build, caches e logs na pasta (nada é apagado aqui).
+#[tauri::command]
+pub async fn lixeira_varrer(raiz: String) -> Result<argus_core::limpeza::Lixo, String> {
+    blocking(move || {
+        let dir = PathBuf::from(&raiz);
+        if !dir.is_dir() {
+            return Err(format!("Pasta não encontrada: {raiz}"));
+        }
+        Ok(argus_core::limpeza::varrer(&dir))
+    })
+    .await
+}
+
+/// Lixeira: apaga os itens escolhidos; o core confere cada um de novo.
+#[tauri::command]
+pub async fn lixeira_limpar(raiz: String, caminhos: Vec<String>) -> Result<argus_core::limpeza::Limpo, String> {
+    blocking(move || Ok(argus_core::limpeza::limpar(&PathBuf::from(&raiz), &caminhos))).await
+}

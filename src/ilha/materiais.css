@@ -26,12 +26,23 @@
 
 /* ---------- material Nebulosa ----------
  * Espaço opaco: estrelas finas, duas nuvens nas cores do tema e o fundo do tema
- * por baixo (a última camada é sólida, nada de outro app vaza). Os módulos têm
- * um véu escuro, para a nebulosa não competir com o texto. --ilha-int vem da
- * intensidade escolhida em Temas (montar.tsx).
+ * por baixo (a última camada é sólida, nada de outro app vaza). O fundo fica
+ * inteiro em --ilha-fundo, que o .ilha e a prévia leem: definir `background`
+ * aqui competia com `.ilha { background: var(--ilha-fundo) }` e, na ordem do
+ * build de produção, o fundo sólido apagava estrelas e nuvens. As opacidades
+ * das nuvens vêm de variáveis em porcentagem prontas (--ilha-neb-a1..a3),
+ * calculadas pela intensidade em montar.tsx/Temas.tsx; `calc()` dentro de
+ * `color-mix()` vira declaração inválida no WebView2 e o fundo caía para
+ * transparente. Os módulos têm um véu escuro, para a nebulosa não competir
+ * com o texto.
  */
 .ilha--nebulosa {
-  --ilha-fundo: var(--ilha-neb-fundo);
+  --ilha-fundo:
+    var(--ilha-estrelas),
+    radial-gradient(60% 80% at 15% 10%, color-mix(in srgb, var(--ilha-neb-1) var(--ilha-neb-a1, 34%), transparent), transparent 70%),
+    radial-gradient(55% 70% at 90% 30%, color-mix(in srgb, var(--ilha-neb-2) var(--ilha-neb-a2, 30%), transparent), transparent 70%),
+    radial-gradient(70% 60% at 60% 110%, color-mix(in srgb, var(--ilha-neb-1) var(--ilha-neb-a3, 22%), transparent), transparent 70%),
+    var(--ilha-neb-fundo);
   --ilha-mod: color-mix(in srgb, var(--ilha-neb-fundo) 72%, transparent);
   --ilha-borda: color-mix(in srgb, var(--accent-text) 28%, transparent);
   --ilha-estrelas:
@@ -43,12 +54,6 @@
     radial-gradient(1px 1px at 22% 55%, color-mix(in srgb, var(--ilha-estrela) 45%, transparent), transparent),
     radial-gradient(1.5px 1.5px at 92% 85%, color-mix(in srgb, var(--ilha-estrela) 65%, transparent), transparent),
     radial-gradient(1px 1px at 46% 40%, color-mix(in srgb, var(--ilha-estrela) 40%, transparent), transparent);
-  background:
-    var(--ilha-estrelas),
-    radial-gradient(60% 80% at 15% 10%, color-mix(in srgb, var(--ilha-neb-1) calc(34% * var(--ilha-int, 1)), transparent), transparent 70%),
-    radial-gradient(55% 70% at 90% 30%, color-mix(in srgb, var(--ilha-neb-2) calc(30% * var(--ilha-int, 1)), transparent), transparent 70%),
-    radial-gradient(70% 60% at 60% 110%, color-mix(in srgb, var(--ilha-neb-1) calc(22% * var(--ilha-int, 1)), transparent), transparent 70%),
-    var(--ilha-neb-fundo);
   background-size:
     180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px, 180px 120px,
     160% 160%, 160% 160%, 160% 160%, auto;
@@ -77,7 +82,7 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .ilha--nebulosa {
-    background: var(--ilha-neb-fundo);
+    --ilha-fundo: var(--ilha-neb-fundo);
   }
 }
 @media (prefers-reduced-motion: reduce) {

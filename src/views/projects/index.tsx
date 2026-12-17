@@ -5,7 +5,8 @@
  * com o chip "ramo"; no rodapé, "Selecionar" liga a seleção múltipla para
  * arquivar várias de uma vez e "Arquivadas" mostra o que foi guardado.
  */
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   api,
   baseName,
@@ -490,6 +491,7 @@ export default function ProjectsView() {
   const [foldedBranches, setFoldedBranches] = useState<Set<number>>(new Set());
   const toggleBranch = (id: number) => setFoldedBranches((prev) => alternar(prev, id));
   const { renaming, setRenaming, commitRename } = useRenomear(tasks);
+  const [novoProjeto, setNovoProjeto] = useState(false);
 
   const q = query.trim().toLowerCase();
   const rows = useMemo(
@@ -550,6 +552,7 @@ export default function ProjectsView() {
         onToggleClosed={() => setHideClosed((v) => !v)}
         allCollapsed={allCollapsed}
         onToggleAll={toggleAll}
+        onNovoProjeto={() => setNovoProjeto(true)}
       />
 
       <div className="pj-list" role="tree">
@@ -570,11 +573,103 @@ export default function ProjectsView() {
         <Rodape sel={sel} showArchived={showArchived} onToggleArchived={() => setShowArchived((v) => !v)} archivedCount={archivedCount} />
       ) : null}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {novoProjeto && root && (
+        <NovoProjetoDialog
+          root={root}
+          onFechar={() => setNovoProjeto(false)}
+          onCriar={(projeto) => {
+            setNovoProjeto(false);
+            newChat(projeto.path);
+          }}
+        />
+      )}
     </aside>
   );
 }
 
-/** Busca e os botões do topo (encerradas, atualizar, pasta raiz, recolher tudo). */
+/** Janela de criar pasta de projeto dentro da raiz aberta. */
+function NovoProjetoDialog({ root, onFechar, onCriar }: { root: Path; onFechar: () => void; onCriar: (projeto: Project) => void }) {
+  const [nome, setNome] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const [criando, setCriando] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && !criando) onFechar();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [criando, onFechar]);
+
+  const criar = async () => {
+    const nomeLimpo = nome.trim();
+    if (!nomeLimpo || criando) return;
+    setCriando(true);
+    setErro(null);
+    try {
+      onCriar(await useApp.getState().createProject(nomeLimpo));
+    } catch (e) {
+      setErro(errorMessage(e));
+      setCriando(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="pj-dialog-fundo"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !criando) onFechar();
+      }}
+    >
+      <div className="pj-dialog" role="dialog" aria-modal="true" aria-labelledby="pj-novo-titulo">
+        <h3 id="pj-novo-titulo">Novo projeto</h3>
+        <p className="small">
+          A pasta nova fica dentro de <code>{root}</code>. Ao criar, o Argus já abre uma conversa nela.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void criar();
+          }}
+        >
+          <label htmlFor="pj-novo-nome">Nome do projeto</label>
+          <input
+            id="pj-novo-nome"
+            ref={inputRef}
+            value={nome}
+            placeholder="meu-projeto"
+            autoComplete="off"
+            spellCheck={false}
+            disabled={criando}
+            onChange={(e) => {
+              setNome(e.target.value);
+              if (erro) setErro(null);
+            }}
+          />
+          {erro && (
+            <p className="pj-dialog-erro" role="alert">
+              {erro}
+            </p>
+          )}
+          <div className="pj-dialog-acoes">
+            <button type="button" className="ui-btn g sm" disabled={criando} onClick={onFechar}>
+              Cancelar
+            </button>
+            <button type="submit" className="ui-btn sm" disabled={!nome.trim() || criando}>
+              {criando ? "Criando…" : "Criar projeto"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Busca e os botões do topo (encerradas, atualizar, pasta raiz, novo projeto, recolher tudo). */
 function BarraBusca({
   query,
   setQuery,
@@ -582,6 +677,7 @@ function BarraBusca({
   onToggleClosed,
   allCollapsed,
   onToggleAll,
+  onNovoProjeto,
 }: {
   query: string;
   setQuery: (v: string) => void;
@@ -589,6 +685,7 @@ function BarraBusca({
   onToggleClosed: () => void;
   allCollapsed: boolean;
   onToggleAll: () => void;
+  onNovoProjeto: () => void;
 }) {
   const root = useApp((s) => s.root);
   const pickRoot = useApp((s) => s.pickRoot);
@@ -630,6 +727,15 @@ function BarraBusca({
           </button>
           <button className="pj-ibtn" title="Abrir pasta raiz" aria-label="Abrir pasta raiz" onClick={() => void pickRoot()}>
             <Icon name="folderOpen" size={13} />
+          </button>
+          <button
+            className="pj-ibtn"
+            title={root ? "Criar um projeto novo nesta pasta raiz" : "Abra uma pasta raiz antes de criar um projeto"}
+            aria-label="Novo projeto"
+            disabled={!root}
+            onClick={onNovoProjeto}
+          >
+            <Icon name="plus" size={14} />
           </button>
           <button
             className="pj-ibtn"

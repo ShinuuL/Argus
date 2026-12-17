@@ -70,6 +70,8 @@ export interface AppState {
   setError(error: string | null): void;
   /** Abre o seletor de pasta e, se o usuário escolher, abre como raiz. */
   pickRoot(): Promise<void>;
+  /** Cria uma pasta de projeto dentro da raiz aberta e devolve o projeto criado. */
+  createProject(name: string): Promise<Project>;
   openRoot(path: Path): Promise<void>;
   applyRoot(info: RootInfo): void;
   /** Troca só a lista de projetos (varredura nova da mesma raiz), sem mexer no erro global. */
@@ -158,6 +160,15 @@ export const useApp = create<AppState>()((set, get) => ({
       const dir = await api.workspacePickRoot();
       if (dir) await get().openRoot(dir);
     }),
+
+  createProject: async (name) => {
+    const criado = name.trim();
+    const info = await api.workspaceCreateProject(criado);
+    get().applyRoot(info);
+    const projeto = info.projects.find((p) => p.name === criado);
+    if (!projeto) throw new Error("O projeto foi criado, mas não apareceu na lista.");
+    return projeto;
+  },
 
   openRoot: (path) => tentar(set, async () => get().applyRoot(await api.workspaceOpenRoot(path))),
 

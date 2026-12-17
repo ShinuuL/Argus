@@ -17,6 +17,7 @@ import {
   Crosshair,
   Smartphone,
   SquareTerminal,
+  Trash2,
 } from "lucide-react";
 import { useLayout, type Area } from "@/store";
 
@@ -36,6 +37,8 @@ export const TOP: { id: Area; label: string; icon: LucideIcon }[] = [
   { id: "audit", label: "Auditoria", icon: ScrollText },
   // Mira: a varredura aponta onde olhar primeiro (mesmo ícone da aba antiga).
   { id: "qualidade", label: "Mapa de qualidade", icon: Crosshair },
+  // Lixeira: apaga build, caches e logs do projeto.
+  { id: "lixeira", label: "Lixeira", icon: Trash2 },
 ];
 
 /** Ícone de cada área (o mesmo da barra), para a paleta Ctrl+K. */

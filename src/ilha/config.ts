@@ -12,6 +12,13 @@ export type Aparencia = "nebulosa" | "spatial" | "oled";
 export type CoresNebulosa = "tema" | "vscode" | "livre";
 export type Intensidade = "suave" | "media" | "forte";
 
+/** Opacidade das três nuvens da Nebulosa em cada intensidade (porcentagens prontas). */
+export const ALFA_NEBULOSA: Record<Intensidade, readonly [string, string, string]> = {
+  suave: ["20%", "18%", "13%"],
+  media: ["34%", "30%", "22%"],
+  forte: ["48%", "42%", "31%"],
+};
+
 export interface CoresLivres {
   c1: string;
   c2: string;

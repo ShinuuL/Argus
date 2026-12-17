@@ -1,0 +1,20 @@
+/* Área Lixeira: cabeçalho, faixa de resultado e a tabela do que pode sair. */
+.lx-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.lx-corpo { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
+.lx-faixa { margin: 0 16px 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--text-2); font-size: var(--fs-2); overflow-wrap: anywhere; }
+.lx-faixa.err { border-color: var(--err); color: var(--err); }
+.lx-tabela { width: 100%; border-collapse: collapse; font-size: var(--fs-2); }
+.lx-tabela th { position: sticky; top: 0; z-index: 1; background: var(--bg); color: var(--text-2); font-weight: 500; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.lx-tabela td { padding: 5px 8px; border-bottom: 1px solid var(--border); color: var(--text); cursor: pointer; }
+.lx-tabela tr:hover td { background: var(--surface); }
+.lx-tabela tr.on td { color: var(--text); }
+.lx-tabela tr:not(.on) td { color: var(--text-2); }
+.lx-tabela .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lx-ck { width: 28px; }
+.lx-rel { font-family: var(--font-mono-family); overflow-wrap: anywhere; }
+.lx-tipo { display: inline-block; padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--border-strong); font-size: var(--fs-1); }
+.lx-tipo.build { color: var(--accent); }
+.lx-tipo.cache { color: var(--ok); }
+.lx-tipo.log { color: var(--warn); }
+.lx-nota { margin: 10px 0 0; color: var(--text-2); font-size: var(--fs-1); }
+.lx-page .ui-ah .qm-pasta { max-width: 220px; }

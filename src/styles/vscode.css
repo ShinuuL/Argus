@@ -113,9 +113,11 @@
 [data-theme="vscode"] .cv-foot {
   position: relative;
   z-index: 3;
-  margin-top: -24px;
-  padding: 24px 16px 16px;
-  background: linear-gradient(to bottom, transparent, var(--bg) 24px);
+  margin-top: -12px;
+  padding: 12px 16px 16px;
+  background: linear-gradient(to bottom, transparent, var(--bg) 12px);
+  /* A faixa desbotada fica sobre o fim da conversa: deixa o clique passar para ela. */
+  pointer-events: none;
 }
-[data-theme="vscode"] .cv-foot > .cv-col { max-width: 680px; padding: 0; }
+[data-theme="vscode"] .cv-foot > .cv-col { max-width: 680px; padding: 0; pointer-events: auto; }
 [data-theme="vscode"] .cv-scroll::after { display: none; }

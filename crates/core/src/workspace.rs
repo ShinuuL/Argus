@@ -26,6 +26,10 @@ pub struct Project {
 pub enum WorkspaceError {
     #[error("pasta raiz inválida: {0}")]
     InvalidRoot(PathBuf),
+    #[error("nome de projeto inválido: {0}")]
+    InvalidProjectName(String),
+    #[error("já existe uma pasta chamada \"{0}\" na pasta raiz")]
+    ProjectExists(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -72,6 +76,32 @@ pub fn scan(root: &Path) -> Result<Vec<Project>, WorkspaceError> {
     }
     projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(projects)
+}
+
+/// Cria uma pasta de projeto nova dentro da raiz. A pasta nasce vazia (sem
+/// inventar arquivos nem `git init`); os marcadores que existirem depois são
+/// detectados como em qualquer outro projeto.
+pub fn create_project(root: &Path, name: &str) -> Result<Project, WorkspaceError> {
+    if !root.is_dir() {
+        return Err(WorkspaceError::InvalidRoot(root.to_path_buf()));
+    }
+    let name = name.trim();
+    let invalido = name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name == "node_modules"
+        || name == crate::memory::DIR
+        || name.chars().any(|c| c == '/' || c == '\\' || c == '\0' || c.is_control());
+    if invalido {
+        return Err(WorkspaceError::InvalidProjectName(name.to_string()));
+    }
+    let path = root.join(name);
+    if path.exists() {
+        return Err(WorkspaceError::ProjectExists(name.to_string()));
+    }
+    std::fs::create_dir(&path)?;
+    Ok(Project { name: name.to_string(), path: path.clone(), kinds: detect_kinds(&path), missing: false })
 }
 
 /// Forma comparável de um caminho (barras iguais; no Windows, sem caixa).
@@ -152,6 +182,24 @@ mod tests {
     #[test]
     fn invalid_root() {
         assert!(scan(Path::new("Z:/nao/existe")).is_err());
+    }
+
+    #[test]
+    fn creates_project_folder_inside_root() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        let p = create_project(r, "  meu-projeto  ").unwrap();
+        assert_eq!(p.name, "meu-projeto");
+        assert_eq!(p.path, r.join("meu-projeto"));
+        assert!(p.path.is_dir());
+        assert!(p.kinds.is_empty());
+        // A varredura seguinte encontra o projeto novo.
+        assert!(scan(r).unwrap().iter().any(|x| x.name == "meu-projeto"));
+        // Repetir recusa em vez de reaproveitar a pasta existente.
+        assert!(matches!(create_project(r, "meu-projeto"), Err(WorkspaceError::ProjectExists(_))));
+        for nome in ["", "  ", ".", "..", ".oculto", "_Argus", "node_modules", "a/b", "a\\b"] {
+            assert!(matches!(create_project(r, nome), Err(WorkspaceError::InvalidProjectName(_))), "aceitou {nome:?}");
+        }
     }
 
     #[test]

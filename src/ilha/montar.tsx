@@ -6,10 +6,8 @@ import "./materiais.css";
 import { applyVidro, storedVidro, VIDRO_KEY } from "@/store/vidro";
 import Ilha from "./Ilha";
 import { onIlhaQuadro } from "@/api/events";
-import { ILHA_KEY, lerConfig, TEMA_KEY, temaDoArgus } from "./config";
+import { ALFA_NEBULOSA, ILHA_KEY, lerConfig, TEMA_KEY, temaDoArgus } from "./config";
 
-/** Quanto a cor da nebulosa aparece (multiplica as camadas em materiais.css). */
-const INTENSIDADE = { suave: "0.6", media: "1", forte: "1.4" } as const;
 const LIVRES = ["--ilha-neb-1", "--ilha-neb-2", "--ilha-neb-fundo"] as const;
 
 /**
@@ -23,7 +21,10 @@ function pintar(): void {
   const tema = cfg.aparencia === "oled" ? "vidro" : cfg.cores === "vscode" ? "vscode" : temaDoArgus();
   raiz.dataset.theme = tema;
   applyVidro(tema, storedVidro());
-  raiz.style.setProperty("--ilha-int", INTENSIDADE[cfg.intensidade]);
+  const [a1, a2, a3] = ALFA_NEBULOSA[cfg.intensidade];
+  raiz.style.setProperty("--ilha-neb-a1", a1);
+  raiz.style.setProperty("--ilha-neb-a2", a2);
+  raiz.style.setProperty("--ilha-neb-a3", a3);
   for (const v of LIVRES) raiz.style.removeProperty(v);
   if (cfg.aparencia !== "oled" && cfg.cores === "livre") {
     raiz.style.setProperty("--ilha-neb-1", cfg.livres.c1);

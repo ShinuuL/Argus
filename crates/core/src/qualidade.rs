@@ -97,6 +97,8 @@ pub struct Mapa {
     pub raiz: String,
     pub resumo: Resumo,
     pub units: Vec<Unidade>,
+    /// Faltas e avisos da arquitetura de pastas e documentos (ver `arquitetura`).
+    pub arquitetura: crate::arquitetura::Arquitetura,
 }
 
 // ------------------------------------------------------------------ varredura
@@ -182,6 +184,7 @@ pub fn varrer(raiz: &Path) -> Mapa {
             ignorados,
         },
         units,
+        arquitetura: crate::arquitetura::varrer(raiz),
     }
 }
 

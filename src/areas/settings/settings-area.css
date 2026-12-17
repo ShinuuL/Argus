@@ -374,8 +374,8 @@
   color: var(--text);
   font: 12.5px/1.45 var(--font-sans);
 }
-/* Vidro e OLED pintam pelo --ilha-fundo; a Nebulosa tem o próprio fundo. */
-.tm-ilha:not(.ilha--nebulosa) {
+/* Todos os materiais pintam pelo --ilha-fundo (a Nebulosa monta o dela lá também). */
+.tm-ilha {
   background: var(--ilha-fundo);
 }
 .tm-ilha.ilha--oled {
@@ -489,7 +489,7 @@
 }
 .tm-uso {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 .tm-conv {

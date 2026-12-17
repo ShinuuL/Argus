@@ -1367,6 +1367,44 @@ export interface QualidadeMapa {
   raiz: string;
   resumo: { nota: number; vermelhas: number; amarelas: number; verdes: number; arquivos: number; linhas: number; ignorados: number };
   units: QualidadeUnidade[];
+  arquitetura: QualidadeArquitetura;
+}
+
+/** Faltas da arquitetura de pastas e documentos (espelha argus_core::arquitetura). */
+export interface QualidadeAchado {
+  categoria: "documento" | "skill" | "frontmatter" | "memoria" | "projeto";
+  nivel: "falta" | "aviso";
+  caminho: string;
+  mensagem: string;
+}
+
+export interface QualidadeArquitetura {
+  pasta: string;
+  achados: QualidadeAchado[];
+  resumo: { achados: number; faltas: number; avisos: number };
+}
+
+// ---------------------------------------------------------------- lixeira (espelha argus_core::limpeza)
+
+export interface LixoItem {
+  caminho: string;
+  rel: string;
+  tipo: "build" | "cache" | "log";
+  bytes: number;
+  arquivos: number;
+}
+
+export interface Lixo {
+  pasta: string;
+  itens: LixoItem[];
+  bytes: number;
+  cortado: boolean;
+}
+
+export interface Limpo {
+  removidos: number;
+  bytes: number;
+  erros: string[];
 }
 
 export interface HtmlAberto {

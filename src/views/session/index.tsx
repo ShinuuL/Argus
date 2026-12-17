@@ -731,16 +731,8 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
         useWorkbench.getState().openSettings("subagentes");
         return;
       case "mcp":
-        // Conversa Claude com a CLI aberta: o estado de cada servidor vem dela e
-        // aparece no chat. Sem CLI aberta (ou outro agente): a página de MCP.
-        if (taskId != null && task?.provider === "claude") {
-          try {
-            await api.taskClaudeMcpStatus(taskId);
-            return;
-          } catch {
-            // sem host vivo: cai na página
-          }
-        }
+        // Sempre a página de MCP: o resumo no chat só aparecia numa conversa
+        // Claude com CLI aberta e sumia fora dela.
         useWorkbench.getState().openSettings("mcp");
         return;
       case "qualidade":

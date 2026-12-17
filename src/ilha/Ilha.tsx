@@ -6,8 +6,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/api/commands";
 import { onIlhaPonteiro, onIlhaReposicionar } from "@/api/events";
-import { errorMessage, formatTokensPt, formatUsdPt, taskStateLabel } from "@/api/util";
-import type { IlhaMonitor, Task } from "@/api/types";
+import { errorMessage, formatIntPt, formatTokensPt, formatUsdPt, taskStateLabel } from "@/api/util";
+import type { IlhaMonitor, SystemUsage, Task } from "@/api/types";
 import { ICON, Icon } from "@/views/player/icons";
 import { answerText } from "@/views/session/ask";
 import { gravarConfig, ILHA_PADRAO, useIlhaConfig, type Borda } from "./config";
@@ -785,7 +785,31 @@ function ModMidia({ d }: { d: Dados }) {
   );
 }
 
+/** CPU e memória do sistema, relidas a cada 2 s enquanto a ilha aberta está na tela. */
+function useUsoSistema(): SystemUsage | null {
+  const [uso, setUso] = useState<SystemUsage | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    const ler = () =>
+      api.systemUsage().then(
+        (u) => {
+          if (vivo) setUso(u);
+        },
+        () => undefined,
+      );
+    void ler();
+    const id = window.setInterval(() => void ler(), 2000);
+    return () => {
+      vivo = false;
+      window.clearInterval(id);
+    };
+  }, []);
+  return uso;
+}
+
 function ModUso({ d, pct }: { d: Dados; pct: number | null }) {
+  const uso = useUsoSistema();
+  const cpu = uso ? Math.round(uso.cpu) : null;
   return (
     <section className="ilha-mod ilha-uso" aria-label="Uso">
       <div>
@@ -807,6 +831,29 @@ function ModUso({ d, pct }: { d: Dados; pct: number | null }) {
         ) : (
           <small>Sem leitura ainda</small>
         )}
+      </div>
+      <div className="ilha-uso-cpu">
+        <small>CPU</small>
+        <b className="ilha-tab" title="Uso global da CPU do sistema">
+          {cpu != null ? `${cpu}%` : "—"}
+        </b>
+        <span
+          className="ilha-prog-barra"
+          role="meter"
+          aria-label="Uso da CPU"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={cpu ?? 0}
+        >
+          <span className={cpu != null && cpu >= 90 ? "alto" : cpu != null && cpu >= 70 ? "medio" : ""} style={{ width: `${cpu ?? 0}%` }} />
+        </span>
+      </div>
+      <div className="ilha-uso-mem">
+        <small>Memória</small>
+        <b className="ilha-tab" title="Memória usada do sistema">
+          {uso ? `${formatIntPt(uso.mem_used_mb)} MB` : "—"}
+        </b>
+        <small className="ilha-tab">{uso ? `de ${formatIntPt(uso.mem_total_mb)} MB` : "Lendo…"}</small>
       </div>
     </section>
   );

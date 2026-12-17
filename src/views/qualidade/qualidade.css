@@ -1,10 +1,41 @@
-/* Mapa de qualidade: cabeçalho da área e o visualizador ocupando o resto. */
-.qm-page { height: 100%; min-height: 0; display: flex; flex-direction: column; }
-.qm-acoes { display: inline-flex; gap: 6px; }
-.qm-faixa { margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text-2); font-size: var(--fs-2); overflow-wrap: anywhere; }
-.qm-faixa.err { border-color: color-mix(in srgb, var(--err) 40%, var(--border)); color: var(--err); }
+/*
+ * Mapa de qualidade em tela cheia: o visualizador do mockup ocupa toda a área
+ * (sem cabeçalho nem margem) e os controles do Argus flutuam sobre ele.
+ */
+.qm-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.qm-palco { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
 /* O visualizador tem fundo preto próprio (referência do pedido); a moldura segue o tema. */
-.qm-frame { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid var(--border); background: var(--bg); }
+.qm-frame { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border: 0; background: var(--bg); }
+
+/* Barra de controles sobre o mapa, acima da fileira de pastas do visualizador. */
+.qm-barra {
+  position: absolute; left: 24px; bottom: 64px; z-index: 5;
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  max-width: calc(100% - 400px); padding: 5px 6px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+.qm-info {
+  min-width: 0; max-width: 240px; padding: 0 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-2); font-size: var(--fs-1);
+}
+.qm-inicio-acoes { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+.qm-faixa {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6;
+  margin: 0; max-width: calc(100% - 40px); padding: 7px 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
+  background: var(--surface); color: var(--text-2); font-size: var(--fs-2);
+  overflow-wrap: anywhere; box-shadow: 0 8px 24px var(--shadow);
+}
+.qm-faixa.err { border-color: color-mix(in srgb, var(--err) 40%, var(--border)); color: var(--err); }
+@media (max-width: 760px) {
+  .qm-barra { left: 12px; right: 12px; bottom: 58px; max-width: none; }
+  .qm-info { max-width: 160px; }
+}
 .qm-pasta {
   height: 26px;
   max-width: 240px;
@@ -16,3 +47,22 @@
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
 }
+
+/* Painel da arquitetura de pastas: flutua à esquerda, acima da barra de controles. */
+.qm-arq {
+  position: absolute; left: 24px; top: 60px; bottom: 116px; z-index: 6;
+  width: min(420px, calc(100% - 48px)); overflow: auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px var(--shadow); font-size: var(--fs-2);
+}
+.qm-arq header { display: flex; align-items: center; gap: 8px; }
+.qm-arq header span { flex: 1; color: var(--text-2); font-size: var(--fs-1); }
+.qm-arq h4 { margin: 0 0 4px; color: var(--text-2); font-size: var(--fs-1); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.qm-arq ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.qm-arq li { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px; border-left: 2px solid var(--warn); }
+.qm-arq li.falta { border-left-color: var(--err); }
+.qm-arq code { color: var(--text-2); font-family: var(--font-mono-family); font-size: var(--fs-1); overflow-wrap: anywhere; }
+.qm-arq-ok { margin: 0; color: var(--text-2); }
+.qm-barra .ui-btn.on { border-color: var(--accent); color: var(--accent); }

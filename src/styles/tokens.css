@@ -351,6 +351,10 @@
   --ilha-neb-fundo: var(--bg);
   --ilha-neb-escuro: #000000;
   --ilha-estrela: #ffffff;
+  /* Opacidade das três nuvens da Nebulosa (intensidade média). */
+  --ilha-neb-a1: 34%;
+  --ilha-neb-a2: 30%;
+  --ilha-neb-a3: 22%;
 }
 [data-theme="bento"] { --ilha-neb-2: #d0609a; }
 [data-theme="ciano"] { --ilha-neb-2: #3f6fd1; }
