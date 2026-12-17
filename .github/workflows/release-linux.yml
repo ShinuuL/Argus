@@ -74,24 +74,9 @@ jobs:
 
       - run: npm run typecheck
 
-      # Testes de processo/host correm juntos por padrão; numa máquina carregada
-      # a disputa de CPU já gave falsos negativos (e travou esta etapa). Um por
-      # vez custa mais tempo, mas o resultado é determinístico. O `--nocapture`
-      # deixa o log do teste que falhar no registro da action.
-      - name: Testar o workspace
-        timeout-minutes: 30
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test --workspace -- --test-threads=1 --nocapture 2>&1 | tee cargo-test-linux.log
-
-      - name: Salvar log dos testes quando falhar
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: argus-testes-linux
-          path: cargo-test-linux.log
-          if-no-files-found: ignore
+      # Os testes rodam no `ci.yml` (job linux), a cada push. Aqui o papel do
+      # fluxo é compilar e empacotar: um teste travado não pode deixar a
+      # release sem AppImage e sem .deb (pendência 7.18).
 
       - name: Compilar os pacotes
         run: npm run app:instalador -- --bundles deb,appimage --no-sign

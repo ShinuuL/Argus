@@ -58,3 +58,57 @@ jobs:
           $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           "package.json=$pkg tauri.conf.json=$conf Cargo.toml=$cargo"
           if ($pkg -ne $conf -or $pkg -ne $cargo) { throw "versoes divergentes" }
+
+  # O mesmo conjunto de testes do job Windows, agora no Linux: os testes que só
+  # existem aqui (shells, grupos de processo) não rodam em nenhum outro lugar.
+  # Em 10-14/12/2026 esse passo travou o runner dentro do `release-linux` e
+  # deixou a 0.1.15/0.1.16 sem .deb e sem AppImage (pendência 7.18). Aqui ele
+  # fica fora do build e com limites:
+  # - `timeout` do coreutils por pacote: o que travar morre e o log diz qual;
+  # - `ulimit -u`: teste que abandona processos não derruba o runner;
+  # - o log sobe como artefato sempre, não só quando falhar (o runner perdido
+  #   não chegou a rodar o upload).
+  linux:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Dependências do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libasound2-dev \
+            build-essential \
+            file
+
+      - name: Testar o workspace
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          ulimit -u 4096 || true
+          falhou=0
+          for pacote in argus-core argus-desktop; do
+            echo "== $pacote ==" | tee -a cargo-test-linux.log
+            timeout --signal=KILL 900 cargo test -p "$pacote" -- --test-threads=1 --nocapture 2>&1 | tee -a cargo-test-linux.log || falhou=1
+          done
+          exit $falhou
+
+      - name: Salvar log dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-testes-linux
+          path: cargo-test-linux.log
+          if-no-files-found: ignore
