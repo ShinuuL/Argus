@@ -31,6 +31,7 @@
  * intensidade escolhida em Temas (montar.tsx).
  */
 .ilha--nebulosa {
+  --ilha-fundo: var(--ilha-neb-fundo);
   --ilha-mod: color-mix(in srgb, var(--ilha-neb-fundo) 72%, transparent);
   --ilha-borda: color-mix(in srgb, var(--accent-text) 28%, transparent);
   --ilha-estrelas:

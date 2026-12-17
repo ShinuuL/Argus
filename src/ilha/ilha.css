@@ -64,7 +64,7 @@ body {
   width: 100%;
   height: 100%;
   border-radius: var(--ilha-raio);
-  background: var(--ilha-fundo);
+  background: var(--ilha-fundo, var(--bg));
   border: 1px solid var(--ilha-borda);
   color: var(--ilha-txt);
   overflow: hidden;

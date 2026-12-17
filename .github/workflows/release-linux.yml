@@ -96,6 +96,18 @@ jobs:
       - name: Compilar os pacotes
         run: npm run app:instalador -- --bundles deb,appimage --no-sign
 
+      # Pacote portátil para Arch (e qualquer distro sem .deb): o conteúdo do
+      # .deb (binário, .desktop e ícone) compactado em .tar.gz — extrair com
+      # `tar -xzf` e copiar a árvore `usr/` para a raiz, ou rodar direto de
+      # `usr/bin/argus-desktop`. Vai junto na release e no artefato do fluxo.
+      - name: Montar o tar.gz do Linux
+        run: |
+          VERSAO="$(node -p "require('./package.json').version")"
+          rm -rf tar-staging && mkdir -p tar-staging
+          dpkg-deb -x target/release/bundle/deb/*.deb tar-staging
+          tar -czf "target/release/bundle/Argus_${VERSAO}_linux-x64.tar.gz" -C tar-staging usr
+          ls -lh target/release/bundle/*.tar.gz
+
       - name: Qual tag receber os pacotes
         id: alvo
         run: |
@@ -115,7 +127,8 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             target/release/bundle/deb/*.deb \
-            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage \
+            target/release/bundle/*.tar.gz
 
       # Fica no fluxo também, para quem precisar do pacote sem passar pela
       # release (um teste antes de publicar, por exemplo).
@@ -125,3 +138,4 @@ jobs:
           path: |
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
+            target/release/bundle/*.tar.gz
