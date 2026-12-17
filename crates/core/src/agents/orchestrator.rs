@@ -5392,6 +5392,11 @@ mod tests {
         assert_eq!(r("/raiz/_Argus/Memoria.md"), None);
         assert_eq!(r("/raiz/proj/.env"), Some("credencial"));
         assert_eq!(r("/home/u/.ssh/config"), Some("credencial"));
+        // Fora do projeto: um caminho absoluto de verdade neste sistema
+        // ("/etc/fstab" não é absoluto no Windows, que exige unidade).
+        let fora = std::env::temp_dir().join("argus-fora-do-projeto").join("x.txt");
+        assert_eq!(r(&fora.to_string_lossy()), Some("fora do projeto"));
+        #[cfg(unix)]
         assert_eq!(r("/etc/fstab"), Some("fora do projeto"));
         assert_eq!(r("src/lib.rs"), None);
         assert!(leitura_que_importa("Edit", &serde_json::json!({ "file_path": "/etc/fstab" }), &proj, None).is_none());

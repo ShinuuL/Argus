@@ -4,3 +4,8 @@
 
 # Scripts de shell precisam de LF em qualquer sistema.
 *.sh text eol=lf
+
+# Recursos embutidos com include_str! entram no binário como o arquivo está no
+# disco: no checkout do Windows eles não podem virar CRLF (o teste do cabeçalho
+# da skill estilos-ui espera "\n", e a web app do celular é comparada byte a byte).
+crates/core/assets/** text eol=lf

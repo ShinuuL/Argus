@@ -801,7 +801,10 @@ mod tests {
         let out = apply_for(spec.clone(), Path::new("."), lv, PermissionMode::Auto, AccessMode::Bypass);
         assert_eq!(out.args, spec.args, "Bypass não recebe a política do Argus");
         let out = apply_for(spec.clone(), Path::new("."), lv, PermissionMode::Auto, AccessMode::Normal);
-        assert!(out.args.iter().any(|a| a == "--allowedTools"));
+        // No Windows, com muitos comandos permitidos, a lista vai para um arquivo
+        // de configuração (`--settings`) em vez da linha de comando. O que importa
+        // é a política do Argus chegar à CLI.
+        assert!(out.args.iter().any(|a| a == "--allowedTools" || a == "--settings"));
     }
 
     fn has(v: &[String], s: &str) -> bool {
@@ -1028,10 +1031,13 @@ mod tests {
         for x in ["Bash(sed:*)", "Bash(awk:*)", "Bash(curl:*)", "Bash(python:*)", "Bash(fd:*)"] {
             assert!(!allow.iter().any(|a| a == x), "{x} não pode entrar");
         }
-        // Web, instalação de dependências e consultas do Linux.
-        for x in ["WebSearch", "WebFetch", "Bash(npm install:*)", "Bash(cargo add:*)", "Bash(pip install:*)", "Bash(curl -I:*)"] {
+        // Web, instalação de dependências.
+        for x in ["WebSearch", "WebFetch", "Bash(npm install:*)", "Bash(cargo add:*)", "Bash(pip install:*)"] {
             assert!(allow.iter().any(|a| a == x), "faltou {x}");
         }
+        // `curl -I` é consulta do Linux (AUTO_READ_LINUX): no Windows não entra.
+        #[cfg(unix)]
+        assert!(allow.iter().any(|a| a == "Bash(curl -I:*)"), "faltou Bash(curl -I:*)");
         // Instalação do sistema (com sudo) e o que altera serviço continuam de fora.
         for x in ["Bash(sudo:*)", "Bash(pacman -S:*)", "Bash(apt install:*)", "Bash(systemctl start:*)", "Bash(systemctl:*)"] {
             assert!(!allow.iter().any(|a| a == x), "{x} não pode entrar");
