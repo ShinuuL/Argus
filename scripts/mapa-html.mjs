@@ -11,10 +11,14 @@ if (!entrada || !saida) {
   process.exit(1);
 }
 const modelo = readFileSync(new URL("../src/views/qualidade/visualizador.html", import.meta.url), "utf8");
+const modelos = readFileSync(new URL("../src/views/qualidade/modelos-kenney.js", import.meta.url), "utf8");
 const json = JSON.stringify(JSON.parse(readFileSync(entrada, "utf8"))).replace(/</g, "\\u003c");
-if (!modelo.includes("<!--ARGUS:DADOS-->")) {
-  console.error("visualizador sem o marcador <!--ARGUS:DADOS-->");
+if (!modelo.includes("<!--ARGUS:DADOS-->") || !modelo.includes("<!--ARGUS:MODELOS-->")) {
+  console.error("visualizador sem os marcadores ARGUS:MODELOS/ARGUS:DADOS");
   process.exit(1);
 }
-writeFileSync(saida, modelo.replace("<!--ARGUS:DADOS-->", () => `<script>window.MAPA = ${json};</script>`));
+const html = modelo
+  .replace("<!--ARGUS:MODELOS-->", () => `<script>${modelos}</script>`)
+  .replace("<!--ARGUS:DADOS-->", () => `<script>window.MAPA = ${json};</script>`);
+writeFileSync(saida, html);
 console.log(`mapa salvo em ${saida}`);

@@ -665,3 +665,17 @@ Tokens em `src/styles/tokens.css` (`[data-theme="vscode"]`), ajustes da conversa
 - [ ] Island em Linux: `ARGUS_ILHA_LOG=1 npm run app:dev` - verificar métricas aparecem e atualizam
 - [ ] Temas: confirmar que Nebulosa/Vidro/OLED funcionam com as cores corretas
 - [ ] Reverter mudanças experimentais (abas horizontais) se não forem do gosto do usuário
+
+## Mapa de qualidade com os modelos da Kenney (18/12/2026)
+
+Pedido do usuário: usar o City Kit (Industrial) da Kenney no mapa de qualidade, com liberdade no heatmap. Os modelos entram pelo `visualizador.html` (iframe), sem dependência nova.
+
+- [x] Gerador `scripts/kenney-cidade.mjs`: junta 14 modelos do kit (8 prédios, chaminés, tanque, caixa d'água, contêiner e placa solar) num pacote de 468 KB (`src/views/qualidade/modelos-kenney.js`), com posições em int16, UV em uint16, índices uint16 e uma só textura. Licença CC0 em `src/views/qualidade/kenney-LICENSE.txt`.
+- [x] Renderizador próprio em WebGL2 (`Cidade` no visualizador): modelos instanciados com luz, névoa, contorno de calor e sombra no chão; Canvas 2D de reserva desenha a mesma cidade em caixas coloridas. O WASM/WebGPU antigo saiu.
+- [x] Heatmap: escala contínua (tranquilo → atenção → olhar primeiro → crítico) em `corCalor`, aplicada no chão do lote, no brilho/altura do prédio, nos chips das pastas e na legenda; altura continua crescendo com a gravidade; pátio com água, tanques, contêineres, painéis e moinho.
+- [x] Clicar num prédio abre o arquivo e apaga o resto da cidade (contorno de calor preservado no selecionado); pasta voa para o distrito.
+- [x] Ilha estendida para 70×47 e modelo encaixado no lote inteiro (nos dois lados, girando 90° quando o lote é esticado no outro sentido): antes o menor lado mandava e sobrava lote vazio, o que obrigava a zoom máximo para ver o modelo. Câmera geral em `dist` 145.
+- [x] Injeção dos modelos em `htmlDoMapa` (`index.tsx`) e em `scripts/mapa-html.mjs`.
+- [x] Gates: `npm run typecheck`, `npm run build`, `cargo test --workspace`, `cargo check -p argus-desktop` e a caracterização do orquestrador sem diferença.
+- [ ] Conferir na janela do Argus (WebKitGTK no Linux e WebView2 no Windows): WebGL2 disponível, calor legível nos três temas, arrastar/girar/zoom, abrir arquivo, exportar HTML.
+- [ ] Conferir a reserva em Canvas 2D num ambiente sem WebGL2.

@@ -14,17 +14,20 @@ import { useActiveContext } from "@/shell/useActiveContext";
 import { Icon } from "@/shell/icons";
 import { Empty } from "@/ui/components";
 import visualizador from "./visualizador.html?raw";
+import modelos from "./modelos-kenney.js?raw";
 import "./qualidade.css";
 
 /** Último mapa de cada pasta enquanto o app está aberto (trocar de aba não perde). */
 const memoria = new Map<string, Varredura>();
 
-/** O HTML do visualizador com os dados embutidos. `<` vira `<` para o JSON não fechar o script. */
+/** O HTML do visualizador com os modelos e os dados embutidos. `<` vira `\u003c` no JSON para não fechar o script. */
 export function htmlDoMapa(mapa: QualidadeMapa): string {
   const json = JSON.stringify(mapa).replace(/</g, "\\u003c");
   // Função no lugar do texto: `$&`, `$'` e `$$` num nome de arquivo ou rotina
   // seriam lidos como padrões de substituição e corromperiam o script.
-  return visualizador.replace("<!--ARGUS:DADOS-->", () => `<script>window.MAPA = ${json};</script>`);
+  return visualizador
+    .replace("<!--ARGUS:MODELOS-->", () => `<script>${modelos}</script>`)
+    .replace("<!--ARGUS:DADOS-->", () => `<script>window.MAPA = ${json};</script>`);
 }
 
 function hora(ms: number): string {
