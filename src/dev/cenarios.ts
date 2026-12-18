@@ -16,7 +16,7 @@
  * o app continua vivo (janela, tema, ponte) mesmo com meia dúzia de comandos
  * fabricados.
  */
-import type { AuditFacets, AuditRecord, CommandSpec, MetricsReport, Project, ProjectChanged, ProjectStatus, RootInfo, Schedule, ServerInfo, Task } from "@/api";
+import type { AuditFacets, AuditRecord, CofreEstado, CofreRegistro, CofreResumo, CommandSpec, MetricsReport, Project, ProjectChanged, ProjectStatus, RootInfo, Schedule, ServerInfo, Task } from "@/api";
 import type { Connection, RepoInfo } from "@/views/connections/api";
 import type { Area } from "@/store";
 import type { ThemeId } from "@/store/theme";
@@ -544,6 +544,79 @@ const DISPOSITIVOS: Record<string, Resposta> = {
   devices_apks: { valor: [] },
 };
 
+/** Cofre trancado: a tela de senha-mestra, sem tocar no cofre real. */
+const COFRE_TRANCADO: Record<string, Resposta> = {
+  ...VAZIO,
+  cofre_status: {
+    valor: {
+      gaveta: "ferramenta",
+      existe: true,
+      aberto: false,
+      caminho: "C:/Users/eu/AppData/Roaming/argus-dev/cofre/ferramenta.kdbx",
+      expira_em_seg: null,
+      aberto_ha_seg: null,
+    } satisfies CofreEstado,
+  },
+  cofre_cache_disponivel: { valor: false },
+};
+
+/** Cofre aberto com dois registros: prova a lista e o botão de revelar. */
+const COFRE_ABERTO: Record<string, Resposta> = {
+  ...VAZIO,
+  cofre_status: {
+    valor: {
+      gaveta: "ferramenta",
+      existe: true,
+      aberto: true,
+      caminho: "C:/Users/eu/AppData/Roaming/argus-dev/cofre/ferramenta.kdbx",
+      expira_em_seg: 240,
+      aberto_ha_seg: 60,
+    } satisfies CofreEstado,
+  },
+  cofre_cache_disponivel: { valor: false },
+  cofre_listar: {
+    valor: [
+      {
+        id: "1",
+        nome: "OpenRouter",
+        servico: "openrouter",
+        tipo: "token",
+        projeto: "D:/Dev/Projetos/Argus",
+        usuario: null,
+        url: "https://openrouter.ai",
+        env: "OPENROUTER_API_KEY",
+        atualizado: "2026-12-18 10:00:00",
+      },
+      {
+        id: "2",
+        nome: "Figma",
+        servico: "figma",
+        tipo: "token",
+        projeto: null,
+        usuario: "eu",
+        url: "https://figma.com",
+        env: null,
+        atualizado: "2026-12-17 09:00:00",
+      },
+    ] satisfies CofreResumo[],
+  },
+  cofre_revelar: {
+    valor: {
+      id: "1",
+      nome: "OpenRouter",
+      servico: "openrouter",
+      tipo: "token",
+      projeto: "D:/Dev/Projetos/Argus",
+      usuario: null,
+      url: "https://openrouter.ai",
+      env: "OPENROUTER_API_KEY",
+      atualizado: "2026-12-18 10:00:00",
+      notas: null,
+      segredo: "sk-or-v1-falsa-da-galeria",
+    } satisfies CofreRegistro,
+  },
+};
+
 export const CENARIOS: Cenario[] = lista([
   // ---- vazio (o que os prints de 2026-11-21 já mostraram, agora reproduzível)
   { id: "conversas-vazio", rotulo: "Conversas · sem pasta raiz", area: "chat", respostas: VAZIO, esperar: ["Comece abrindo seus projetos", "Abrir pasta raiz"] },
@@ -560,6 +633,8 @@ export const CENARIOS: Cenario[] = lista([
   { id: "servidores-vazio", rotulo: "Servidores · vazio", area: "servers", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhum servidor em execução"] },
   { id: "agendadas-vazio", rotulo: "Agendadas · vazio", area: "tasks", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "Nenhuma rotina"] },
   { id: "auditoria-vazio", rotulo: "Auditoria · trilha vazia", area: "audit", respostas: VAZIO, esperar: ["@[data-ponte='vazio']", "A trilha está vazia"] },
+  { id: "cofre-trancado", rotulo: "Cofre · trancado", area: "cofre", respostas: COFRE_TRANCADO, esperar: ["Cofre trancado"] },
+  { id: "cofre-aberto", rotulo: "Cofre · aberto", area: "cofre", respostas: COFRE_ABERTO, esperar: ["OpenRouter", "Figma"] },
   { id: "metricas-vazio", rotulo: "Métricas · sem histórico", area: "metrics", respostas: { ...VAZIO, metrics_report: { valor: { ...RELATORIO, has_db: false, days: [], projects: [], providers: [], models: [], total: linha("total", 0) } } }, esperar: ["Histórico desligado", "Nenhum uso registrado no período"] },
 
   // ---- carregando (a área já prova que a tela montou; o texto muda de tela para tela)

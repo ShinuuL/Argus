@@ -606,6 +606,14 @@ pub trait AgentProvider: Send + Sync {
     fn turn_tracker(&self) -> Box<dyn TurnTracker> {
         Box::new(NoTracker)
     }
+    /// O `Result` final do agente encerra o turno, mesmo que o processo da CLI
+    /// ainda não tenha saído. Vale para provedor de turno único, cuja saída é o
+    /// único sinal de fim: se um filho herda a saída e segura o processo, o
+    /// turno ficaria "trabalhando" para sempre. `false` (padrão) = o fim é a
+    /// saída do processo, como sempre.
+    fn turn_ends_on_result(&self) -> bool {
+        false
+    }
 }
 
 /// Como o processo do turno terminou, para o [`TurnTracker`].

@@ -56,15 +56,61 @@ export function Tabs({ children, className, label }: { children: ReactNode; clas
       e.preventDefault();
       el.scrollLeft += e.deltaY;
     };
+    // Segurar e arrastar a faixa também move: a barra de rolagem fica escondida.
+    // Só mouse/caneta; no toque o navegador já rola sozinho.
+    let arrasto: { x: number; esquerda: number; id: number; moveu: boolean } | null = null;
+    let suprimir = false;
+    const apertar = (e: PointerEvent) => {
+      if (e.button !== 0 || e.pointerType === "touch" || el.scrollWidth <= el.clientWidth) return;
+      arrasto = { x: e.clientX, esquerda: el.scrollLeft, id: e.pointerId, moveu: false };
+      el.setPointerCapture(e.pointerId);
+    };
+    const mover = (e: PointerEvent) => {
+      if (!arrasto || e.pointerId !== arrasto.id) return;
+      const dx = e.clientX - arrasto.x;
+      if (!arrasto.moveu && Math.abs(dx) < 4) return;
+      arrasto.moveu = true;
+      el.setAttribute("data-arrastando", "");
+      el.scrollLeft = arrasto.esquerda - dx;
+      e.preventDefault();
+    };
+    const soltar = (e: PointerEvent) => {
+      if (!arrasto || e.pointerId !== arrasto.id) return;
+      const moveu = arrasto.moveu;
+      arrasto = null;
+      el.removeAttribute("data-arrastando");
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+      // O clique que vem depois de um arrasto não pode trocar de aba.
+      if (moveu) {
+        suprimir = true;
+        setTimeout(() => { suprimir = false; }, 0);
+      }
+    };
+    const barrar = (e: MouseEvent) => {
+      if (!suprimir) return;
+      suprimir = false;
+      e.stopPropagation();
+      e.preventDefault();
+    };
     marcar();
     el.addEventListener("scroll", marcar, { passive: true });
     el.addEventListener("wheel", roda, { passive: false });
+    el.addEventListener("pointerdown", apertar);
+    el.addEventListener("pointermove", mover);
+    el.addEventListener("pointerup", soltar);
+    el.addEventListener("pointercancel", soltar);
+    el.addEventListener("click", barrar, true);
     const obs = new ResizeObserver(marcar);
     obs.observe(el);
     for (const filho of Array.from(el.children)) obs.observe(filho);
     return () => {
       el.removeEventListener("scroll", marcar);
       el.removeEventListener("wheel", roda);
+      el.removeEventListener("pointerdown", apertar);
+      el.removeEventListener("pointermove", mover);
+      el.removeEventListener("pointerup", soltar);
+      el.removeEventListener("pointercancel", soltar);
+      el.removeEventListener("click", barrar, true);
       obs.disconnect();
     };
   }, []);

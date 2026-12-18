@@ -66,19 +66,114 @@ pub fn note(root: &Path, project: &Path) -> Option<String> {
     let prefs = prefs_path(root);
     let index = index_path(root);
     let notes = notes_dir(root);
-    let mut s = format!(
-        "Antes de começar, leia as preferências do usuário em {} e o índice da memória em {}; essas preferências valem para todos os projetos. \
-         Quando aprender algo durável (uma preferência do usuário ou uma decisão de projeto), grave ou atualize uma nota em {} (um fato por nota, \
-         com frontmatter tipo, projetos e atualizado no formato AAAA-MM-DD, e links [[nota]] para notas relacionadas) e mantenha a linha dela no índice. \
+    let mut s = String::new();
+    if let Ok(Some(p)) = read_prefs(root) {
+        let p = uma_linha(&sem_frontmatter(&p));
+        if !p.is_empty() {
+            s.push_str(&format!(
+                "Preferências do usuário (em {}, valem para todos os projetos): {}. ",
+                prefs.display(),
+                corta(&p, MAX_PREFS)
+            ));
+        }
+    }
+    let linhas = index_for(root, project);
+    if !linhas.is_empty() {
+        let nome = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        s.push_str(&format!(
+            "Índice da memória para {} e notas gerais ({} notas, em {}): {}. Abra só a nota que o pedido exigir. ",
+            if nome.is_empty() { "este projeto".to_string() } else { nome },
+            linhas.len(),
+            notes.display(),
+            corta(&linhas.join(" "), MAX_INDICE)
+        ));
+    } else {
+        s.push_str(&format!("O índice da memória fica em {}. ", index.display()));
+    }
+    s.push_str(&format!(
+        "Ao aprender algo durável (uma preferência do usuário ou uma decisão de projeto), grave ou atualize uma nota em {} (um fato por nota, \
+         com frontmatter tipo, projetos e atualizado no formato AAAA-MM-DD, e links [[nota]] para notas relacionadas) e mantenha a linha dela no índice {}. \
          Não grave segredos nem credenciais na memória.",
-        prefs.display(),
-        index.display(),
-        notes.display()
-    );
+        notes.display(),
+        index.display()
+    ));
     if let Some(p) = project_note(root, project) {
         s.push_str(&format!(" A nota deste projeto fica em {}.", p.display()));
     }
     Some(s)
+}
+
+/// Teto do que entra no aviso (vai como argumento da CLI; o resto fica no arquivo).
+const MAX_PREFS: usize = 6_000;
+const MAX_INDICE: usize = 12_000;
+const MAX_NOTAS: usize = 80;
+
+/// Texto numa linha só, sem aspas: o aviso vai como argumento de linha de comando.
+fn uma_linha(texto: &str) -> String {
+    texto.replace('"', "'").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn corta(texto: &str, max: usize) -> String {
+    if texto.chars().count() <= max {
+        return texto.to_string();
+    }
+    let mut s: String = texto.chars().take(max.saturating_sub(3)).collect();
+    s.push_str("...");
+    s
+}
+
+/// O corpo do arquivo, sem o frontmatter `---` ... `---` (o aviso traz o texto).
+fn sem_frontmatter(texto: &str) -> String {
+    let texto = texto.strip_prefix('\u{feff}').unwrap_or(texto);
+    if let Some(resto) = texto.strip_prefix("---") {
+        if let Some(fim) = resto.find("\n---") {
+            return resto[fim + 4..].trim_start_matches(['-', '\r', '\n']).to_string();
+        }
+    }
+    texto.to_string()
+}
+
+/// `- [[nome]]: resumo` → (nome, resumo).
+fn entrada_do_indice(linha: &str) -> Option<(&str, &str)> {
+    let resto = linha.trim().strip_prefix("- [[")?;
+    let fim = resto.find("]]")?;
+    Some((&resto[..fim], resto[fim + 2..].trim_start_matches(':').trim()))
+}
+
+fn descrever(n: &MemoryNote, resumo: &str) -> String {
+    let tipo = n.tipo.as_deref().unwrap_or("sem tipo");
+    let data = n.atualizado.as_deref().unwrap_or("sem data");
+    let resumo = match uma_linha(resumo) {
+        v if v.is_empty() => uma_linha(&n.summary),
+        v => v,
+    };
+    format!("- [[{}]] ({tipo}, {data}) - {}", n.name, corta(&resumo, 160))
+}
+
+/// Linhas do índice que interessam ao projeto: as notas do projeto e as gerais
+/// (sem `projetos:`), na ordem do índice, com tipo, data e resumo. Nota que
+/// existe mas está fora do índice entra no fim, marcada.
+pub fn index_for(root: &Path, project: &Path) -> Vec<String> {
+    let Ok(notas) = list_notes(root) else { return vec![] };
+    let projeto = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let do_projeto = |n: &MemoryNote| n.projetos.is_empty() || n.projetos.iter().any(|p| p.eq_ignore_ascii_case(&projeto));
+    let mut vistos = Vec::new();
+    let mut linhas = Vec::new();
+    let indice = std::fs::read_to_string(index_path(root)).unwrap_or_default();
+    for linha in indice.lines() {
+        let Some((nome, resumo)) = entrada_do_indice(linha) else { continue };
+        let Some(n) = notas.iter().find(|n| n.name == nome) else { continue };
+        if !do_projeto(n) || vistos.iter().any(|v| v == nome) {
+            continue;
+        }
+        vistos.push(nome.to_string());
+        linhas.push(descrever(n, resumo));
+    }
+    for n in notas.iter().filter(|n| do_projeto(n) && !vistos.iter().any(|v| v == &n.name)) {
+        linhas.push(format!("{} (fora do índice)", descrever(n, &n.summary)));
+    }
+    linhas.truncate(MAX_NOTAS);
+    linhas
 }
 
 /// `<raiz>/<Projeto>.md`, se existir.
@@ -136,6 +231,8 @@ pub struct MemoryNote {
 
 /// Frontmatter mínimo: `chave: valor`, listas `[a, b]` ou `- item` nas linhas seguintes.
 fn parse_note(name: String, path: PathBuf, text: &str) -> MemoryNote {
+    // Arquivo gravado por editor que põe BOM (Windows) continua com frontmatter.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut n = MemoryNote { name, path, tipo: None, projetos: vec![], atualizado: None, summary: String::new() };
     let mut body = text;
     if let Some(rest) = text.strip_prefix("---").and_then(|r| r.strip_prefix('\n').or_else(|| r.strip_prefix("\r\n"))) {
@@ -241,16 +338,43 @@ mod tests {
         assert!(!a.contains('\n') && !a.contains('"'), "vai como argumento: {a}");
         assert!(!a.contains("Loja.md"));
 
-        // O conteúdo das preferências não entra: mudar o arquivo não muda o aviso.
+        // O conteúdo das preferências entra: é o que garante que a CLI leia.
         write_prefs(root, "# Preferências\n\nResponda curto.\n").unwrap();
-        assert_eq!(note(root, &proj).unwrap(), a);
-        assert!(!a.contains("Responda curto"));
+        let b = note(root, &proj).unwrap();
+        assert!(b.contains("Responda curto."), "{b}");
+        assert!(!b.contains('\n') && !b.contains('"'), "vai como argumento: {b}");
 
         // A nota do projeto entra quando existe.
         std::fs::write(root.join("Loja.md"), "# Loja\n").unwrap();
-        let b = note(root, &proj).unwrap();
-        assert!(b.starts_with(&a) && b.contains(&root.join("Loja.md").display().to_string()), "{b}");
-        assert_eq!(note(root, &proj).unwrap(), b);
+        let c = note(root, &proj).unwrap();
+        assert!(c.starts_with(&b) && c.contains(&root.join("Loja.md").display().to_string()), "{c}");
+        assert_eq!(note(root, &proj).unwrap(), c);
+    }
+
+    #[test]
+    fn aviso_leva_so_o_indice_do_projeto_e_as_notas_gerais() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        ensure(root).unwrap();
+        let nota = |nome: &str, projetos: &str| {
+            std::fs::write(
+                notes_dir(root).join(format!("{nome}.md")),
+                format!("---\ntipo: projeto\nprojetos: {projetos}\natualizado: 2026-12-01\n---\n# {nome}\n"),
+            )
+            .unwrap();
+        };
+        nota("loja", "[Loja]");
+        nota("geral", "[]");
+        nota("outra", "[Outra]");
+        nota("fora-do-indice", "[Loja]");
+        std::fs::write(index_path(root), "# Memória\n\n- [[loja]]: a loja\n- [[geral]]: vale para todos\n- [[outra]]: outro projeto\n- [[sumiu]]: sem nota\n").unwrap();
+        let proj = root.join("Loja");
+        std::fs::create_dir(&proj).unwrap();
+        let n = note(root, &proj).unwrap();
+        assert!(n.contains("[[loja]]") && n.contains("[[geral]]"), "{n}");
+        assert!(!n.contains("[[outra]]") && !n.contains("[[sumiu]]"), "{n}");
+        assert!(n.contains("[[fora-do-indice]]") && n.contains("fora do índice"), "{n}");
+        assert_eq!(index_for(root, &proj).len(), 3);
     }
 
     #[test]
@@ -294,6 +418,22 @@ mod tests {
         assert_eq!(v[1].summary, "Testes no core");
         assert_eq!((v[0].tipo.as_deref(), v[0].projetos.clone(), v[0].summary.as_str()), (Some("preferencia"), vec!["Loja".to_string()], "Respostas curtas."));
         assert_eq!((v[2].tipo.clone(), v[2].summary.as_str()), (None, "Sem frontmatter."));
+    }
+
+    #[test]
+    fn frontmatter_after_bom_still_parses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        ensure(root).unwrap();
+        // Editor do Windows grava o BOM antes do `---`: o frontmatter continua valendo.
+        std::fs::write(
+            notes_dir(root).join("com-bom.md"),
+            "\u{feff}---\ntipo: fato\nprojetos: [Argus]\natualizado: 2026-12-18\n---\n# Título com BOM\n",
+        )
+        .unwrap();
+        let v = list_notes(root).unwrap();
+        assert_eq!((v[0].tipo.as_deref(), v[0].projetos.clone(), v[0].atualizado.as_deref()), (Some("fato"), vec!["Argus".to_string()], Some("2026-12-18")));
+        assert_eq!(v[0].summary, "Título com BOM");
     }
 
     #[test]

@@ -110,6 +110,17 @@ fn main() {
                 .await;
             });
             app.manage(ctx);
+            // Cofres: trancam sozinhos (ferramenta em 5 min, pessoal em 2). A
+            // tela percebe pelo status que consulta de tempos em tempos.
+            let cofre = app.state::<state::AppCtx>().cofre.clone();
+            let pessoal = app.state::<state::AppCtx>().cofre_pessoal.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    cofre.trancar_se_ocioso(cofre.ociosidade());
+                    pessoal.trancar_se_ocioso(pessoal.ociosidade());
+                }
+            });
             // Publicação do Tailscale que uma execução anterior deixou ligada (crash).
             std::thread::spawn(argus_core::tailscale::cleanup_stale);
             // Skill `estilos-ui` (catálogo de estilos e mockups na Prévia) nas
@@ -130,6 +141,18 @@ fn main() {
                         Ok(argus_core::caracterizacao::Instalacao::EmDia) => {}
                         Ok(estado) => eprintln!("skill caracterizar em {}: {estado:?}", dir.display()),
                         Err(e) => eprintln!("skill caracterizar em {}: {e}", dir.display()),
+                    }
+                }
+            });
+            // Scripts de desenvolvimento (trilha, pendências, logs, mapa,
+            // memória...) em `<dados>/scripts`, para a instalação não depender
+            // do repositório. Só regrava o que mudou.
+            std::thread::spawn(|| {
+                if let Some((dir, r)) = argus_core::scripts_dev::instalar() {
+                    match r {
+                        Ok(argus_core::scripts_dev::Instalacao::EmDia) => {}
+                        Ok(estado) => eprintln!("scripts em {}: {estado:?}", dir.display()),
+                        Err(e) => eprintln!("scripts em {}: {e}", dir.display()),
                     }
                 }
             });
@@ -352,6 +375,18 @@ fn main() {
             // dependências
             connections::connections_status,
             connections::connections_repo,
+            // cofre de credenciais (só a janela alcança)
+            cofre::cofre_status,
+            cofre::cofre_criar,
+            cofre::cofre_destrancar,
+            cofre::cofre_cache_disponivel,
+            cofre::cofre_destrancar_lembrado,
+            cofre::cofre_trancar,
+            cofre::cofre_listar,
+            cofre::cofre_revelar,
+            cofre::cofre_salvar,
+            cofre::cofre_excluir,
+            cofre::cofre_exportar,
             deps::deps_analyze,
             deps::deps_detect_missing_command,
             deps::deps_install_plan,

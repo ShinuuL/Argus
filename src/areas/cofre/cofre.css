@@ -1,0 +1,33 @@
+/* Área Cofre: trava, lista, detalhe e formulário. Cores só por token. */
+.cofre { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
+.cofre-faixa { margin: 0 16px 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--text-2); font-size: var(--fs-2); display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.cofre-faixa.err { border-color: var(--err); color: var(--err); }
+.cofre-faixa.ok { border-color: var(--ok); color: var(--ok); }
+.cofre-faixa-x { margin-left: auto; border: 0; background: transparent; padding: 2px; color: inherit; }
+.cofre-trancado { margin: auto; width: min(420px, 90%); display: flex; flex-direction: column; gap: 10px; padding: 24px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.cofre-trancado > svg { color: var(--text-2); }
+.cofre-trancado h2 { margin: 0; font-size: var(--fs-4); }
+.cofre-trancado p { margin: 0; }
+.cofre-check { display: flex; gap: 6px; align-items: center; font-size: var(--fs-2); color: var(--text-2); }
+.cofre-caminho { font-family: var(--font-mono-family); overflow-wrap: anywhere; }
+.cofre-corpo { flex: 1; min-height: 0; display: flex; }
+.cofre-lado { width: 300px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+.cofre-lado-topo { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.cofre-busca { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; color: var(--text-2); }
+.cofre-busca input { flex: 1; min-width: 0; }
+.cofre-lista { flex: 1; min-height: 0; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.cofre-item { display: flex; flex-direction: column; gap: 2px; text-align: left; border: 1px solid transparent; background: transparent; border-radius: var(--radius-md); padding: 7px 10px; }
+.cofre-item:hover { background: var(--surface); }
+.cofre-item.sel { background: var(--surface); border-color: var(--border-strong); }
+.cofre-item-nome { font-size: var(--fs-2); color: var(--text); }
+.cofre-item-meta { font-size: var(--fs-1); }
+.cofre-detalhe { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 16px; }
+.cofre-form, .cofre-registro { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
+.cofre-form h2, .cofre-registro h2 { margin: 0; font-size: var(--fs-4); }
+.cofre-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-1); color: var(--text-2); }
+.cofre-duas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cofre-mono { font-family: var(--font-mono-family); }
+.cofre-segredo { padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg); font-size: var(--fs-3); overflow-wrap: anywhere; user-select: all; }
+.cofre-ficha { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: var(--fs-2); }
+.cofre-ficha dt { color: var(--text-2); }
+.cofre-ficha dd { margin: 0; overflow-wrap: anywhere; }

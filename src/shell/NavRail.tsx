@@ -18,6 +18,7 @@ import {
   Smartphone,
   SquareTerminal,
   Trash2,
+  KeyRound,
 } from "lucide-react";
 import { useLayout, type Area } from "@/store";
 
@@ -35,6 +36,8 @@ export const TOP: { id: Area; label: string; icon: LucideIcon }[] = [
   { id: "background", label: "Segundo plano", icon: Layers },
   // Rolo de registro: a trilha é cronológica e se lê de cima para baixo.
   { id: "audit", label: "Auditoria", icon: ScrollText },
+  // Chave: credenciais num lugar só, trancadas.
+  { id: "cofre", label: "Cofre", icon: KeyRound },
   // Mira: a varredura aponta onde olhar primeiro (mesmo ícone da aba antiga).
   { id: "qualidade", label: "Mapa de qualidade", icon: Crosshair },
   // Lixeira: apaga build, caches e logs do projeto.

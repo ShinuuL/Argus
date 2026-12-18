@@ -119,6 +119,13 @@ impl AgentProvider for OpencodeProvider {
     fn turn_tracker(&self) -> Box<dyn TurnTracker> {
         Box::new(MissingResult::default())
     }
+
+    /// `opencode run` é um turno só: o `step_finish` final (ou o erro) é o fim.
+    /// Sem isso, uma CLI presa depois do resultado deixava a conversa
+    /// "trabalhando" até o processo sair.
+    fn turn_ends_on_result(&self) -> bool {
+        true
+    }
 }
 
 /// O opencode 2.0.22 não imprime o `step_finish` do último passo em
@@ -314,6 +321,42 @@ pub fn parse_json_event(line: &str, model: Option<&str>) -> Vec<AgentEvent> {
             }
             evs
         }
+        // Nova tentativa automática (rede, limite do servidor): sem isso a
+        // conversa parecia travada, sem saída nova durante a espera.
+        Some("retry") => {
+            let n = v.get("attempt").and_then(Value::as_u64).unwrap_or(0);
+            let espera = match (v.get("timestamp").and_then(Value::as_u64), v.get("nextRetryAt").and_then(Value::as_u64)) {
+                (Some(agora), Some(quando)) if quando > agora => Some((quando - agora) / 1000),
+                _ => None,
+            };
+            let motivo = v.pointer("/error/message").and_then(Value::as_str).unwrap_or_default();
+            let mut texto = format!("O OpenCode vai tentar de novo (tentativa {n})");
+            if let Some(s) = espera.filter(|s| *s > 0) {
+                texto.push_str(&format!(" em {s} s"));
+            }
+            if !motivo.is_empty() {
+                texto.push_str(&format!(": {}", truncate_chars(motivo, 200)));
+            }
+            vec![AgentEvent::Notice { level: "warn".into(), text: texto }]
+        }
+        // A CLI está esperando trabalho em segundo plano (subagente, shell)
+        // antes de continuar o turno. A contagem alimenta o painel; o aviso
+        // explica por que a conversa segue "trabalhando" sem saída nova.
+        Some("background_wait") => {
+            let jobs = v.get("jobs").and_then(Value::as_array);
+            let n = jobs.map_or(0, Vec::len);
+            if n == 0 {
+                return vec![AgentEvent::BackgroundTasks { live: 0 }];
+            }
+            let titulos: Vec<&str> =
+                jobs.map(|a| a.iter().filter_map(|j| j.get("title").and_then(Value::as_str)).collect()).unwrap_or_default();
+            let texto = if titulos.is_empty() {
+                format!("O OpenCode está aguardando {n} trabalho(s) em segundo plano")
+            } else {
+                format!("O OpenCode está aguardando {n} trabalho(s) em segundo plano: {}", titulos.join(", "))
+            };
+            vec![AgentEvent::BackgroundTasks { live: n }, AgentEvent::Notice { level: "info".into(), text: texto }]
+        }
         Some("error") => {
             let e = v.get("error");
             if let Some(msg) = free_limit_message(&v) {
@@ -418,6 +461,26 @@ mod tests {
             [AgentEvent::Result { ok: false, summary, .. }] if summary.starts_with("Limite gratuito do OpenCode atingido")
         ));
         assert_eq!(parse_json_event("log solto", None), vec![AgentEvent::Raw("log solto".into())]);
+    }
+
+    /// O que a CLI faz entre um passo e outro (nova tentativa, espera de
+    /// trabalho em segundo plano) não pode ficar mudo na conversa.
+    #[test]
+    fn retry_and_background_wait_are_visible() {
+        let retry = r#"{"type":"retry","timestamp":1000,"attempt":2,"nextRetryAt":4000,"error":{"type":"provider.transport","message":"Can't reach opencode.ai."}}"#;
+        let evs = parse_json_event(retry, None);
+        assert!(
+            matches!(&evs[..], [AgentEvent::Notice { level, text }]
+                if level == "warn" && text.contains("tentativa 2") && text.contains("em 3 s") && text.contains("Can't reach")),
+            "{evs:?}"
+        );
+        let bg = r#"{"type":"background_wait","timestamp":5,"jobs":[{"id":"ses_1","kind":"subagent","title":"Corrigir"},{"id":"ses_2","kind":"shell","title":"Gates"}]}"#;
+        let evs = parse_json_event(bg, None);
+        assert!(
+            matches!(&evs[..], [AgentEvent::BackgroundTasks { live: 2 }, AgentEvent::Notice { level, text }]
+                if level == "info" && text.contains("2 trabalho") && text.contains("Corrigir, Gates")),
+            "{evs:?}"
+        );
     }
 
     // Linha real (opencode 2.0.22, `run --format json`, encurtada): o id da

@@ -1431,3 +1431,51 @@ export interface Caracterizacao {
   esperado?: string;
   atual?: string | null;
 }
+
+// ------------------------------------------------------------------ cofre
+
+export type CofreGaveta = "ferramenta" | "pessoal";
+export type CofreTipo = "token" | "usuario_senha" | "par_chave" | "outro";
+
+/** Estado do cofre (`argus_core::cofre::Estado`). */
+export interface CofreEstado {
+  gaveta: CofreGaveta;
+  existe: boolean;
+  aberto: boolean;
+  caminho: string | null;
+  expira_em_seg: number | null;
+  aberto_ha_seg: number | null;
+}
+
+/** Registro sem segredo, como a lista mostra. */
+export interface CofreResumo {
+  id: string;
+  nome: string;
+  servico: string;
+  tipo: CofreTipo;
+  projeto: string | null;
+  usuario: string | null;
+  url: string | null;
+  /** Variável de ambiente que a CLI espera (ex.: `OPENROUTER_API_KEY`). */
+  env: string | null;
+  atualizado: string | null;
+}
+
+/** Registro completo (só sai por `cofreRevelar`). */
+export interface CofreRegistro extends CofreResumo {
+  notas: string | null;
+  segredo: string;
+}
+
+/** Entrada para criar ou atualizar. */
+export interface CofreEntrada {
+  nome: string;
+  servico: string;
+  tipo: CofreTipo;
+  projeto: string | null;
+  usuario: string | null;
+  url: string | null;
+  env: string | null;
+  notas: string | null;
+  segredo: string;
+}

@@ -215,6 +215,8 @@ struct AppState {
     stopped: watch::Receiver<bool>,
     /// Avisos da IDE fora do orquestrador (ex.: build concluído), já em JSON.
     notices: broadcast::Sender<Value>,
+    /// Cofre de credenciais, quando a IDE o tem: a rota `/mcp` resolve por ele.
+    cofre: Arc<RwLock<Option<crate::cofre::Cofre>>>,
 }
 
 impl AppState {
@@ -735,16 +737,22 @@ async fn mcp(State(st): State<AppState>, body: String) -> Response {
         // -32700: JSON inválido. Sem `id`, porque não deu para ler qual era.
         return Json(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "JSON inválido" } })).into_response();
     };
-    let ctx = crate::mcp_server::McpCtx::new(known_projects(&st));
+    let cofre = st.cofre.read().unwrap().clone();
+    let ctx = crate::mcp_server::McpCtx::new(known_projects(&st), cofre);
     match &v {
         Value::Array(msgs) => {
-            let out: Vec<Value> = msgs.iter().filter_map(|m| crate::mcp_server::handle(m, &ctx)).collect();
+            let mut out: Vec<Value> = Vec::new();
+            for m in msgs {
+                if let Some(r) = crate::mcp_server::handle(m, &ctx).await {
+                    out.push(r);
+                }
+            }
             if out.is_empty() {
                 return StatusCode::ACCEPTED.into_response();
             }
             Json(Value::Array(out)).into_response()
         }
-        _ => match crate::mcp_server::handle(&v, &ctx) {
+        _ => match crate::mcp_server::handle(&v, &ctx).await {
             Some(r) => Json(r).into_response(),
             None => StatusCode::ACCEPTED.into_response(),
         },
@@ -978,6 +986,8 @@ pub struct RemoteServer {
     projects: Arc<RwLock<Vec<std::path::PathBuf>>>,
     /// Avisos repassados a todos os celulares conectados em `/api/stream`.
     notices: broadcast::Sender<Value>,
+    /// Cofre da IDE: a rota `/mcp` usa as credenciais no processo do Argus.
+    cofre: Arc<RwLock<Option<crate::cofre::Cofre>>>,
 }
 
 impl Default for RemoteServer {
@@ -988,7 +998,12 @@ impl Default for RemoteServer {
 
 impl RemoteServer {
     pub fn new() -> Self {
-        Self { token: Arc::new(RwLock::new(new_token())), running: Mutex::new(None), host: RwLock::new(None), aw: Arc::new(RwLock::new(None)), projects: Arc::new(RwLock::new(Vec::new())), notices: broadcast::channel(64).0 }
+        Self { token: Arc::new(RwLock::new(new_token())), running: Mutex::new(None), host: RwLock::new(None), aw: Arc::new(RwLock::new(None)), projects: Arc::new(RwLock::new(Vec::new())), notices: broadcast::channel(64).0, cofre: Arc::new(RwLock::new(None)) }
+    }
+
+    /// Liga o cofre de credenciais à rota `/mcp` (o segredo fica no Argus).
+    pub fn set_cofre(&self, cofre: crate::cofre::Cofre) {
+        *self.cofre.write().unwrap() = Some(cofre);
     }
 
     /// Informa os projetos da pasta raiz aberta na IDE (`/api/projects`).
@@ -1037,6 +1052,7 @@ impl RemoteServer {
             projects: self.projects.clone(),
             stopped: stopped_rx,
             notices: self.notices.clone(),
+            cofre: self.cofre.clone(),
         });
         let (tx, rx) = oneshot::channel::<()>();
         tokio::spawn(async move {
@@ -1721,6 +1737,7 @@ mod tests {
             projects: Arc::new(RwLock::new(vec![projeto])),
             stopped,
             notices: broadcast::channel(16).0,
+            cofre: Arc::new(RwLock::new(None)),
         };
         let listener = bind_nearest(8765, true).await.unwrap();
         let port = listener.local_addr().unwrap().port();

@@ -9,6 +9,28 @@ características, **quando usar**, **quando evitar**, setores comuns, **paleta**
 As descrições abaixo são resumos de uma linha para escolher. Antes de desenhar,
 leia a página do estilo escolhido: é dela que saem paleta, CSS e contraindicações.
 
+## Além do catálogo
+
+O catálogo escolhe o estilo; estas fontes completam o desenho e a conferência:
+
+- <https://styles.refero.design/>: 2.000+ sistemas de design de produtos reais,
+  legíveis por IA (cores, tipografia, espaço, componentes e um `DESIGN.md`
+  pronto). Use um exemplo do mesmo setor para calibrar tokens, não para copiar
+  marca ou layout.
+- <https://github.com/Leonxlnx/taste-skill> (`design-taste-frontend`): anti-slop,
+  direção de arte, imagem real, um sistema visual coerente e conferência no
+  navegador em vez de padrão genérico de página de IA.
+- <https://github.com/oil-oil/oil-ui> (`oil-ui`): ciclo completo de UI/UX, com
+  uma direção clara por padrão, comparação de direções distintas (cada par
+  compartilha no máximo um traço), revisão visual no navegador real, passe de
+  subtração e governança de `DESIGN.md`.
+- <https://github.com/finfin/awesome-frontend-skills>: lista de skills de
+  front-end (`impeccable`, `web-design-guidelines`, `better-interface`,
+  `ui-animation`...); use para achar a companheira certa depois da escolha.
+
+Nenhuma delas substitui a página do estilo escolhido: paleta e contraindicações
+vêm de lá.
+
 ## Modern SaaS
 | slug | estilo | em uma linha |
 |---|---|---|
@@ -115,3 +137,63 @@ leia a página do estilo escolhido: é dela que saem paleta, CSS e contraindica�
 | user-behavior-analytics | User Behavior Analytics | Funis, fluxos e mapas de clique. |
 | financial-dashboard | Financial Dashboard | Convenções contábeis e números financeiros. |
 | sales-intelligence-dashboard | Sales Intelligence Dashboard | Pipeline, metas e ranking de vendas. |
+
+## Fontes de elementos (3D, SVG, assets, animação, fundo e textura)
+
+Volte aqui a cada elemento novo, mesmo no meio de um mockup: escolha uma fonte
+pelo tipo e pelo projeto, confira a licença e registre fonte, link e licença no
+`DESIGN.md`. CC0 dispensa crédito; as demais exigem conferir o termo. Não baixe
+o pacote inteiro quando um item resolve.
+
+### 3D, HDRIs e texturas
+
+- **Poly Haven** (CC0): HDRIs, texturas e modelos 3D. Use para fundo 3D,
+  iluminação de cena, material e textura de mockup.
+  <https://polyhaven.com/gallery>
+- **Kenney City Kit (Industrial)** (CC0; 40 peças): kit 3D de cidade
+  industrial. Reservado para o mapa de qualidade do Argus.
+  <https://kenney.nl/assets/city-kit-industrial>
+
+### Ícones, ilustrações e SVG
+
+- **SVG Repo** (licença por coleção; confira a de cada uma): 1.700+ coleções de
+  vetores gratuitos, com filtro por estilo (monocor, multicolor, contorno,
+  preenchido, arredondado...). Use para ícone e ilustração pronta.
+  <https://www.svgrepo.com/collections/>
+- **Kenney Input Prompts** (CC0; 1.500 glifos 64x64): botões de Xbox,
+  PlayStation, Switch, Steam Deck, Quest, teclado, mouse e gestos de toque.
+  Serve ao WebController: o celular mostra o glifo do controle certo.
+  <https://kenney.nl/assets/input-prompts>
+- **Kenney Assets** (CC0): acervo 2D, 3D, UI, áudio, pixel e texturas. A maior
+  parte é de jogo; em UI, aproveite molduras, painéis, bordas fantasy e ícones
+  quando o estilo pedir. Percorra por categoria, não baixe tudo.
+  <https://kenney.nl/assets>
+
+### Animações e VFX
+
+- **PVFX Foundry** (CC0 1.0; 453 efeitos pixel-art, 23 famílias): spritesheets
+  com manifesto de tempo, em camadas lit e strict. Guardado para uma sessão
+  criativa de onde usar no Argus (provavelmente no pet). O download é "pague o
+  quanto quiser"; o pacote tem 50 MB, pegue só o efeito escolhido.
+  <https://nerijs.itch.io/pvfx-foundry>
+
+### Imagens
+
+- **Unsplash** (Unsplash License) e **Pexels** (Pexels License): fotos
+  gratuitas para landing page, hero, fundo e conteúdo. Baixe só a imagem
+  escolhida, confira o termo (as duas licenças têm restrições, por exemplo
+  revender a imagem sem alteração) e guarde o crédito quando pedido.
+  <https://unsplash.com/pt-br> · <https://www.pexels.com/pt-br/>
+
+### Diretórios e ferramentas
+
+- **recursos.design**: diretório em pt-BR de recursos gratuitos para design,
+  dividido em fontes, mockups, inspirações, imagens, cores, ícones,
+  ferramentas e cursos. É o mesmo espírito desta skill: um índice curado. Ele
+  já aponta o Refero; para sistemas de design reais, use a entrada lá em cima.
+  <https://recursos.design/>
+- **Awesome Design Tools** (MIT): lista grande de ferramentas e plugins de
+  design, com índice por assunto (animação, cor, ícones, mockup, 3D...). Use
+  quando o índice não cobrir a necessidade. É uma lista, não uma skill irmã:
+  não confunda com o awesome-frontend-skills.
+  <https://github.com/goabstract/Awesome-Design-Tools>

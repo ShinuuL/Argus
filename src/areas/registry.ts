@@ -16,6 +16,7 @@ import SettingsArea from "./settings";
 import AgentsArea from "./agents";
 import AuditArea from "./audit";
 import BackgroundArea from "./background";
+import CofreArea from "./cofre";
 import { QualidadePage } from "@/views/qualidade";
 import LixeiraArea from "./lixeira";
 
@@ -28,6 +29,7 @@ export const AREA_VIEWS: Partial<Record<Area, ComponentType>> = {
   tasks: TasksArea,
   background: BackgroundArea,
   audit: AuditArea,
+  cofre: CofreArea,
   qualidade: QualidadePage,
   lixeira: LixeiraArea,
   settings: SettingsArea,

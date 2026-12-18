@@ -280,6 +280,8 @@ impl Db {
     fn init(conn: Connection) -> rusqlite::Result<Self> {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
+             PRAGMA synchronous=NORMAL;
+             PRAGMA busy_timeout=5000;
              CREATE TABLE IF NOT EXISTS tasks(
                 id INTEGER PRIMARY KEY,
                 project TEXT NOT NULL,
@@ -1080,6 +1082,17 @@ fn task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WAL sozinho não basta: NORMAL evita um fsync por transação e o
+    /// busy_timeout faz a segunda conexão esperar em vez de dar "database is locked".
+    #[test]
+    fn pragmas_de_concorrencia_ligados() {
+        let db = Db::open_in_memory().unwrap();
+        let c = db.c();
+        let sincrono: i64 = c.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
+        let espera: i64 = c.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+        assert_eq!((sincrono, espera), (1, 5000));
+    }
 
     #[test]
     fn settings_by_prefix_filters_and_escapes() {

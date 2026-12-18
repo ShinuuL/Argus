@@ -114,6 +114,10 @@ mod tests {
         assert!(SKILL.starts_with("---\nname: estilos-ui\ndescription: "));
         assert!(SKILL.contains(MARCA));
         assert!(SKILL.contains(".argus/mockups/"));
+        // O índice de fontes de elementos acompanha o catálogo.
+        for fonte in ["polyhaven.com", "svgrepo.com", "kenney.nl", "pvfx-foundry", "unsplash.com", "pexels.com", "recursos.design", "Awesome-Design-Tools"] {
+            assert!(CATALOGO.contains(fonte), "fonte de elemento sumiu do catálogo: {fonte}");
+        }
         // 67 estilos: uma linha de tabela por slug (cabeçalho e régua não contam).
         let linhas = CATALOGO.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| slug")).count();
         assert_eq!(linhas, 67);

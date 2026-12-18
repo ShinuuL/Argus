@@ -333,27 +333,151 @@ chave, nem participar da cifra. Se em algum momento o desenho precisar que a
 Cloudflare conheça o segredo para alguma funcionalidade, a funcionalidade está
 errada.
 
-**A decidir antes da primeira linha:** o formato do cofre (inventar é o erro
-clássico — vale olhar o formato do KeePass, que é documentado e interoperável),
-o que acontece quando duas máquinas editam o mesmo registro, e se o
-preenchimento automático no navegador entra no escopo (entra? aí tem extensão,
-e extensão é outro projeto).
+**A decidir antes da primeira linha:** ~~o formato do cofre~~ (decidido em
+18/12/2026: KDBX 4), o que acontece quando duas máquinas editam o mesmo registro,
+e se o preenchimento automático no navegador entra no escopo (entra? aí tem
+extensão, e extensão é outro projeto).
 
 ### As três peças, e o que cada uma resolve
 
-**1. Cofre de senhas, com a Cloudflare.** Pedido do usuário. A decidir antes de
-escrever, porque muda tudo:
+**1. Cofre de senhas, com a Cloudflare.** Pedido do usuário. Decidido em
+18/12/2026 o desenho de base:
 
-- [ ] **Onde a chave-mestra mora.** O Windows já tem DPAPI e o Credential
-      Manager; a `keyring` (que o app nativo do Scale usa) resolve isso sem
-      serviço nenhum. Se a Cloudflare entra, entra como **sincronização entre
-      máquinas**, não como dona do segredo — o mínimo honesto é envelope
-      encryption: cifra local, a Cloudflare só guarda o pacote cifrado e nunca
-      vê a chave.
+- [x] **Primeira entrega: gaveta de ferramenta** (tokens de API e conexões de
+      CLI). A gaveta pessoal entra depois, com reautenticação própria e módulo
+      separado, sem nenhum caminho de comando exposto ao agente.
+- [x] **Formato: KDBX 4** pelo `keepass-rs` (feature `save_kdbx4`, que não é
+      padrão), e o SQLite do Argus só como índice não secreto quando fizer
+      falta. Spike em 18/12/2026 (`/tmp/opencode/cofre-spike`): grava e relê
+      KDBX 4.1 com Argon2, campo protegido e campo customizado; nenhum texto
+      claro no arquivo; ciclo completo em ~0,5 s. O KDBX usa Argon2d, não
+      Argon2id (a especificação define Argon2d; o `id` é extensão do crate).
+- [x] **Onde a chave-mestra mora: senha-mestra sempre; keyring do SO só como
+      cache de desbloqueio opcional**, com validade curta e apagado na abertura
+      do app, nunca como dono do cofre.
+- [x] **Sincronização: depois.** Local primeiro.
 - [ ] **Qual serviço da Cloudflare.** Workers KV e D1 não são cofre; **Secrets
       Store** e os *secrets* do Worker são. É uma escolha, não um detalhe.
-- [ ] **Quem pode pedir o quê.** Um cofre sem escopo por projeto é um token de
-      produção ao alcance de um agente consertando CSS.
+- [ ] **Quem pode pedir o quê.** Escopo por projeto é requisito; a regra exata
+      de quem alcança cada gaveta ainda precisa ser escrita.
+- [x] **Fase 1 (18/12/2026):** módulo `cofre` no core (KDBX 4, trancar por
+      inatividade, CRUD, auditoria), comandos Tauri, tela na barra de ícones e
+      cache opcional no keyring. Testes do core cobrem ciclo, persistência,
+      senha errada, arquivo adulterado, segredo ausente em texto claro e
+      `Debug` que não imprime o segredo.
+- [x] **Fase 2 (18/12/2026):** campo `argus.env` no registro (validado como
+      nome de variável) e botão "Terminal com <VAR>" no detalhe: abre um
+      terminal do usuário com a variável no ambiente. O processo do agente
+      nunca herda o cofre.
+- [x] **Fase 3 (18/12/2026):** ferramenta MCP `servico_requisitar` na rota
+      `/mcp`: o agente pede a ação, o Argus resolve a credencial do cofre no
+      próprio processo, junta o caminho à URL do registro (host fixo; http só
+      em endereço local) e devolve só a resposta, com o segredo removido dela.
+      Registro preso a projeto não é alcançável pelo MCP: sem identidade do
+      chamador não há escopo de verdade. Auditoria em `servico.requisitado` e
+      `cofre.registro.lido`.
+- [x] **Fase 4 (18/12/2026):** gaveta pessoal em arquivo próprio
+      (`cofre/pessoal.kdbx`), com senha própria, trancamento de 2 minutos e sem
+      cache no keyring. Ela não é entregue ao servidor MCP: a separação é a
+      instância do cofre, não uma flag num registro. A área Cofre alterna entre
+      as duas gavetas.
+- [ ] Ferramentas MCP por serviço (em vez da requisição genérica) e escopo por
+      projeto de verdade, quando o chamador tiver identidade.
+- [ ] Servidor de projeto recebendo credencial do cofre (decisão por projeto,
+      com o aviso de que o agente com shell pode ler o ambiente do servidor).
+- [ ] Código de recuperação na criação (hoje: esquecer a senha-mestra perde
+      tudo, e a tela avisa).
+- [ ] Importar KDBX/CSV e conferir o arquivo gravado no KeePassXC (não está
+      instalado nesta máquina).
+
+### Roteiro de validação (fases 1 a 4)
+
+Gates automáticos, já verdes em 18/12/2026: `npm run typecheck`,
+`cargo test --workspace` (579 do core + 25 do desktop), `cargo check -p argus-desktop`,
+`npm run build` e `npm run teste:celular`.
+
+Na janela (perfil `argus-dev`, nunca o cofre real):
+
+1. `ARGUS_PROFILE=dev npm run app:dev` (validação por agente: junto com
+   `ARGUS_PONTE=1`, para a ponte); abrir **Cofre** na barra de ícones.
+2. Criar o cofre com uma senha-mestra de teste (a confirmação precisa bater).
+3. Novo registro "OpenRouter", serviço `openrouter`, tipo token, **sem
+   projeto** (todos), URL `https://openrouter.ai/api`, variável
+   `ARGUS_COFRE_TESTE`, segredo de teste. A variável é exclusiva do teste de
+   propósito: `OPENROUTER_API_KEY` pode já existir no ambiente do Argus ou no
+   perfil do shell, e aí os passos de terminal e de agente não mediriam o
+   cofre. Sem projeto porque o MCP (fase 3) só alcança registro global; a URL
+   é a base da requisição.
+4. Clicar no registro (é isso que revela): o segredo aparece; Copiar: confere
+   na área de transferência; parar 60 s: some sozinho.
+5. Editar trocando o serviço (`openrouter` → `outro`): o registro muda de
+   grupo no KDBX e continua lá ao reabrir.
+6. Trancar → senha errada mostra "não abriu"; a certa abre.
+7. Deixar parado 5 min: tranca sozinho e a tela volta para a trava.
+8. Marcar "Lembrar por 15 minutos", destrancar, esperar o trancamento por
+   inatividade: "Usar senha lembrada" aparece e abre sem digitar. Trancar no
+   botão: o botão some (cache apagado).
+9. **Exportar** → abrir o `.kdbx` no KeePassXC com a mesma senha-mestra.
+10. Fase 2: revelar o registro com `ARGUS_COFRE_TESTE` → **Terminal com
+    ARGUS_COFRE_TESTE** → no terminal, `echo $ARGUS_COFRE_TESTE` mostra o
+    segredo; `env | grep ARGUS_COFRE_TESTE` mostra só essa linha.
+11. Numa conversa com agente, pedir `echo $ARGUS_COFRE_TESTE`: precisa sair
+    vazio (o agente não herda o cofre).
+12. Excluir o registro de teste (Excluir → Confirmar exclusão).
+13. **Auditoria** → conferir `cofre.criado`, `cofre.aberto`,
+    `cofre.registro.lido/criado/alterado/excluido`, `cofre.trancado`, sem
+    nenhum segredo nos detalhes.
+
+Fase 3 (MCP):
+
+14. Com a gaveta **Ferramenta** destrancada e o servidor remoto ligado,
+    registrar o MCP do Argus na CLI do Claude. A tela Ferramentas MCP não
+    manda cabeçalho no transporte HTTP, então use o terminal (token: aba
+    Remoto, link de pareamento; ele fica em texto na configuração da CLI):
+    `claude mcp add --transport http --scope user argus http://127.0.0.1:<porta>/mcp --header "Authorization: Bearer <token>"`.
+    Escopo `user`: no `local` o servidor some quando a conversa roda num
+    worktree.
+15. Pedir ao agente uma ação com `servico_requisitar` (serviço `openrouter`,
+    caminho `/v1/models`): a resposta é a do serviço (com o status HTTP) e o
+    segredo não aparece nela. Aprovar o cartão de permissão, se aparecer.
+16. Trancar a gaveta **Ferramenta** e repetir: a resposta diz que o cofre
+    está trancado.
+17. Criar um registro preso ao projeto ativo, num serviço que só exista nele
+    (ex.: `outro`), e pedir `servico_requisitar` desse serviço: a resposta
+    diz que o MCP só alcança registro global.
+18. **Auditoria** → conferir `servico.requisitado` (método, caminho, status e
+    o id do registro) e `cofre.registro.lido`, sem token e sem corpo da
+    resposta.
+
+Limite aceito na fase 3: a ação é genérica (qualquer endpoint do host do
+registro) e o token do remoto não distingue agente de celular pareado; por
+isso só registro global chega ao MCP e tudo fica na auditoria.
+
+Fase 4 (gaveta pessoal):
+
+19. Na área Cofre, aba **Pessoal**: criar com uma senha **diferente** da senha
+    da gaveta de ferramenta.
+20. Criar um registro só na pessoal; conferir que ele não aparece na aba
+    Ferramenta, e vice-versa.
+21. Deixar a ferramenta aberta e a pessoal destrancada: parado 2 min, só a
+    pessoal tranca (a ferramenta vai até 5). A tela só atualiza a aba ativa:
+    volte à aba para conferir.
+22. Com a pessoal aberta, pedir ao agente `servico_requisitar` de um serviço
+    que exista **só** na gaveta pessoal: a resposta diz que não há registro
+    global desse serviço (o agente não alcança a gaveta pessoal).
+23. Trancar e reabrir: a pessoal sempre pede a senha (não existe "Usar senha
+    lembrada" nela).
+
+### Pendente de usuário
+
+- [ ] Ver as quatro fases na janela (nesta sessão só gates, testes e build rodaram).
+- [ ] Instalar o KeePassXC e abrir o backup exportado (precisa de `sudo`; o comando fica a pedido).
+- [ ] Testar o keyring no Linux (KWallet) e no Windows (Credential Manager).
+- [ ] Conferir o build e a instalação no Windows.
+- [ ] Escolher a senha-mestra real e guardá-la: sem ela não existe recuperação.
+- [ ] Registrar o MCP do Argus na CLI do agente para validar a fase 3.
+- [ ] Decidir se servidor de projeto pode receber credencial do cofre.
+- [ ] Decidir o serviço da Cloudflare para a sincronização (fase posterior).
 
 **2. Banco relacional para a memória do Argus.** Hoje a memória é Markdown num
 vault (`_Argus/Memoria/`), e o `db.rs` já é SQLite. Antes de trocar, vale saber

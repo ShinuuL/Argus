@@ -99,6 +99,11 @@ import type {
   Checklist,
   CavemanResult,
   CavemanStatus,
+  CofreEntrada,
+  CofreEstado,
+  CofreGaveta,
+  CofreRegistro,
+  CofreResumo,
   Papel,
 } from "./types";
 
@@ -950,3 +955,31 @@ export const opcoesAbrir = (task: TaskId): Promise<void> => invoke("opcoes_abrir
 export const opcoesTarefa = (): Promise<TaskId | null> => invoke("opcoes_tarefa");
 /** Traz a principal à frente e pede uma ação da sessão (abrir, mapa de agentes, servidores). */
 export const opcoesAcao = (task: TaskId, acao: OpcoesAcao): Promise<void> => invoke("opcoes_acao", { task, acao });
+
+// ------------------------------------------------------------------ cofre
+
+/** Estado do cofre: existe, aberto, caminho do KDBX e segundos até trancar. */
+export const cofreStatus = (gaveta: CofreGaveta): Promise<CofreEstado> => invoke("cofre_status", { gaveta });
+/** Cria o cofre da gaveta com a senha-mestra dela. */
+export const cofreCriar = (gaveta: CofreGaveta, senha: string): Promise<CofreEstado> => invoke("cofre_criar", { gaveta, senha });
+/** Destranca; `lembrar` (só na gaveta de ferramenta) guarda no keyring por 15 minutos. */
+export const cofreDestrancar = (gaveta: CofreGaveta, senha: string, lembrar = false): Promise<CofreEstado> =>
+  invoke("cofre_destrancar", { gaveta, senha, lembrar });
+/** Há senha lembrada válida nesta sessão? */
+export const cofreCacheDisponivel = (gaveta: CofreGaveta): Promise<boolean> => invoke("cofre_cache_disponivel", { gaveta });
+/** Destranca com a senha lembrada no keyring. */
+export const cofreDestrancarLembrado = (gaveta: CofreGaveta): Promise<CofreEstado> => invoke("cofre_destrancar_lembrado", { gaveta });
+/** Tranca agora e esquece a senha lembrada. */
+export const cofreTrancar = (gaveta: CofreGaveta): Promise<void> => invoke("cofre_trancar", { gaveta });
+/** Lista os registros (sem segredo), filtrando por texto quando dado. */
+export const cofreListar = (gaveta: CofreGaveta, filtro?: string): Promise<CofreResumo[]> =>
+  invoke("cofre_listar", { gaveta, filtro: filtro ?? null });
+/** Registro completo, com segredo; fica na auditoria. */
+export const cofreRevelar = (gaveta: CofreGaveta, id: string): Promise<CofreRegistro> => invoke("cofre_revelar", { gaveta, id });
+/** Cria (`id` ausente) ou atualiza um registro; devolve o id. */
+export const cofreSalvar = (gaveta: CofreGaveta, entrada: CofreEntrada, id?: string): Promise<string> =>
+  invoke("cofre_salvar", { gaveta, entrada, id: id ?? null });
+/** Apaga um registro. */
+export const cofreExcluir = (gaveta: CofreGaveta, id: string): Promise<void> => invoke("cofre_excluir", { gaveta, id });
+/** Copia o KDBX para onde o usuário escolher; null = cancelou. */
+export const cofreExportar = (gaveta: CofreGaveta): Promise<string | null> => invoke("cofre_exportar", { gaveta });

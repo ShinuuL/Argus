@@ -42,12 +42,15 @@ pub struct McpCtx {
     pub root: Option<PathBuf>,
     /// Projetos conhecidos, na ordem em que a interface os mostra.
     pub projects: Vec<PathBuf>,
+    /// Cofre de credenciais do Argus, quando a pasta de dados existe.
+    /// O agente pede a *ação*; o segredo fica aqui dentro.
+    pub cofre: Option<crate::cofre::Cofre>,
 }
 
 impl McpCtx {
     /// O contexto do processo: a raiz da memória e os projetos informados.
-    pub fn new(projects: Vec<PathBuf>) -> Self {
-        Self { root: crate::memory::root(), projects }
+    pub fn new(projects: Vec<PathBuf>, cofre: Option<crate::cofre::Cofre>) -> Self {
+        Self { root: crate::memory::root(), projects, cofre }
     }
 }
 
@@ -110,13 +113,30 @@ fn tools() -> Value {
                 },
                 "required": ["texto"]
             }
+        },
+        {
+            "name": "servico_requisitar",
+            "description": "Faz uma requisição HTTP em nome do usuário usando a credencial de um serviço guardado no cofre do Argus. O segredo nunca é devolvido: você recebe só a resposta do serviço. Só registros globais (sem projeto) são alcançáveis por aqui.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "servico": { "type": "string", "description": "Serviço do registro no cofre (ex.: figma, openrouter)." },
+                    "registro": { "type": "string", "description": "Nome do registro, quando há mais de um para o serviço." },
+                    "metodo": { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"], "description": "Método HTTP (GET por padrão)." },
+                    "caminho": { "type": "string", "description": "Caminho na API, colado à URL do registro (ex.: /v1/models)." },
+                    "corpo": { "type": "string", "description": "Corpo enviado tal como está (JSON, por exemplo)." },
+                    "cabecalho": { "type": "string", "description": "Cabeçalho que recebe a credencial (Authorization por padrão)." },
+                    "prefixo": { "type": "string", "description": "Texto antes da credencial (\"Bearer \" por padrão; vazio para X-API-Key)." }
+                },
+                "required": ["servico", "caminho"]
+            }
         }
     ])
 }
 
 /// Trata uma mensagem JSON-RPC. `None` quando não há resposta a dar (é uma
 /// notificação: mensagem sem `id`, como `notifications/initialized`).
-pub fn handle(req: &Value, ctx: &McpCtx) -> Option<Value> {
+pub async fn handle(req: &Value, ctx: &McpCtx) -> Option<Value> {
     let id = req.get("id").cloned();
     let metodo = req.get("method").and_then(Value::as_str).unwrap_or_default();
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -132,11 +152,11 @@ pub fn handle(req: &Value, ctx: &McpCtx) -> Option<Value> {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "argus", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Memória, projetos e mural do Argus. A memória é filtrada pelo projeto: para sair dele, peça todos_os_projetos."
+            "instructions": "Memória, projetos, mural e credenciais do Argus. A memória é filtrada pelo projeto: para sair dele, peça todos_os_projetos. Credencial só é usada por ação (servico_requisitar), nunca devolvida."
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
-        "tools/call" => chamar(&params, ctx),
+        "tools/call" => chamar(&params, ctx).await,
         outro => Err(Erro::metodo(outro)),
     };
 
@@ -171,7 +191,7 @@ fn falha(t: impl Into<String>) -> Value {
     json!({ "content": [{ "type": "text", "text": t.into() }], "isError": true })
 }
 
-fn chamar(params: &Value, ctx: &McpCtx) -> Result<Value, Erro> {
+async fn chamar(params: &Value, ctx: &McpCtx) -> Result<Value, Erro> {
     let nome = params.get("name").and_then(Value::as_str).ok_or_else(|| Erro::params("falta o nome da ferramenta"))?;
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let s = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
@@ -202,6 +222,7 @@ fn chamar(params: &Value, ctx: &McpCtx) -> Result<Value, Erro> {
             }
             brief_declarar(&de, globs, &s("criterio_de_pronto"))
         }
+        "servico_requisitar" => servico_requisitar(ctx, &args).await,
         outro => falha(format!("ferramenta desconhecida: {outro}")),
     })
 }
@@ -220,6 +241,180 @@ fn projetos_listar(ctx: &McpCtx) -> Value {
 
 fn nome_do_projeto(p: &std::path::Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned())
+}
+
+// ------------------------------------------------------- credenciais do cofre
+
+/// Teto do corpo devolvido ao agente: resposta de ferramenta vira contexto.
+const MAX_RESPOSTA: usize = 64 * 1024;
+/// Prazo de uma requisição de serviço.
+const SERVICO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Corta sem quebrar caractere UTF-8.
+fn corta(t: &str, max: usize) -> &str {
+    if t.len() <= max {
+        return t;
+    }
+    let mut fim = max;
+    while !t.is_char_boundary(fim) {
+        fim -= 1;
+    }
+    &t[..fim]
+}
+
+/// Tira o segredo de qualquer texto que vá para o agente ou para o log.
+fn sem_segredo(texto: &str, segredo: &str) -> String {
+    if segredo.is_empty() {
+        texto.to_string()
+    } else {
+        texto.replace(segredo, "[removido]")
+    }
+}
+
+/// Confere a URL-base do registro e devolve sem barra no fim.
+///
+/// `http` só em endereço local (teste e serviço da própria máquina). O resto
+/// precisa ser https: o segredo vai no cabeçalho da requisição.
+fn base_permitida(base: &str) -> Result<String, String> {
+    let base = base.trim().trim_end_matches('/');
+    let (esquema, resto) = base.split_once("://").ok_or("a URL do registro não tem esquema (https://…)")?;
+    let host = resto.split('/').next().unwrap_or("");
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("URL do registro inválida".into());
+    }
+    let local = host.starts_with("127.0.0.1") || host.starts_with("localhost") || host.starts_with("[::1]");
+    match esquema.to_ascii_lowercase().as_str() {
+        "https" => {}
+        "http" if local => {}
+        "http" => return Err("http só em 127.0.0.1, localhost ou [::1]; o resto exige https".into()),
+        outro => return Err(format!("esquema não aceito: {outro}")),
+    }
+    Ok(base.to_string())
+}
+
+/// Junta a URL do registro com o caminho pedido sem deixar o caminho trocar o host.
+fn url_do_servico(base: &str, caminho: &str) -> Result<String, String> {
+    let base = base_permitida(base)?;
+    let caminho = caminho.trim();
+    if caminho.contains("://") || caminho.starts_with("//") {
+        return Err("o caminho é relativo à URL do registro: não mande esquema nem host".into());
+    }
+    if caminho.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("o caminho tem espaço ou caractere de controle".into());
+    }
+    Ok(format!("{}/{}", base, caminho.trim_start_matches('/')))
+}
+
+/// Acha o registro **global** do serviço e devolve com o segredo.
+///
+/// Sem identidade do chamador não há como provar de que projeto ele é: por isso
+/// registro preso a projeto não é alcançável pelo MCP. "Confie no parâmetro"
+/// não é escopo.
+fn credencial_do_servico(ctx: &McpCtx, servico: &str, nome: &str) -> Result<crate::cofre::Registro, String> {
+    let cofre = ctx.cofre.as_ref().ok_or("o cofre não está disponível no Argus")?;
+    if !cofre.estado().aberto {
+        return Err("o cofre está trancado: peça ao usuário para destrancar na tela Cofre".into());
+    }
+    let registros: Vec<crate::cofre::Resumo> = cofre
+        .listar(Some(servico))
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|r| r.servico.eq_ignore_ascii_case(servico))
+        .filter(|r| nome.is_empty() || r.nome.eq_ignore_ascii_case(nome))
+        .collect();
+    let restritos = registros.iter().filter(|r| r.projeto.is_some()).count();
+    let globais: Vec<&crate::cofre::Resumo> = registros.iter().filter(|r| r.projeto.is_none()).collect();
+    match (globais.len(), restritos) {
+        (1, _) => cofre.revelar(&globais[0].id).map_err(|e| e.to_string()),
+        (0, n) if n > 0 => Err(format!("o serviço {servico} só tem registro preso a projeto; o MCP alcança só registro global")),
+        (0, _) => Err(format!("nenhum registro global do serviço {servico} no cofre")),
+        _ => Err(format!(
+            "mais de um registro para {servico}: informe `registro` (um de: {})",
+            globais.iter().map(|r| r.nome.as_str()).collect::<Vec<_>>().join(", ")
+        )),
+    }
+}
+
+/// Requisição em nome do usuário: a credencial entra no cabeçalho aqui dentro e
+/// não volta para o agente; a resposta é o que o serviço devolveu.
+async fn servico_requisitar(ctx: &McpCtx, args: &Value) -> Value {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+    let servico = s("servico");
+    if servico.is_empty() {
+        return falha("falta `servico`: diga qual serviço do cofre usar.");
+    }
+    let caminho = s("caminho");
+    let metodo = {
+        let m = s("metodo").to_uppercase();
+        if m.is_empty() { "GET".to_string() } else { m }
+    };
+    if !matches!(metodo.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return falha(format!("método não aceito: {metodo}"));
+    }
+    let cabecalho = {
+        let c = s("cabecalho");
+        if c.is_empty() { "Authorization".to_string() } else { c }
+    };
+    if !cabecalho.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return falha("nome de cabeçalho inválido");
+    }
+    let prefixo = args.get("prefixo").and_then(Value::as_str).unwrap_or("Bearer ").to_string();
+    if prefixo.chars().any(|c| c.is_control()) {
+        return falha("prefixo inválido");
+    }
+
+    let crate::cofre::Registro { resumo, segredo, .. } = match credencial_do_servico(ctx, &servico, &s("registro")) {
+        Ok(r) => r,
+        Err(e) => return falha(e),
+    };
+    let segredo = zeroize::Zeroizing::new(segredo);
+    let Some(base) = resumo.url.clone() else {
+        return falha(format!("o registro {} não tem URL: preencha o campo URL no cofre.", resumo.nome));
+    };
+    let url = match url_do_servico(&base, &caminho) {
+        Ok(u) => u,
+        Err(e) => return falha(e),
+    };
+
+    let cliente = match reqwest::Client::builder().timeout(SERVICO_TIMEOUT).build() {
+        Ok(c) => c,
+        Err(e) => return falha(format!("não montei o cliente HTTP: {e}")),
+    };
+    let valor = format!("{prefixo}{}", &*segredo);
+    let mut req = cliente
+        .request(reqwest::Method::from_bytes(metodo.as_bytes()).unwrap_or(reqwest::Method::GET), &url)
+        .header(cabecalho.as_str(), valor.as_str());
+    let corpo = s("corpo");
+    if !corpo.is_empty() {
+        req = req.header("Content-Type", "application/json").body(corpo);
+    }
+
+    let (status, corpo) = match req.send().await {
+        Ok(r) => {
+            let status = r.status();
+            match r.text().await {
+                Ok(t) => (status, t),
+                Err(e) => return falha(format!("não li a resposta: {}", sem_segredo(&e.to_string(), &segredo))),
+            }
+        }
+        Err(e) => return falha(format!("a requisição falhou: {}", sem_segredo(&e.to_string(), &segredo))),
+    };
+    let resposta = sem_segredo(&corpo, &segredo);
+    let resposta = if resposta.len() > MAX_RESPOSTA {
+        format!("{}… [cortado em {} KB]", corta(&resposta, MAX_RESPOSTA), MAX_RESPOSTA / 1024)
+    } else {
+        resposta
+    };
+
+    crate::audit::log(
+        crate::audit::Event::new(crate::audit::ActorType::Agent, crate::audit::Origin::Cli, "servico.requisitado")
+            .resource("servico", servico)
+            .detail("metodo", metodo)
+            .detail("caminho", caminho)
+            .detail("status", status.as_u16() as i64)
+            .detail("registro", resumo.id),
+    );
+    texto(format!("HTTP {}\n{resposta}", status.as_u16()))
 }
 
 /// Uma nota é do projeto quando o `projetos:` do frontmatter o cita. Nota sem
@@ -386,11 +581,16 @@ mod tests {
     use super::*;
 
     fn ctx() -> McpCtx {
-        McpCtx { root: None, projects: vec![PathBuf::from("D:/Dev/Argus"), PathBuf::from("D:/Dev/Scale")] }
+        McpCtx { root: None, projects: vec![PathBuf::from("D:/Dev/Argus"), PathBuf::from("D:/Dev/Scale")], cofre: None }
+    }
+
+    /// Roda o futuro do `handle` num runtime mínimo: os testes daqui são síncronos.
+    fn bloco<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
     }
 
     fn pedir(metodo: &str, params: Value) -> Value {
-        handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": metodo, "params": params }), &ctx()).expect("tem resposta")
+        bloco(handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": metodo, "params": params }), &ctx())).expect("tem resposta")
     }
 
     fn chamar_tool(nome: &str, args: Value) -> String {
@@ -406,7 +606,7 @@ mod tests {
 
         let r = pedir("tools/list", json!({}));
         let nomes: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(nomes, ["memoria_buscar", "projetos_listar", "mural_ver", "brief_declarar", "mural_postar"]);
+        assert_eq!(nomes, ["memoria_buscar", "projetos_listar", "mural_ver", "brief_declarar", "mural_postar", "servico_requisitar"]);
         // Toda ferramenta tem esquema de entrada: sem isso o cliente não chama.
         assert!(r["result"]["tools"].as_array().unwrap().iter().all(|t| t["inputSchema"]["type"] == "object"));
     }
@@ -414,8 +614,8 @@ mod tests {
     /// Notificação não tem `id` e não pode receber resposta — nem de erro.
     #[test]
     fn notificacao_nao_responde() {
-        assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &ctx()).is_none());
-        let r = handle(&json!({ "jsonrpc": "2.0", "id": 7, "method": "inventado" }), &ctx()).unwrap();
+        assert!(bloco(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &ctx())).is_none());
+        let r = bloco(handle(&json!({ "jsonrpc": "2.0", "id": 7, "method": "inventado" }), &ctx())).unwrap();
         assert_eq!(r["error"]["code"], -32601);
         assert_eq!(r["id"], 7);
     }
@@ -503,5 +703,79 @@ mod tests {
     fn recado_vazio_e_recusado() {
         let r = pedir("tools/call", json!({ "name": "mural_postar", "arguments": { "texto": "   " } }));
         assert_eq!(r["result"]["isError"], true);
+    }
+
+    /// Cofre de ferramenta com um registro global e outro preso a projeto.
+    fn cofre_de_teste(dir: &std::path::Path, url: &str) -> crate::cofre::Cofre {
+        let c = crate::cofre::Cofre::ferramenta(Some(dir.join("ferramenta.kdbx")));
+        c.criar("senha-de-teste").unwrap();
+        let entrada = |nome: &str, servico: &str, projeto: Option<&str>, segredo: &str| crate::cofre::Entrada {
+            nome: nome.into(),
+            servico: servico.into(),
+            tipo: crate::cofre::Tipo::Token,
+            projeto: projeto.map(str::to_string),
+            usuario: None,
+            url: Some(url.into()),
+            env: None,
+            notas: None,
+            segredo: segredo.into(),
+        };
+        c.criar_registro(&entrada("Global", "teste", None, "segredo-global-123")).unwrap();
+        c.criar_registro(&entrada("Do projeto", "teste", Some("/home/eu/Projetos/Argus"), "segredo-do-projeto")).unwrap();
+        c.criar_registro(&entrada("Outro serviço", "restrito", Some("/home/eu/Projetos/X"), "segredo-restrito")).unwrap();
+        c
+    }
+
+    #[tokio::test]
+    async fn servico_requisitar_usa_o_cofre_e_nao_devolve_o_segredo() {
+        // Servidor local que devolve o cabeçalho recebido: prova que a
+        // credencial chegou lá sem passar pelo agente.
+        let visto = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let estado = visto.clone();
+        let app = axum::Router::new().route(
+            "/eco",
+            axum::routing::any(move |h: axum::http::HeaderMap| {
+                let estado = estado.clone();
+                async move {
+                    let a = h.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+                    *estado.lock().unwrap() = a.clone();
+                    format!("{{\"recebi\":\"{a}\"}}")
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let porta = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let dir = tempfile::tempdir().unwrap();
+        let cofre = cofre_de_teste(dir.path(), &format!("http://127.0.0.1:{porta}"));
+        let ctx = McpCtx { root: None, projects: vec![], cofre: Some(cofre) };
+
+        let pedido = |args: Value| {
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": "servico_requisitar", "arguments": args } })
+        };
+        let r = handle(&pedido(json!({ "servico": "teste", "caminho": "/eco" })), &ctx).await.unwrap();
+        let t = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(t.contains("HTTP 200"), "{t}");
+        assert!(!t.contains("segredo-global-123"), "o segredo vazou: {t}");
+        assert!(t.contains("[removido]"), "{t}");
+        assert_eq!(*visto.lock().unwrap(), "Bearer segredo-global-123");
+
+        // Registro preso a projeto não é alcançável pelo MCP.
+        let r = handle(&pedido(json!({ "servico": "restrito", "caminho": "/eco" })), &ctx).await.unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("preso a projeto"));
+
+        // O caminho não troca o host.
+        let r = handle(&pedido(json!({ "servico": "teste", "caminho": "http://outro.host/x" })), &ctx).await.unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("não mande esquema"));
+
+        // Cofre trancado: erro claro, não pânico.
+        ctx.cofre.as_ref().unwrap().trancar();
+        let r = handle(&pedido(json!({ "servico": "teste", "caminho": "/eco" })), &ctx).await.unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("trancado"));
     }
 }

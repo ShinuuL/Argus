@@ -679,3 +679,8 @@ Pedido do usuário: usar o City Kit (Industrial) da Kenney no mapa de qualidade,
 - [x] Gates: `npm run typecheck`, `npm run build`, `cargo test --workspace`, `cargo check -p argus-desktop` e a caracterização do orquestrador sem diferença.
 - [ ] Conferir na janela do Argus (WebKitGTK no Linux e WebView2 no Windows): WebGL2 disponível, calor legível nos três temas, arrastar/girar/zoom, abrir arquivo, exportar HTML.
 - [ ] Conferir a reserva em Canvas 2D num ambiente sem WebGL2.
+
+## Faixa de abas do inspetor (18/12/2026)
+
+- [x] A barra de rolagem da faixa de abas sumiu de vez (antes aparecia fina no hover) e a faixa agora rola segurando e arrastando com o mouse (`Tabs` em `src/ui/components.tsx`), sem trocar de aba quando o gesto foi arrasto. `npm run typecheck` e `npm run build` passaram.
+- [ ] Conferir na janela: arrastar até a última aba, clicar sem arrastar (troca normal) e arrastar depois de abrir uma aba.

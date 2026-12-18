@@ -7,6 +7,7 @@ use argus_core::agents::opencode::OpencodeProvider;
 use argus_core::agents::orchestrator::Orchestrator;
 use argus_core::agents::provider::AgentProvider;
 use argus_core::autowork::AutoWork;
+use argus_core::cofre::Cofre;
 use argus_core::db::Db;
 use argus_core::devices::ScreenMirror;
 use argus_core::monitor::WatchHandle;
@@ -26,6 +27,10 @@ pub struct AppCtx {
     /// Tarefas agendadas (o laço liga no `setup`, com o aviso para a janela).
     pub scheduler: Scheduler,
     pub remote: Arc<RemoteServer>,
+    /// Cofre de credenciais da gaveta de ferramenta (KDBX 4 em `<dados>/cofre/`).
+    pub cofre: Cofre,
+    /// Gaveta pessoal: outro arquivo, outra senha, nunca entregue ao MCP.
+    pub cofre_pessoal: Cofre,
     /// Caminho do banco em uso (None = histórico desligado).
     pub db_path: Option<PathBuf>,
     pub root: Mutex<Option<PathBuf>>,
@@ -111,8 +116,15 @@ impl AppCtx {
         let orch = Orchestrator::with_db(providers.clone(), db);
         let autowork = AutoWork::start(orch.clone());
         let scheduler = Scheduler::new(orch.clone());
+        let cofre = Cofre::ferramenta(
+            argus_core::paths::data_dir().map(|d| d.join("cofre").join("ferramenta.kdbx")),
+        );
+        let cofre_pessoal = Cofre::pessoal(
+            argus_core::paths::data_dir().map(|d| d.join("cofre").join("pessoal.kdbx")),
+        );
         let remote = RemoteServer::new();
         remote.set_autowork(autowork.clone());
+        remote.set_cofre(cofre.clone());
         Self {
             pty: PtyManager::new(),
             providers,
@@ -120,6 +132,8 @@ impl AppCtx {
             autowork,
             scheduler,
             remote: Arc::new(remote),
+            cofre,
+            cofre_pessoal,
             db_path,
             root: Mutex::new(None),
             projects: Mutex::new(Vec::new()),

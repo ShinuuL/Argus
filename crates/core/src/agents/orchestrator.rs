@@ -4053,6 +4053,14 @@ impl Orchestrator {
         let log_err = log.clone();
         let log_first = log.clone();
         let first_timer = timer;
+        // Provedor de turno único: o `Result` do agente principal avisa que o
+        // turno acabou, sem esperar a CLI sair (ver `turn_ends_on_result`).
+        let (fim_tx, fim_rx) = if prov.turn_ends_on_result() {
+            let (tx, rx) = mpsc::unbounded_channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
         let out_task = tokio::spawn(async move {
             let mut guard = super::loop_guard::RepeatGuard::new();
             let mut lines = BufReader::new(stdout).lines();
@@ -4070,6 +4078,17 @@ impl Orchestrator {
                     tr.transform(evs)
                 };
                 for ev in evs {
+                    if let Some(tx) = &fim_tx {
+                        match ev.inner() {
+                            AgentEvent::Result { .. } if ev.subagent_id().is_none() => {
+                                let _ = tx.send(Fim::Resultado);
+                            }
+                            AgentEvent::BackgroundTasks { .. } => {
+                                let _ = tx.send(Fim::Fundo);
+                            }
+                            _ => {}
+                        }
+                    }
                     // Repetição avisa e segue: o turno continua, e quem para é o
                     // usuário pelo "Interromper".
                     let repeating = guard.observe(&ev);
@@ -4097,10 +4116,17 @@ impl Orchestrator {
             }
         });
 
+        /// Espera o leitor terminar de drenar a saída, com prazo: um processo
+        /// que herdou o cano e não é mais deste turno não segura a conversa.
+        async fn drenar(mut t: tokio::task::JoinHandle<()>) {
+            if tokio::time::timeout(std::time::Duration::from_secs(1), &mut t).await.is_err() {
+                t.abort();
+            }
+        }
         let (result, end) = tokio::select! {
             s = child.wait() => {
-                let _ = out_task.await;
-                let _ = err_task.await;
+                drenar(out_task).await;
+                drenar(err_task).await;
                 let s = s?;
                 (if s.success() { None } else { Some(TaskState::Failed(format!("código de saída {:?}", s.code()))) },
                  TurnEnd::Exited { ok: s.success() })
@@ -4110,6 +4136,30 @@ impl Orchestrator {
                 out_task.abort();
                 err_task.abort();
                 (Some(TaskState::Cancelled), TurnEnd::Cancelled)
+            }
+            // O agente já disse que acabou (provedor de turno único). A CLI
+            // costuma sair logo depois; se não sair, o turno acaba mesmo assim.
+            _ = async {
+                match fim_rx {
+                    Some(rx) => espera_fim(rx, std::time::Duration::from_secs(2)).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                let saida = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await;
+                if saida.is_err() {
+                    log.line("meta", "result chegou e a CLI não saiu: encerrando a árvore");
+                    kill_tree(&mut child).await;
+                }
+                drenar(out_task).await;
+                drenar(err_task).await;
+                match saida {
+                    Ok(s) => {
+                        let s = s?;
+                        (if s.success() { None } else { Some(TaskState::Failed(format!("código de saída {:?}", s.code()))) },
+                         TurnEnd::Exited { ok: s.success() })
+                    }
+                    Err(_) => (None, TurnEnd::Exited { ok: true }),
+                }
             }
         };
         log.latency("result", timer.elapsed_ms());
@@ -4600,6 +4650,48 @@ const AVISO_SEM_RESULTADO: &str =
 
 /// Motivo de negação quando a CLI não manda um (ver `audit_agent_event`).
 const MOTIVO_SEM_REGRA: &str = "fora das permissões da conversa";
+
+/// Avisos do processo do turno que interessam ao fim antecipado.
+#[derive(Debug)]
+enum Fim {
+    /// O agente principal mandou o `Result`.
+    Resultado,
+    /// A CLI anunciou trabalho em segundo plano: o turno segue depois.
+    Fundo,
+}
+
+/// Espera o fim do turno pelo `Result` (ver [`AgentProvider::turn_ends_on_result`]).
+///
+/// O `Result` só encerra quando a CLI não anunciou trabalho em segundo plano
+/// antes nem logo depois dele: o `background_wait` vem colado ao passo que
+/// terminou, mas o trabalho em si pode demorar, e o turno continua depois dele.
+/// `janela` é o tempo para ouvir esse anúncio.
+async fn espera_fim(mut rx: mpsc::UnboundedReceiver<Fim>, janela: std::time::Duration) {
+    let mut fundo = false;
+    while let Some(f) = rx.recv().await {
+        match f {
+            Fim::Fundo => fundo = true,
+            Fim::Resultado if !fundo => {
+                // Janela curta para o anúncio que viria logo depois do `result`.
+                let logo_depois = async {
+                    while let Some(f) = rx.recv().await {
+                        if matches!(f, Fim::Fundo) {
+                            return;
+                        }
+                    }
+                    std::future::pending::<()>().await
+                };
+                if tokio::time::timeout(janela, logo_depois).await.is_err() {
+                    return;
+                }
+                fundo = true;
+            }
+            Fim::Resultado => {}
+        }
+    }
+    // Sem avisos e sem fim: nunca encerra o `select`.
+    std::future::pending::<()>().await
+}
 
 /// O que o turno do agente principal informou até o estado final.
 #[derive(Debug, Default, Clone)]
@@ -7941,9 +8033,21 @@ mod tests {
         assert_eq!(TaskState::from_db("Completed"), TaskState::Completed);
     }
 
-    /// Imprime um arquivo de linhas reais e, se `hang`, fica esperando (para o
-    /// cancelamento). O parser e o acompanhante são os do provedor real.
-    struct Lines(PathBuf, bool, Arc<dyn AgentProvider>);
+    /// O que o script faz depois de imprimir as linhas do arquivo.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Cauda {
+        /// Sai na hora.
+        Sai,
+        /// Fica vivo: o processo não termina sozinho.
+        Preso,
+        /// Um filho em segundo plano herda a saída e segura o cano aberto.
+        Herdeiro,
+    }
+
+    /// Imprime um arquivo de linhas reais e, conforme a `Cauda`, fica esperando
+    /// (para o cancelamento) ou deixa um filho segurando a saída. O parser e o
+    /// acompanhante são os do provedor real.
+    struct Lines(PathBuf, Cauda, Arc<dyn AgentProvider>);
     impl AgentProvider for Lines {
         fn id(&self) -> &str {
             "lines"
@@ -7963,10 +8067,18 @@ mod tests {
         fn task_command(&self, _p: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
             let f = self.0.to_string_lossy().into_owned();
             let c = if cfg!(windows) {
-                let tail = if self.1 { " & ping -n 30 127.0.0.1 >NUL" } else { "" };
+                let tail = match self.1 {
+                    Cauda::Sai => "",
+                    Cauda::Preso => " & ping -n 30 127.0.0.1 >NUL",
+                    Cauda::Herdeiro => " & start /b ping -n 10 127.0.0.1",
+                };
                 CommandSpec::new("cmd").arg("/c").arg(format!("type {}{tail}", f.replace('/', "\\")))
             } else {
-                let tail = if self.1 { "; sleep 30" } else { "" };
+                let tail = match self.1 {
+                    Cauda::Sai => "",
+                    Cauda::Preso => "; sleep 30",
+                    Cauda::Herdeiro => "; sleep 10 &",
+                };
                 CommandSpec::new("sh").arg("-c").arg(format!("cat '{f}'{tail}"))
             };
             c.cwd(cwd)
@@ -7976,6 +8088,9 @@ mod tests {
         }
         fn turn_tracker(&self) -> Box<dyn crate::agents::provider::TurnTracker> {
             self.2.turn_tracker()
+        }
+        fn turn_ends_on_result(&self) -> bool {
+            self.2.turn_ends_on_result()
         }
     }
 
@@ -7995,7 +8110,7 @@ mod tests {
         )
         .unwrap();
         let dbp = dir.path().join("h.db");
-        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, true, Arc::new(crate::agents::claude::ClaudeProvider::new())));
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Preso, Arc::new(crate::agents::claude::ClaudeProvider::new())));
         let o = Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()));
         let id = o.submit(dir.path(), "lines", "leia a.txt").unwrap();
         // Espera as linhas chegarem antes de cancelar.
@@ -8034,7 +8149,7 @@ mod tests {
         )
         .unwrap();
         let dbp = dir.path().join("h.db");
-        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, false, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Sai, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
         let o = Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()));
         let id = o.submit(dir.path(), "lines", "leia").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
@@ -8043,5 +8158,69 @@ mod tests {
         let rows = o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].usage.input_tokens, 10959);
+    }
+
+    /// Linhas do OpenCode com um passo final completo.
+    const OC_FIM: &[&str] = &[
+        r#"{"type":"step_start","timestamp":1,"sessionID":"ses_abc","part":{"id":"prt_1","sessionID":"ses_abc","messageID":"msg_1","type":"step-start"}}"#,
+        r#"{"type":"text","timestamp":2,"sessionID":"ses_abc","part":{"type":"text","text":"pronto","time":{"start":1,"end":2}}}"#,
+        r#"{"type":"step_finish","timestamp":3,"sessionID":"ses_abc","part":{"type":"step-finish","reason":"stop","cost":0,"tokens":{"input":10,"output":2,"reasoning":0,"cache":{"read":0,"write":0}}}}"#,
+    ];
+
+    /// O OpenCode anuncia o fim no `step_finish` final. Se a CLI continuar viva
+    /// depois dele, o turno tem de acabar do mesmo jeito: senão a conversa fica
+    /// "trabalhando" para sempre.
+    #[tokio::test]
+    async fn result_encerra_o_turno_mesmo_com_a_cli_viva() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("oc.jsonl");
+        std::fs::write(&f, OC_FIM.join("\n") + "\n").unwrap();
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Preso, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
+        let o = Orchestrator::with_db(vec![prov], Some(Db::open(dir.path().join("h.db")).unwrap()));
+        let id = o.submit(dir.path(), "lines", "leia").unwrap();
+        let inicio = std::time::Instant::now();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        assert!(inicio.elapsed() < Duration::from_secs(10), "o turno esperou a CLI sair: {:?}", inicio.elapsed());
+        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: true, .. })), "{:?}", o.history(id));
+    }
+
+    /// Um filho que herda a saída e sobrevive ao processo não pode segurar o
+    /// turno: depois que a CLI morre, a leitura é drenada com prazo.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn filho_segurando_a_saida_nao_segura_o_turno() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("oc.jsonl");
+        std::fs::write(&f, OC_FIM.join("\n") + "\n").unwrap();
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Herdeiro, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
+        let o = Orchestrator::new(vec![prov]);
+        let id = o.submit(dir.path(), "lines", "leia").unwrap();
+        let inicio = std::time::Instant::now();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        assert!(inicio.elapsed() < Duration::from_secs(5), "o filho segurou o turno: {:?}", inicio.elapsed());
+    }
+
+    /// O `Result` sozinho encerra a espera depois da janela curta.
+    #[tokio::test]
+    async fn result_encerra_a_espera_do_fim_do_turno() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let espera = tokio::spawn(espera_fim(rx, Duration::from_millis(50)));
+        tx.send(Fim::Resultado).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(espera.is_finished(), "o Result sozinho devia encerrar a espera");
+    }
+
+    /// Trabalho em segundo plano anunciado depois do `Result`: o turno não acabou.
+    #[tokio::test]
+    async fn segundo_plano_anunciado_depois_do_result_segura_o_turno() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let espera = tokio::spawn(espera_fim(rx, Duration::from_millis(50)));
+        tx.send(Fim::Resultado).unwrap();
+        tx.send(Fim::Fundo).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!espera.is_finished(), "a CLI ainda espera trabalho em segundo plano");
+        drop(tx);
+        assert!(!espera.is_finished());
+        espera.abort();
     }
 }

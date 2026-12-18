@@ -5,6 +5,7 @@ pub mod agents;
 pub mod audit;
 pub mod autowork;
 pub mod caveman;
+pub mod cofre;
 pub mod connections;
 pub mod deps;
 pub mod devices;
