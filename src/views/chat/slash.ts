@@ -27,6 +27,7 @@ export type LocalCommandName =
   | "modelo"
   | "melhorar"
   | "briefing"
+  | "teach"
   | "imagem"
   | "ajuda";
 
@@ -61,6 +62,12 @@ export const LOCAL_COMMANDS: LocalCommand[] = [
     description: "Reescreve o rascunho da caixa (não envia)",
   },
   { name: "briefing", aliases: ["entrevista", "brief"], description: "Entrevista de briefing do projeto" },
+  {
+    name: "teach",
+    aliases: ["ensinar", "curso"],
+    description: "Monta um curso para aprender o projeto (grava em docs/curso/ e retoma pelo checklist)",
+    args: "[tema]",
+  },
   {
     name: "imagem",
     aliases: ["image"],

@@ -55,7 +55,16 @@ async function copiar(texto: string): Promise<boolean> {
     await navigator.clipboard.writeText(texto);
     return true;
   } catch {
-    return false;
+    // sem permissão (ou sem a API) de área de transferência: cai no jeito antigo
+    const ta = document.createElement("textarea");
+    ta.value = texto;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
   }
 }
 
@@ -69,7 +78,7 @@ export function SudoCard({
   /** Avisa o agente que o usuário rodou. Ausente com o turno em andamento. */
   onDone?: (text: string) => Promise<void>;
 }) {
-  const [copiado, setCopiado] = useState(false);
+  const [copiado, setCopiado] = useState<"ok" | "falha" | null>(null);
   const [aberto, setAberto] = useState(false);
   const [avisado, setAvisado] = useState(false);
   const texto = comandos.map(comSudo).join("\n");
@@ -94,12 +103,12 @@ export function SudoCard({
           type="button"
           onClick={() =>
             void copiar(texto).then((ok) => {
-              setCopiado(ok);
-              if (ok) setTimeout(() => setCopiado(false), 1500);
+              setCopiado(ok ? "ok" : "falha");
+              setTimeout(() => setCopiado(null), 1500);
             })
           }
         >
-          {copiado ? "Copiado" : "Copiar"}
+          {copiado === "ok" ? "Copiado" : copiado === "falha" ? "Falhou" : "Copiar"}
         </button>
         {onDone && (
           <button

@@ -437,9 +437,11 @@ export const useWorkbench = create<WorkbenchState>()((set, get) => {
       if (area === "chat") return get().openNewChat();
       // Terminal já tem aba própria, com processo e chave de persistência.
       if (area === "terminal") return get().openTerminal({ title: "Terminal" });
+      // Configurações abre como janela flutuante, não como aba.
+      if (area === "settings") return get().openSettings();
       get().open({ type: "area", area });
     },
-    openPageTab: (page) => get().open({ type: "page", page }),
+    openPageTab: (page) => (page === "settings" ? get().openSettings() : get().open({ type: "page", page })),
     setSettingsSection: (settingsSection) => set({ settingsSection }),
     openSettings: (section) => {
       if (section) set({ settingsSection: section });

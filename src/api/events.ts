@@ -21,6 +21,7 @@ import type {
   AgentEvent,
   AutoWorkEvent,
   LocalMediaEvent,
+  MockupEdited,
   OrchEvent,
   ProjectChanged,
   PtyExit,
@@ -49,6 +50,7 @@ export const EVENTS = {
   mediaLocal: "media-local",
   runsChanged: "runs-changed",
   runFinished: "run-finished",
+  mockupEdited: "mockup-edited",
   schedulesChanged: "schedules-changed",
   ilhaNav: "ilha-nav",
   ilhaReposicionar: "ilha-reposicionar",
@@ -206,6 +208,9 @@ export function forgetPty(id: PtyId): void {
 
 /** Lista de execuções (builds e servidores de dev) sempre que muda. */
 export const onRunsChanged = (cb: (runs: RunInfo[]) => void): Promise<Unlisten> => on(EVENTS.runsChanged, cb);
+
+/** Resumo das edições feitas no mockup aberto no navegador (o arquivo não foi gravado). */
+export const onMockupEdited = (cb: (ev: MockupEdited) => void): Promise<Unlisten> => on(EVENTS.mockupEdited, cb);
 
 /** Uma execução terminou (ok, falhou, parada ou encerrada). */
 export const onRunFinished = (cb: (run: RunInfo) => void): Promise<Unlisten> => on(EVENTS.runFinished, cb);

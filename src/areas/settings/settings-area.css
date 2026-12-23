@@ -515,3 +515,33 @@
   font-weight: 700;
   background: color-mix(in srgb, var(--ilha-neb-1) 30%, var(--ilha-neb-fundo));
 }
+
+/* MCP de todos os provedores: um cartão por provedor, como as seções do print. */
+.mcp-prov { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.mcp-prov-h { display: flex; align-items: center; gap: 8px; }
+.mcp-prov-h b { font-size: var(--fs-4); }
+.mcp-prov-h .small { margin-left: auto; }
+
+/* Configurações como janela flutuante (o desenho do print): véu sobre o app e
+   painel centrado com cabeçalho próprio. Cores só por tokens, em todos os temas. */
+.sa-scrim {
+  position: fixed; inset: 0; z-index: 90;
+  display: flex; align-items: center; justify-content: center;
+  padding: 3vh 3vw;
+  background: var(--scrim);
+}
+.sa-janela {
+  display: flex; flex-direction: column;
+  width: min(1180px, 94vw); height: min(820px, 92vh);
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 24px 64px var(--shadow);
+  overflow: hidden;
+}
+.sa-topo { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.sa-topo h2 { flex: 1; margin: 0; font-size: var(--fs-4); font-weight: 600; }
+.sa-x { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: var(--radius); background: none; color: var(--text-2); font-size: 18px; line-height: 1; cursor: pointer; }
+.sa-x:hover { background: var(--surface-2); color: var(--text); }
+.sa-corpo { flex: 1; min-height: 0; display: flex; }
+.sa-corpo > .sa-main { flex: 1; min-width: 0; overflow-y: auto; }

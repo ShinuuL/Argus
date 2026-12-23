@@ -629,6 +629,14 @@ pub async fn chat_briefing_missing(project: PathBuf) -> Result<bool, String> {
     blocking(move || Ok(project.is_dir() && !project.join(polish::BRIEFING_FILE).exists())).await
 }
 
+/// Roteiro do `/teach`: curso sobre o projeto (vai para a caixa, o usuário
+/// confere e envia). `project` é só o nome e `tema` é o assunto opcional.
+#[tauri::command]
+pub async fn chat_teach_prompt(project: Option<String>, tema: Option<String>) -> Result<String, String> {
+    let name = project.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "este projeto".into());
+    Ok(polish::teach_prompt(&name, tema.as_deref()))
+}
+
 fn run_polish(request: &str, model: &str) -> Result<String, String> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};

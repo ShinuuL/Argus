@@ -248,42 +248,76 @@ pub fn briefing_prompt(project: &str) -> String {
     format!(
         "Conduza o briefing do projeto \"{project}\" comigo, por entrevista.\n\
          \n\
-         Antes de perguntar:\n\
-         - Olhe o que já existe na pasta (README, package.json, Cargo.toml, esquema do banco, \
-         telas) e me diga em até 5 linhas o que entendeu. **Não pergunte o que o repositório já \
-         responde** — se o `package.json` diz que é React, isso não é pergunta, é achado.\n\
+         Leia antes de perguntar:\n\
+         - O que já existe na pasta (README, manifests, esquema do banco, telas, docs) e me diga em \
+         até 5 linhas o que entendeu. **Não pergunte o que o repositório já responde.**\n\
          \n\
          Como perguntar:\n\
-         - Uma rodada por vez, de no máximo 3 perguntas, e cada rodada depende da resposta da \
-         anterior. Não siga uma lista fixa: se eu disser que o projeto é novo, não pergunte sobre \
-         migração; se eu disser que não tem banco, não pergunte sobre esquema.\n\
-         - Toda rodada vai num bloco ```argus-ask com JSON \
+         - Uma rodada por vez (máx. 3 perguntas), cada uma dependendo da anterior; nada de lista \
+         fixa (projeto novo não recebe pergunta de migração).\n\
+         - Use o cartão de pergunta da interface: a ferramenta de pergunta da CLI quando ela existir; \
+         senão o bloco ```argus-ask com JSON \
          `{{\"questions\": [{{\"header\": \"...\", \"question\": \"...\", \"multiSelect\": false, \
          \"options\": [{{\"label\": \"...\", \"description\": \"...\", \"recomendada\": true}}]}}]}}`. \
-         De 2 a 4 opções por pergunta, `description` dizendo a consequência da escolha (não \
-         repetindo o rótulo), e **exatamente uma** `recomendada: true` — o que você faria se eu \
-         não respondesse. Sem o bloco eu não consigo clicar; não escreva pergunta em prosa.\n\
-         - Pergunte só o que muda o que vai ser construído. Pergunta cuja resposta não mudaria \
-         nada não entra.\n\
-         - Pare quando não sobrar pergunta que mude alguma decisão, mesmo que seja na segunda \
-         rodada. Entrevista longa não é entrevista boa.\n\
-         - Não escreva código nem altere arquivo nenhum durante a entrevista. A única exceção são \
-         os mockups de `.argus/mockups/` da parte visual.\n\
+         De 2 a 4 opções: `description` = consequência (não o rótulo), uma só `recomendada: true`. \
+         Sem o bloco não dá para clicar.\n\
+         - Pergunte só o que muda o que será construído; pare quando nada mais mudar uma decisão. \
+         Entrevista longa não é entrevista boa.\n\
+         - Não escreva código nem altere arquivo durante a entrevista; a exceção são mockups em \
+         `.argus/mockups/` para a parte visual.\n\
          \n\
-         Cubra o que ainda estiver em aberto, na ordem que fizer sentido: problema e quem usa; \
-         escopo da primeira entrega e o que fica de fora; restrições (linguagem, plataforma, \
-         dependências proibidas, onde roda, dados sensíveis); o que já existe e não pode quebrar; \
-         critério de pronto e como testar; riscos; e, se houver interface, o estilo visual: siga a \
-         skill `estilos-ui` (ofereça 3 estilos do catálogo que combinem com o produto e mostre \
-         mockups na aba Prévia quando a escolha não estiver clara).\n\
+         Cubra o que estiver em aberto: problema e usuários; escopo da primeira entrega e o que fica \
+         de fora; restrições (linguagem, plataforma, dependências, onde roda, dados sensíveis); o que \
+         já existe e não pode quebrar; critério de pronto e como testar; riscos; e, se houver \
+         interface, o estilo visual pela skill `estilos-ui` (3 estilos que combinem, mockups na aba \
+         Prévia quando a escolha não estiver clara).\n\
          \n\
          No fim, grave `{BRIEFING_FILE}` na raiz do projeto com: Problema, Usuários, Escopo da \
-         primeira entrega, Fora do escopo, Restrições, Estilo visual (se houver interface), Critério de \
-         pronto, Riscos e Em aberto — \
-         só com o que eu confirmei, marcando como \"em aberto\" o que ficou sem resposta e \
-         dizendo **o que você decidiu sozinho** quando eu pulei uma pergunta. Nenhuma credencial, \
-         token ou senha no arquivo. Depois me mostre o resumo em 10 linhas e os próximos passos \
-         propostos, e espere eu aprovar antes de implementar qualquer coisa."
+         primeira entrega, Fora do escopo, Restrições, Estilo visual (se houver interface), Critério \
+         de pronto, Riscos e Em aberto. Só o que eu confirmei; o que ficou sem resposta vai como \
+         \"em aberto\", dizendo **o que você decidiu sozinho** quando eu pulei uma pergunta. Nenhuma \
+         credencial, token ou senha no arquivo. Depois me mostre o resumo em 10 linhas e os próximos \
+         passos propostos, e espere eu aprovar antes de implementar qualquer coisa."
+    )
+}
+
+/// Roteiro do `/teach`: um curso para aprender o projeto, gravado em
+/// `docs/curso/` e retomável pelo checklist do índice.
+pub fn teach_prompt(project: &str, tema: Option<&str>) -> String {
+    let tema = tema.map(str::trim).filter(|t| !t.is_empty());
+    let foco = match tema {
+        Some(t) => format!("Foco deste curso: {t}."),
+        None => "Foco: o projeto inteiro, no que é preciso saber para mexer nele com segurança.".to_string(),
+    };
+    format!(
+        "Me ensine o projeto \"{project}\" montando um curso. {foco}\n\
+         \n\
+         Antes de escrever:\n\
+         - Leia o que já existe (README, AGENTS.md, docs/, e o código das partes centrais) e me diga \
+         em até 5 linhas o que entendeu e para quem o curso serve.\n\
+         - Se `docs/curso/` já existir, leia o checklist e continue de onde parou; não recomece nem \
+         reescreva lição que eu já marquei como feita.\n\
+         - Se eu não disse meu nível nem quanto tempo tenho, pergunte numa rodada só, num bloco \
+         ```argus-ask (nível: nunca mexi / já mexo / quero entender por dentro; duração: 5 lições \
+         curtas ou curso completo). Espere a resposta.\n\
+         \n\
+         Plano, depois da resposta:\n\
+         - De 5 a 8 lições, cada uma com um objetivo só, e o pré-requisito dito no índice.\n\
+         - Mostre o plano em 5 linhas e espere meu ok antes de gravar.\n\
+         \n\
+         Ao gravar, em `docs/curso/`:\n\
+         - `README.md`: índice, pré-requisito e checklist `- [ ] Lição N ...` (é o que retoma o curso).\n\
+         - Um arquivo por lição (`01-...md`).\n\
+         - Em cada lição: objetivo em uma frase; 2 a 4 conceitos explicados com nomes que existem no \
+         projeto; um trecho de código real (copiado do projeto, com o arquivo de origem); um exercício \
+         com o critério de pronto; e uma pergunta de verificação com a resposta dentro de `<details>`.\n\
+         - Nada de código inventado, lorem ipsum ou número de exemplo sem fonte.\n\
+         - Grave a lição 1 e pare para eu ler. Continue a próxima quando eu pedir (ou quando eu \
+         marcar a anterior no checklist).\n\
+         \n\
+         Português do Brasil, direto, sem emoji. Não altere o código do projeto: o curso é \
+         documentação. Se eu pedir outro tema depois (`/teach <tema>`), entra como lição nova no \
+         mesmo índice."
     )
 }
 
@@ -336,7 +370,7 @@ mod tests {
         assert!(p.contains("recomendada"));
         // Uma rodada de cada vez, e que dependa da anterior.
         assert!(p.contains("Uma rodada por vez"));
-        assert!(p.contains("Não siga uma lista fixa"));
+        assert!(p.contains("lista fixa"));
         // O briefing para no documento: não emenda na implementação.
         assert!(p.contains(BRIEFING_FILE));
         assert!(p.contains("espere eu aprovar"));
@@ -378,5 +412,18 @@ mod tests {
         assert!(p.contains("\"Argus\""));
         assert!(p.contains(BRIEFING_FILE));
         assert!(p.contains("Não escreva código"));
+    }
+
+    #[test]
+    fn teach_prompt_retoma_e_espera_o_plano() {
+        let p = teach_prompt("Argus", Some("orquestrador"));
+        assert!(p.contains("\"Argus\"") && p.contains("orquestrador"));
+        assert!(p.contains("docs/curso/") && p.contains("argus-ask"));
+        assert!(p.contains("continue de onde parou"));
+        assert!(p.contains("espere meu ok"));
+        assert!(p.contains("Não altere o código"));
+        // Sem tema (ou só espaço) é o projeto inteiro.
+        assert!(teach_prompt("Argus", None).contains("projeto inteiro"));
+        assert!(teach_prompt("Argus", Some("   ")).contains("projeto inteiro"));
     }
 }

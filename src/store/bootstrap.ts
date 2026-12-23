@@ -6,6 +6,7 @@ import {
   api,
   errorMessage,
   isTaskActive,
+  onMockupEdited,
   onOpcoesAcao,
   onOrch,
   onProjectChanged,
@@ -22,6 +23,7 @@ import { useLayout } from "./layout";
 import { useMural } from "./mural";
 import { activeTab, useWorkbench } from "./workbench";
 import { chatKey, useChat } from "@/views/chat/store";
+import { newId } from "@/views/chat/attachments";
 
 /** A sessão está à vista (aba ativa de algum grupo)? Se não, a atividade nova a deixa "não lida". */
 function noteActivity(task: number): void {
@@ -126,6 +128,20 @@ export function startApp(): () => void {
         plan,
       }),
     ),
+    // Edições do editor de mockup no navegador: entram na caixa da conversa
+    // escolhida quando o mockup foi aberto. O arquivo no disco não muda.
+    onMockupEdited(({ nome, chave, resumo }) => {
+      if (!chave) return;
+      useChat.getState().addAttachment(chave, {
+        id: newId(),
+        kind: "text",
+        name: `edição do mockup · ${nome}`,
+        size: resumo.length,
+        path: null,
+        status: "ready",
+        text: resumo,
+      });
+    }),
   ];
 
   // Carga inicial (os ouvintes acima já estão sendo registrados).

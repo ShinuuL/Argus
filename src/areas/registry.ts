@@ -12,7 +12,6 @@ import ServersArea from "./servers";
 import DevicesArea from "./devices";
 import MetricsArea from "./metrics";
 import TasksArea from "./tasks";
-import SettingsArea from "./settings";
 import AgentsArea from "./agents";
 import AuditArea from "./audit";
 import BackgroundArea from "./background";
@@ -32,6 +31,6 @@ export const AREA_VIEWS: Partial<Record<Area, ComponentType>> = {
   cofre: CofreArea,
   qualidade: QualidadePage,
   lixeira: LixeiraArea,
-  settings: SettingsArea,
+  // Configurações abre como janela flutuante (Shell › SettingsDialog), não como área.
   agents: AgentsArea,
 };

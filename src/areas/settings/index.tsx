@@ -542,7 +542,10 @@ function McpPage() {
   const toggle = (v: boolean) =>
     api.devicesSetAgents(v).then((s) => setOn(s.agentsMcp), (e) => setErr(String(e)));
   return (
-    <PageBody title="Ferramentas MCP" lead="Servidores MCP das conversas de agente: o do Argus (celular) e os da CLI do Claude.">
+    <PageBody
+      title="Ferramentas MCP"
+      lead="Servidores MCP das conversas de agente: o do Argus (celular) e os das CLIs dos provedores (Claude, OpenCode, Codex e Gemini), no escopo global e no do projeto."
+    >
       {err && <div className="err small">{err}</div>}
       <table className="ui-t">
         <thead>
@@ -610,7 +613,7 @@ function AutoworkPage() {
   );
 }
 
-export default function SettingsArea() {
+export default function SettingsArea({ onClose }: { onClose: () => void }) {
   const section = useWorkbench((s) => s.settingsSection);
   const selected = useApp((s) => s.selected);
   const [page, setPage] = useState<Page>(FROM_SECTION[section] ?? "aparencia");
@@ -634,6 +637,19 @@ export default function SettingsArea() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Esc fecha a janela; com o foco num campo, não: a busca limpa com o próprio Esc.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const groups = useMemo(() => {
     const q = fold(query.trim());
     if (!q) return GROUPS;
@@ -645,7 +661,15 @@ export default function SettingsArea() {
   const label = ALL.find((i) => i.id === page)?.label ?? "";
 
   return (
-    <div className="ui-area sa">
+    <div className="sa-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sa-janela" role="dialog" aria-modal="true" aria-label="Configurações">
+        <header className="sa-topo">
+          <h2>Configurações</h2>
+          <button type="button" className="sa-x" title="Fechar (Esc)" aria-label="Fechar" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <div className="sa-corpo">
       <SideList width={220} label="Seções de Configurações">
         <div className="sa-search">
           <input
@@ -742,6 +766,8 @@ export default function SettingsArea() {
           {page !== "memoria" && <AreaStatus>salvo automaticamente</AreaStatus>}
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

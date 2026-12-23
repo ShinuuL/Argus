@@ -11,6 +11,7 @@
 //! | `servers-changed`     | `ServerInfo[]`                                         |
 //! | `runs-changed`        | `RunInfo[]` (builds e servidores de dev)                |
 //! | `run-finished`        | `RunInfo` (uma execução terminou)                      |
+//! | `mockup-edited`       | `Edicao` (resumo vindo do editor de mockup no navegador)|
 //! | `schedules-changed`   | (nada) a lista de tarefas agendadas mudou              |
 //! | `media-local`         | `{ type: "Error", message }` ou `{ type: "Finished" }` |
 use crate::state::AppCtx;
@@ -33,6 +34,8 @@ pub const SERVERS_CHANGED: &str = "servers-changed";
 pub const MEDIA_LOCAL: &str = "media-local";
 pub const RUNS_CHANGED: &str = "runs-changed";
 pub const RUN_FINISHED: &str = "run-finished";
+/// Resumo de edições feitas no mockup aberto no navegador (`Edicao`).
+pub const MOCKUP_EDITADO: &str = "mockup-edited";
 
 /// Espelho serializável de `OrchestratorEvent` (que não deriva `Serialize`).
 ///

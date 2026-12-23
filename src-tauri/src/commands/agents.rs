@@ -409,24 +409,46 @@ pub async fn rate_limits(ctx: State<'_, AppCtx>) -> Result<Vec<serde_json::Value
     Ok(out)
 }
 
-/// Servidores MCP da CLI do Claude (confere a saúde de cada um; leva alguns segundos).
+/// Servidores MCP de todos os provedores registrados (Claude, OpenCode, Codex
+/// e Gemini), no escopo global e no do projeto aberto.
 #[tauri::command]
-pub async fn mcp_list() -> Result<Vec<argus_core::mcp::McpServer>, String> {
-    tauri::async_runtime::spawn_blocking(argus_core::mcp::list).await.map_err(|e| e.to_string())?
+pub async fn mcp_list(project: Option<std::path::PathBuf>) -> Result<Vec<argus_core::mcp::McpDoProvedor>, String> {
+    tauri::async_runtime::spawn_blocking(move || argus_core::mcp::list_all(project.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
 }
 
-/// Adiciona um servidor MCP (`claude mcp add`).
+/// Adiciona um servidor MCP no provedor e escopo escolhidos.
 #[tauri::command]
-pub async fn mcp_add(name: String, transport: String, target: String, args: Vec<String>, scope: String, env: Vec<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || argus_core::mcp::add(&name, &transport, &target, &args, &scope, &env))
+#[allow(clippy::too_many_arguments)]
+pub async fn mcp_add(
+    provider: String,
+    project: Option<std::path::PathBuf>,
+    scope: String,
+    name: String,
+    transport: String,
+    target: String,
+    args: Vec<String>,
+    env: Vec<String>,
+    headers: Vec<String>,
+) -> Result<String, String> {
+    let pedido = argus_core::mcp::NovoMcp { provider, project, scope, name, transport, target, args, env, headers };
+    tauri::async_runtime::spawn_blocking(move || argus_core::mcp::adicionar(&pedido))
         .await
         .map_err(|e| e.to_string())?
 }
 
-/// Remove um servidor MCP (`claude mcp remove`).
+/// Remove um servidor MCP do provedor e escopo escolhidos.
 #[tauri::command]
-pub async fn mcp_remove(name: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || argus_core::mcp::remove(&name)).await.map_err(|e| e.to_string())?
+pub async fn mcp_remove(
+    provider: String,
+    project: Option<std::path::PathBuf>,
+    scope: String,
+    name: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || argus_core::mcp::remover(&provider, project.as_deref(), &scope, &name))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Plugins instalados na CLI do Claude.

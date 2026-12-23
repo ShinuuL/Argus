@@ -427,6 +427,7 @@ _Base: seção 4 do `ESPECIFICACAO_EVOLUCAO.md`, em especial o 4.7 e os testes d
 - [ ] **Conferir o split na janela** com duas conversas de título longo em grupos estreitos.
 - [x] **Comando com sudo vira cartão (03/12/2026).** `SUDO_NOTE` no aviso de sistema pede ao agente um bloco ```argus-sudo em vez de tentar rodar. `SudoCard.tsx` mostra o comando com "Abrir no terminal" (aba do painel inferior: `bash -c "<cmds>; exec $SHELL"`, ou `powershell -NoExit` no Windows), "Copiar" e "Já rodei", que avisa o agente com o turno parado. O `sudo` continua na lista de nocivos.
 - [x] **Conferido num turno real (03/12/2026).** No chat geral, o pedido de instalar o htop voltou como bloco `argus-sudo` e virou cartão. O agente escreveu só `pacman -S htop`; `comSudo` (`SudoCard.tsx`) põe o `sudo` na frente quando falta, e o `SUDO_NOTE` passou a pedir o comando completo. "Abrir no terminal" abriu a aba com `bash -c 'sudo pacman -S htop; echo; exec "${SHELL:-bash}"'`.
+  - (20/12/2026) O "Copiar" só usava `navigator.clipboard` e falhava calado quando a API recusava. Agora cai no `textarea` + `execCommand("copy")` (o mesmo da cópia das mensagens do chat) e o botão mostra "Falhou" quando os dois caminhos falham.
 - [x] **Chat geral no celular (03/12/2026).** `/api/projects` devolve o chat geral primeiro (`"chat_geral": true`). `POST /api/tasks` aceita a pasta dele (criada se faltar), e o acesso somente leitura continua forçado pelo orquestrador. A lista de auto-work do celular esconde o chat geral.
 - [x] **Subagente em segundo plano deixava a conversa ocupada e sumia da tela (03/12/2026).** `host_turn_started` (`claude.rs`) tratava qualquer linha `assistant` como começo de turno, inclusive a de um subagente depois do `result`. A sessão voltava a "trabalhando" e o que o usuário digitava ia para a fila. Agora linha com `parent_tool_use_id` não abre turno. Na interface, "background" passou a contar como rodando: grupo `running` em `subagentGroup` (antes caía em "done" e sumia no "Limpar concluídas"), atividade no cartão, relógio sem depender de `busy` e contagem na árvore. Também entrou uma faixa `BackgroundStrip` na conversa principal, com os subagentes vivos clicáveis.
 - [x] **Conferido num turno real (03/12/2026).** Com um Agent em `run_in_background`, a faixa "1 subagente em segundo plano" apareceu em 6 s com o tempo correndo. O turno principal fechou sem prender a conversa, e o resumo do subagente chegou no turno seguinte.
@@ -683,4 +684,59 @@ Pedido do usuário: usar o City Kit (Industrial) da Kenney no mapa de qualidade,
 ## Faixa de abas do inspetor (18/12/2026)
 
 - [x] A barra de rolagem da faixa de abas sumiu de vez (antes aparecia fina no hover) e a faixa agora rola segurando e arrastando com o mouse (`Tabs` em `src/ui/components.tsx`), sem trocar de aba quando o gesto foi arrasto. `npm run typecheck` e `npm run build` passaram.
+- [x] (20/12/2026) Clique nas abas com a faixa transbordando: o `Tabs` capturava o ponteiro já no aperto para arrastar, e a captura desviava o `click` para a faixa em vez do botão da aba. A captura agora só entra quando o gesto vira arrasto (mais de 4 px), e o flag que suprime o clique é limpo no aperto seguinte. `npm run typecheck` e `npm run build` passaram.
 - [ ] Conferir na janela: arrastar até a última aba, clicar sem arrastar (troca normal) e arrastar depois de abrir uma aba.
+
+## Editor de mockup no navegador (23/12/2026)
+
+Pedido do usuário: reaproveitar `.argus/mockups/` e abrir o mockup no navegador de verdade, podendo selecionar qualquer elemento e editar texto, estilo, classes e estrutura ao vivo; nada é gravado no disco, a mudança volta para a conversa.
+
+- [x] Servidor HTTP só no loopback (`crates/core/src/mockup_editor.rs`): token aleatório na URL, teto de corpo, `no-referrer`, serve `.argus/mockups/` com o cliente injetado antes do `</body>`.
+- [x] Cliente do editor (`crates/core/assets/preview/argus-editar.js`) em shadow DOM: seleção com realce e migalhas, abas Texto/Estilo/Classes/Estrutura, desfazer e "Enviar ao Argus". Nenhuma escrita no disco.
+- [x] Botão "Navegador" na Prévia (`src/views/preview/index.tsx`), comando `mockup_editor_serve`/`mockup_editor_stop` (`src-tauri/src/commands/system.rs`) e entrega do resumo na caixa da conversa pelo evento `mockup-edited` (`src/store/bootstrap.ts`).
+- [x] Conferido rodando: `cargo test -p argus-core mockup_editor` (6 testes, incluindo HTTP real com GET do mockup e POST da edição), `cargo test --workspace`, `cargo check -p argus-desktop`, `npm run typecheck`, `npm run build` e `node --check` do cliente.
+- [x] Conferir no navegador de verdade (23/12/2026, roteiro automatizado): abertura com barra e painel, seleção com migalhas, texto ao vivo com desfazer, cor e raio no estilo, classes com chips, estrutura (Descer corrigido, Subir, Duplicar, Apagar), desfazer de cada uma, POST com token e resumo, nenhum erro de console e o arquivo do mockup intacto (md5 igual antes e depois).
+- [ ] Conferir do lado do Argus o que o navegador enviou: o anexo "edição do mockup · …" tem de aparecer na caixa da conversa (o teste acima confirmou só o POST chegando ao servidor).
+- [x] Google Stitch: sem navegador interno. O Stitch publica um servidor MCP em `https://stitch.googleapis.com/mcp` (SDK oficial `@google/stitch-sdk`, Apache-2.0). O Claude Code autentica com `Authorization: Bearer <token>` + `X-Goog-User-Project` (OAuth/ADC, token expira a cada hora); o OpenCode usa `X-Goog-Api-Key` no `opencode.json` (ou `opencode mcp add stitch --url … --header X-Goog-Api-Key=… --global`). **23/12/2026:** o usuário configurou o MCP no OpenCode; confirmado nesta sessão (`list_projects` respondeu sem erro de autenticação, lista vazia). A tela de MCP do Argus agora também lê e altera os servidores do OpenCode, Gemini e Codex. Continua não confirmado se a API key é gratuita: a página de setup é renderizada por JavaScript atrás do login do Google e não foi possível lê-la.
+
+## MCP de todos os provedores na tela (23/12/2026)
+
+Pedido: todos os servidores MCP na tela, um jeito fácil de adicionar em projeto e globalmente para todos os provedores, e a janela de configuração no desenho do print em todos os temas.
+
+- [x] Backend em `crates/core/src/mcp.rs`: `list_all` (Claude pela CLI; OpenCode, Gemini e Codex pelos arquivos de configuração), `adicionar`/`remover` por provedor e escopo (global/projeto), rodando a CLI na pasta do projeto quando o escopo é de projeto.
+- [x] Tela `src/areas/settings/McpServers.tsx`: um cartão por provedor, escopo por servidor, seletor de projeto, formulário único (provedor, escopo, nome, transporte, comando/URL, variáveis, cabeçalhos) e remoção por provedor. Continua com os plugins do Claude.
+- [x] Conferido rodando: `cargo test --workspace`, `cargo check -p argus-desktop`, `npm run typecheck` e `npm run build`; os comandos reais `opencode mcp add`, `gemini mcp add/remove` e `claude mcp add/remove` no escopo de projeto foram exercitados numa pasta temporária.
+- [ ] Conferir na janela do Argus e nos temas (a janela não abre nesta sessão).
+- [ ] Codex: a CLI não está nesta máquina; o caminho `codex mcp add/remove` compila mas não foi rodado.
+
+## Tela de exemplo no Stitch (23/12/2026)
+
+- [x] Tela "Argus - Ferramentas MCP" gerada pelo Stitch no projeto `projects/12502390830872079569` (tela `9d23b70df9134d8785da4e58c69c9a39`) com o design system "Argus" criado a partir do pedido. HTML gravado em `.argus/mockups/stitch-ferramentas-mcp.html`.
+- [ ] Conferir na Prévia do Argus: o mockup usa o Tailwind por CDN e as fontes do Google (recurso externo), então precisa de internet para renderizar igual ao Stitch.
+- [ ] Validar o editor do navegador nesta tela: selecionar, editar as quatro abas, desfazer e enviar para a conversa (ainda sem navegador disponível nesta sessão).
+
+## Prompt curto para o Stitch (23/12/2026)
+
+Pedido: sanitizar o que vai para o Stitch para não mandar prompt longo, usando a skill estilos-ui como base.
+
+- [x] `.claude/skills/stitch-prompt/SKILL.md`: as seis partes do prompt (produto, tela, estrutura, conteúdo, estilo vindo da estilos-ui, restrições), teto de 1.500 caracteres por chamada e o que nunca sai da máquina (código, caminhos, logs, segredos, nomes de cliente).
+- [x] `scripts/prompt-stitch.mjs`: corta blocos de código, linhas de log e stack trace, caminhos, URLs, e-mails, chaves e strings longas; mede o resultado e avisa quando passa do limite. Testado com arquivo, stdin e limite baixo.
+
+## /teach na caixa de mensagem (23/12/2026)
+
+- [x] Comando local `/teach [tema]` (apelidos `ensinar` e `curso`): monta o roteiro de um curso sobre o projeto em `docs/curso/`, retomável pelo checklist do índice. O texto fica em `polish::teach_prompt`, exposto por `chat_teach_prompt` e listado em `LOCAL_COMMANDS`; a caixa recebe o roteiro e o usuário confere antes de enviar. Vale para todos os provedores, não só o Claude.
+- [ ] Conferir na janela: digitar `/teach` na caixa e ver o roteiro entrar no rascunho.
+
+## Briefing mais curto e por CLI (23/12/2026)
+
+- [x] `polish::briefing_prompt` encurtado (2.514 → 2.046 caracteres) e adaptado às CLIs: usa a ferramenta de pergunta nativa quando ela existe e o bloco `argus-ask` como reserva. Regras mantidas: uma rodada por vez, opção recomendada, parar cedo, não mexer em arquivo, gravar o `BRIEFING.md` e esperar aprovação. `cargo test --workspace` passa.
+- [x] Skill `stitch-prompt` ganhou "Depois da geração": gravar em `.argus/mockups/`, editar pelo Navegador, CDN do Stitch exige internet e refinar com `edit_screens` em vez de regenerar.
+
+## Configurações como janela flutuante (23/12/2026)
+
+Pedido: a configuração numa janela flutuante como o VS Code e o Claude Desktop (o desenho do print enviado).
+
+- [x] A área "settings" virou o gatilho de uma janela modal sobre o app (`sa-scrim`/`sa-janela` em `src/areas/settings/settings-area.css`), com cabeçalho "Configurações", X, Esc e clique no véu para fechar; ao fechar, volta a área que estava à vista. O conteúdo é o mesmo (busca, grupos, páginas), só mudou a moldura.
+- [x] `src/shell/Shell.tsx`: com settings ligada, o chat por trás continua montado e visível, e a janela é desenhada por cima. `AREA_VIEWS` não tem mais settings; `openAreaTab`/`openPageTab` abrem a janela em vez de uma aba.
+- [x] Gates: `npm run typecheck` e `npm run build` passam.
+- [ ] Conferir na janela e nos temas: véu, rolagem da lista e do conteúdo, Esc com o foco na busca (limpa a busca em vez de fechar) e o retorno à área anterior.

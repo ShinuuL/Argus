@@ -21,6 +21,7 @@ import type {
   Lixo,
   Limpo,
   Mockup,
+  MockupEditorInfo,
   PreviewPlugin,
   AuditExportResult,
   AuditFacets,
@@ -288,11 +289,33 @@ export interface McpServer {
   status_text: string;
   /** Conector da conta no claude.ai (não se remove pela CLI). */
   remote: boolean;
+  /** "global", "project" ou vazio quando a CLI não diz de onde veio. */
+  scope: string;
 }
-export const mcpList = (): Promise<McpServer[]> => invoke("mcp_list");
-export const mcpAdd = (a: { name: string; transport: "stdio" | "http" | "sse"; target: string; args: string[]; scope: "local" | "user" | "project"; env: string[] }): Promise<string> =>
-  invoke("mcp_add", a);
-export const mcpRemove = (name: string): Promise<string> => invoke("mcp_remove", { name });
+
+/** Servidores MCP de um provedor (ver `argus_core::mcp::McpDoProvedor`). */
+export interface McpDoProvedor {
+  provider: string;
+  label: string;
+  /** A CLI foi achada no PATH: adicionar e remover funcionam. */
+  disponivel: boolean;
+  erro: string | null;
+  servidores: McpServer[];
+}
+export const mcpList = (project: Path | null): Promise<McpDoProvedor[]> => invoke("mcp_list", { project });
+export const mcpAdd = (a: {
+  provider: string;
+  project: Path | null;
+  scope: "global" | "project";
+  name: string;
+  transport: "stdio" | "http" | "sse";
+  target: string;
+  args: string[];
+  env: string[];
+  headers: string[];
+}): Promise<string> => invoke("mcp_add", a);
+export const mcpRemove = (a: { provider: string; project: Path | null; scope: string; name: string }): Promise<string> =>
+  invoke("mcp_remove", a);
 export interface Plugin {
   /** "nome@marketplace". */
   id: string;
@@ -701,6 +724,16 @@ export const previewPluginStatus = (project: Path): Promise<PreviewPlugin> => in
 export const previewPluginInstall = (project: Path): Promise<PreviewPlugin> => invoke("preview_plugin_install", { project });
 /** Mockups gravados em `.argus/mockups/` do projeto, do mais recente ao mais antigo. */
 export const previewMockups = (project: Path): Promise<Mockup[]> => invoke("preview_mockups", { project });
+
+/**
+ * Sobe o servidor local do editor de mockup e devolve a URL para abrir no
+ * navegador. `chave` é a conversa que recebe as edições; nada é gravado em disco.
+ */
+export const mockupEditorServe = (project: Path, name: string, chave: string): Promise<MockupEditorInfo> =>
+  invoke("mockup_editor_serve", { project, name, chave });
+
+/** Encerra o servidor do editor de mockup, se houver. */
+export const mockupEditorStop = (): Promise<void> => invoke("mockup_editor_stop");
 /** HTML de um mockup (só nome simples dentro de `.argus/mockups/`). */
 export const previewMockupRead = (project: Path, name: string): Promise<string> => invoke("preview_mockup_read", { project, name });
 

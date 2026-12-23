@@ -1323,6 +1323,22 @@ export interface Mockup {
   bytes: number;
 }
 
+/** Servidor do editor de mockup no navegador (`argus_core::mockup_editor::EditorInfo`). */
+export interface MockupEditorInfo {
+  /** URL da página, já com o token. */
+  url: string;
+  port: number;
+}
+
+/** Edição vinda do navegador (evento `mockup-edited`). */
+export interface MockupEdited {
+  nome: string;
+  /** Conversa de destino: chave do chat (tarefa ou rascunho). */
+  chave: string;
+  /** Texto pronto para o agente. */
+  resumo: string;
+}
+
 export interface PreviewPlugin {
   instalado: boolean;
   atualizado: boolean;

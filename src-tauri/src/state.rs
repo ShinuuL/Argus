@@ -44,6 +44,8 @@ pub struct AppCtx {
     pub audio: OnceLock<crate::commands::media::LocalAudio>,
     /// Screen-Mirror (celulares Android) rodando como processo auxiliar.
     pub mirror: ScreenMirror,
+    /// Servidor do editor de mockup no navegador (um por vez).
+    pub mockup_editor: Mutex<Option<argus_core::mockup_editor::EditorMockup>>,
 }
 
 /// Caminho do banco: `ARGUS_DB` (testes) ou `<pasta de dados>/argus.db`.
@@ -143,6 +145,7 @@ impl AppCtx {
             sys: Arc::new(Mutex::new(None)),
             audio: OnceLock::new(),
             mirror: ScreenMirror::new(data_file("screen_mirror.json")),
+            mockup_editor: Mutex::new(None),
         }
     }
 

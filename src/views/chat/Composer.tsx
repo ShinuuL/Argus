@@ -35,6 +35,7 @@ import {
   chatAttachmentFromPath,
   chatAttachmentsCleanup,
   chatBriefingPrompt,
+  chatTeachPrompt,
   chatPolishPrompt,
   chatPickFiles,
   chatProjectFiles,
@@ -617,6 +618,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       const text = await chatBriefingPrompt(projectName(workdir));
       useChat.getState().setDraft(key, args ? `${text}\n\nContexto que já tenho: ${args}` : text);
       setNotice({ tone: "info", text: "Roteiro da entrevista na caixa. Confira e envie." });
+      input.current?.focus();
+      return;
+    }
+    if (command.name === "teach") {
+      const text = await chatTeachPrompt(projectName(workdir), args || null);
+      useChat.getState().setDraft(key, text);
+      setNotice({ tone: "info", text: "Roteiro do curso na caixa. Confira e envie." });
       input.current?.focus();
       return;
     }

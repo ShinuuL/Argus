@@ -172,6 +172,13 @@ export async function chatBriefingMissing(project: Path): Promise<boolean> {
   return (await call<boolean>("chat_briefing_missing", { project }).catch(() => false)) ?? false;
 }
 
+/** Roteiro do `/teach`: curso sobre o projeto para pôr na caixa. */
+export async function chatTeachPrompt(project: string | null, tema: string | null): Promise<string> {
+  const text = await call<string>("chat_teach_prompt", { project, tema });
+  if (!text) throw new Error("O curso guiado ainda não está disponível nesta versão.");
+  return text;
+}
+
 const capsCache = new Map<string, Promise<AgentCapabilities | null>>();
 
 /**

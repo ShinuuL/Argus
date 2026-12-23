@@ -161,6 +161,8 @@ function MockupView({ mockups, destino }: { mockups: MockupDe[]; destino: ChatKe
   const [html, setHtml] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [aparelho, setAparelho] = useAparelho();
+  /** Servidor do editor no navegador em execução (um por vez, no backend). */
+  const [editor, setEditor] = useState<{ url: string; port: number; nome: string } | null>(null);
   const atual = mockups.find((m) => m.nome === nome) ?? mockups[0];
   const ref = useRef<HTMLIFrameElement>(null);
   // O `srcdoc` com sandbox roda numa origem opaca: a mensagem chega com origem
@@ -194,6 +196,24 @@ function MockupView({ mockups, destino }: { mockups: MockupDe[]; destino: ChatKe
     };
   }, [atual.base, atual.nome, atual.alterado]);
 
+  // Abre o mockup no navegador de verdade, com o editor injetado. O servidor
+  // fica no loopback e o que for editado volta como texto para esta conversa.
+  const abrirNoNavegador = () => {
+    if (!destino) {
+      setErro("Abra uma conversa para receber as edições feitas no navegador.");
+      return;
+    }
+    void act(async () => {
+      const info = await api.mockupEditorServe(atual.base, atual.nome, destino);
+      setEditor({ ...info, nome: atual.nome });
+      await api.systemOpenUrl(info.url);
+    }, setErro);
+  };
+  const pararNavegador = () => void act(async () => {
+    await api.mockupEditorStop();
+    setEditor(null);
+  }, setErro);
+
   return (
     <>
       <div className="pv-bar">
@@ -213,6 +233,18 @@ function MockupView({ mockups, destino }: { mockups: MockupDe[]; destino: ChatKe
         <span className="pv-state pv-mk-hora">{horaPt(atual.alterado)}</span>
         <div className="pv-actions">
           <BotaoApontar ap={ap} dica="Apontar elementos do mockup para a conversa" />
+          <button
+            title={destino ? "Abrir no navegador com o editor do Argus (texto, estilo, classes e estrutura)" : "Abra uma conversa para receber as edições"}
+            disabled={!destino}
+            onClick={abrirNoNavegador}
+          >
+            <Icon name="globe" size={14} /> Navegador
+          </button>
+          {editor && (
+            <button title={`Parar o servidor do editor em 127.0.0.1:${editor.port} (${editor.nome})`} onClick={pararNavegador}>
+              <Icon name="stop" size={14} />
+            </button>
+          )}
           <SeletorAparelho valor={aparelho} onChange={setAparelho} />
         </div>
       </div>
@@ -229,7 +261,8 @@ function MockupView({ mockups, destino }: { mockups: MockupDe[]; destino: ChatKe
       <p className="pv-note">
         Mockup gravado pelo agente em <code>.argus/mockups/</code>
         {atual.isolada ? " da cópia isolada desta conversa" : ""}. Responda na conversa qual opção segue ou o que ajustar
-        {ap.plugin === "ativo" ? ", ou use Apontar para mandar um elemento dele." : "."}
+        {ap.plugin === "ativo" ? ", use Apontar para mandar um elemento dele" : ""}. Em <b>Navegador</b> o mockup abre no seu
+        navegador com o editor do Argus: o que você mudar volta como texto para a conversa, sem gravar o arquivo.
       </p>
     </>
   );

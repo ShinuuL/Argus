@@ -317,6 +317,7 @@ fn main() {
             extra_chat::polish_mode_set,
             extra_chat::chat_briefing_prompt,
             extra_chat::chat_briefing_missing,
+            extra_chat::chat_teach_prompt,
             // auto-work
             autowork::autowork_get_settings,
             autowork::autowork_set_settings,
@@ -471,6 +472,8 @@ fn main() {
             system::preview_plugin_install,
             system::preview_mockups,
             system::preview_mockup_read,
+            system::mockup_editor_serve,
+            system::mockup_editor_stop,
             system::app_info,
             // ponte de validação
             ponte::ponte_ligada,

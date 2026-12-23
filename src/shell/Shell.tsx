@@ -11,9 +11,10 @@
  * inferior é expandido em tela cheia. As demais áreas montam
  * src/areas/<area>/index.tsx.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { AREA_VIEWS } from "@/areas/registry";
+import SettingsArea from "@/areas/settings";
 import TerminalArea from "@/areas/terminal";
 import { InstallPrompt } from "@/views/deps";
 import ProjectsView from "@/views/projects";
@@ -67,9 +68,13 @@ export function Shell() {
     if (wb.groups.every((g) => g.tabs.length === 0)) wb.openNewChat(useApp.getState().selected);
   }, [ready]);
 
+  // Configurações não é mais uma área de tela cheia: ela abre como janela
+  // flutuante por cima do que estava à vista (a área continua sendo o gatilho,
+  // então barra de ícones, paleta e atalhos seguem funcionando).
+  const emConfig = area === "settings";
   // "chat" e "terminal" usam o layout da conversa; as demais vêm do registry.
-  const Full = AREA_VIEWS[area];
-  const chatVisible = area === "chat" || area === "terminal";
+  const Full = emConfig ? null : AREA_VIEWS[area];
+  const chatVisible = area === "chat" || area === "terminal" || emConfig;
   const termFull = area === "terminal";
 
   return (
@@ -110,9 +115,25 @@ export function Shell() {
       </div>
       <StatusBar />
       <CommandPalette />
+      <SettingsDialog />
       <EditorSettingsDialog />
       <InstallPrompt />
       <Tooltips />
     </div>
   );
+}
+
+/**
+ * Configurações como janela flutuante: a área "settings" só a liga. Fechar
+ * volta para a área que estava à vista antes (o app de trás não muda).
+ */
+function SettingsDialog() {
+  const area = useLayout((s) => s.area);
+  const aberto = area === "settings";
+  const antes = useRef(area === "settings" ? "chat" : area);
+  useEffect(() => {
+    if (area !== "settings") antes.current = area;
+  }, [area]);
+  if (!aberto) return null;
+  return <SettingsArea onClose={() => useLayout.getState().setArea(antes.current)} />;
 }

@@ -26,6 +26,7 @@ pub mod mcp;
 pub mod mcp_server;
 pub mod memory;
 pub mod metrics;
+pub mod mockup_editor;
 pub mod monitor;
 pub mod mural;
 pub mod outbox;

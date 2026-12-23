@@ -62,13 +62,16 @@ export function Tabs({ children, className, label }: { children: ReactNode; clas
     let suprimir = false;
     const apertar = (e: PointerEvent) => {
       if (e.button !== 0 || e.pointerType === "touch" || el.scrollWidth <= el.clientWidth) return;
+      // Sem captura no aperto: com ela o pointerup vai para a faixa e o click
+      // deixa de chegar no botão da aba. A captura entra só quando vira arrasto.
+      suprimir = false;
       arrasto = { x: e.clientX, esquerda: el.scrollLeft, id: e.pointerId, moveu: false };
-      el.setPointerCapture(e.pointerId);
     };
     const mover = (e: PointerEvent) => {
       if (!arrasto || e.pointerId !== arrasto.id) return;
       const dx = e.clientX - arrasto.x;
       if (!arrasto.moveu && Math.abs(dx) < 4) return;
+      if (!arrasto.moveu) el.setPointerCapture(e.pointerId);
       arrasto.moveu = true;
       el.setAttribute("data-arrastando", "");
       el.scrollLeft = arrasto.esquerda - dx;

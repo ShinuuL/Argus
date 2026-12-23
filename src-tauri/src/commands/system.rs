@@ -3,7 +3,8 @@ use super::{blocking, err};
 use crate::state::AppCtx;
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{AppHandle, State};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -199,6 +200,54 @@ pub async fn preview_mockups(project: PathBuf) -> Result<Vec<argus_core::previa:
 #[tauri::command]
 pub async fn preview_mockup_read(project: PathBuf, name: String) -> Result<String, String> {
     blocking(move || argus_core::previa::ler_mockup(&project, &name).map(|h| argus_core::previa::mockup_apontavel(&h))).await
+}
+
+/// O que a interface precisa para abrir o editor no navegador.
+#[derive(Clone, Debug, Serialize)]
+pub struct MockupEditorInfo {
+    pub url: String,
+    pub port: u16,
+}
+
+/// Sobe o servidor local do editor de mockup e devolve a URL para abrir no
+/// navegador. `chave` é a conversa que recebe as edições (o evento
+/// `mockup-edited`); cada envio do navegador NÃO grava o arquivo.
+#[tauri::command]
+pub async fn mockup_editor_serve(
+    app: AppHandle,
+    project: PathBuf,
+    name: String,
+    chave: String,
+) -> Result<MockupEditorInfo, String> {
+    {
+        let ctx = app.state::<AppCtx>();
+        let antigo = ctx.mockup_editor.lock().map_err(err)?.take();
+        if let Some(mut antigo) = antigo {
+            antigo.parar();
+        }
+    }
+    let janela = app.clone();
+    let ao_editar: Arc<dyn Fn(argus_core::mockup_editor::Edicao) + Send + Sync> = Arc::new(move |edicao| {
+        let _ = janela.emit(crate::events::MOCKUP_EDITADO, edicao);
+    });
+    let editor = argus_core::mockup_editor::iniciar(project, name, chave, ao_editar).await?;
+    let info = editor.info().clone();
+    {
+        let ctx = app.state::<AppCtx>();
+        *ctx.mockup_editor.lock().map_err(err)? = Some(editor);
+    }
+    Ok(MockupEditorInfo { url: info.url, port: info.port })
+}
+
+/// Encerra o servidor do editor de mockup, se houver.
+#[tauri::command]
+pub async fn mockup_editor_stop(app: AppHandle) -> Result<(), String> {
+    let ctx = app.state::<AppCtx>();
+    let antigo = ctx.mockup_editor.lock().map_err(err)?.take();
+    if let Some(mut antigo) = antigo {
+        antigo.parar();
+    }
+    Ok(())
 }
 
 /// Foto da janela do Argus, em PNG (base64), para o "Apontar na tela" mandar o

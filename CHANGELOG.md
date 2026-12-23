@@ -7,6 +7,34 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
+## 0.1.20 — 2026-12-23
+
+MCP em todos os provedores, editor de mockup no navegador e configurações em janela
+flutuante. Nenhuma mudança no formato dos dados salvos.
+
+- **MCP de todos os provedores.** Ferramentas MCP lista e configura servidores do Claude
+  Code, OpenCode, Codex e Gemini, no escopo global ou do projeto, com um formulário só
+  (transporte, comando ou URL, variáveis e cabeçalhos).
+- **Configurações em janela flutuante.** Saiu a área de tela cheia: a janela abre sobre o
+  app, fecha com X, Esc ou clique no véu, e volta à área anterior. Mesmo desenho em todos
+  os temas.
+- **Editar mockup no navegador.** Prévia › Mockups › Navegador serve `.argus/mockups/` no
+  loopback e injeta um editor com seleção, texto, estilo, classes, estrutura e desfazer.
+  Nada é gravado no disco: o resumo volta para a caixa da conversa.
+- **`/teach`.** Comando local que monta um curso sobre o projeto em `docs/curso/`,
+  retomável pelo checklist, em vez de mandar um prompt gigante de uma vez.
+- **Briefing mais curto.** O roteiro da entrevista encolheu e usa a ferramenta de pergunta
+  nativa da CLI quando ela existe, com o bloco `argus-ask` como reserva.
+- **Custo e contexto.** O seletor mostra o nome e a versão que a CLI resolve (Opus 5.6, e
+  a variante 1M quando oferecida), a compactação vale também no meio do turno, subagentes
+  usam Sonnet por padrão, há orçamento e fallback, e cada tarefa mostra custo acumulado e
+  contexto médio por chamada, com aviso em 80% do gasto do dia.
+- **Sessões de projetos removidos.** Pasta apagada deixa de ficar pendurada no app: as
+  sessões ligadas a ela são encerradas, preservando worktrees isolados cuja pasta
+  original sumiu.
+- **Pequenos acertos.** Frases da interface começam com maiúscula; a faixa de abas não
+  perde o clique quando transborda; o "Copiar" do cartão de sudo mostra quando falhou.
+
 ## 0.1.10 — 2026-12-02
 
 Volta o instalador do Windows, agora assinado com a chave nova, e três correções
