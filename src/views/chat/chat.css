@@ -18,6 +18,10 @@
   background: var(--bg-control); color: var(--text); font-size: var(--fs-2); cursor: default;
 }
 .chat-usage small { color: var(--text-faint); }
+.chat-usage-alert {
+  flex: none; padding: 2px 7px; border-radius: var(--radius-lg);
+  background: var(--bg-control); color: var(--warn); font-size: var(--fs-1); white-space: nowrap;
+}
 
 /* ------------------------------------------------------------- conversa */
 .chat-list {

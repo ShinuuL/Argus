@@ -17,6 +17,7 @@ import { CavemanAction } from "./caveman";
 import { Dot, ThinkingRow, TimelineItem, ToolRow, toolSummary } from "./ToolRow";
 import {
   noticeSummary,
+  capitalizeSentenceStart,
   splitTurns,
   stepsCut,
   stepsLabel,
@@ -578,7 +579,7 @@ export function WorkingLine({ activity, stalledMin }: { activity?: string; stall
         <Icon name="clock" size={14} />
         <span className="cv-working-text">
           {`Parado: a CLI não responde há ${stalledMin < 1 ? "menos de 1" : stalledMin} min`}
-          {activity ? ` · último passo: ${activity}` : ""}
+          {activity ? ` · último passo: ${capitalizeSentenceStart(activity)}` : ""}
         </span>
       </div>
     );
@@ -591,7 +592,7 @@ export function WorkingLine({ activity, stalledMin }: { activity?: string; stall
           <path d="M2 13l4-6 4 4 4-7 4 5" />
         </svg>
       </span>
-      <span className="cv-working-text">{activity ?? "trabalhando…"}</span>
+      <span className="cv-working-text">{capitalizeSentenceStart(activity ?? "trabalhando…")}</span>
     </div>
   );
 }

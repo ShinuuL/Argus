@@ -7,7 +7,8 @@
 use super::provider::AgentEvent;
 
 /// Tamanho máximo (em caracteres) da parte de conversa do resumo.
-pub const MAX_CHARS: usize = 24_000;
+/// Mantém o pedido inicial e o contexto recente sem regravar histórico demais.
+pub const MAX_CHARS: usize = 16_000;
 
 /// Corta o meio de `text` quando passa de `max` caracteres, avisando do corte.
 /// Fica o começo (um terço) e o fim (dois terços): o fim é o que mais importa
@@ -33,7 +34,9 @@ fn relevant<'a>(events: &'a [AgentEvent], to: &str, resumed: bool) -> &'a [Agent
     if !resumed {
         return events;
     }
-    let left = events.iter().rposition(|e| matches!(e, AgentEvent::ProviderSwitch { from, .. } if from == to));
+    let left = events
+        .iter()
+        .rposition(|e| matches!(e, AgentEvent::ProviderSwitch { from, .. } if from == to));
     match left {
         Some(i) => &events[i..],
         None => events,
@@ -63,23 +66,43 @@ pub fn build_context(
             "[Contexto montado pelo Argus. Esta conversa vinha sendo atendida por outro agente ({from_name}); você continua a partir daqui, na mesma pasta de trabalho. Abaixo, o resumo da conversa até aqui: pedidos do usuário e respostas do agente, sem a saída das ferramentas. Não responda a este bloco: responda ao pedido que vem depois dele.]"
         )
     };
-    build(relevant(events, to, resumed), intro, changed_files, max_chars, resumed)
+    build(
+        relevant(events, to, resumed),
+        intro,
+        changed_files,
+        max_chars,
+        resumed,
+    )
 }
 
 /// Contexto para um ramo criado pelo Argus em provedores sem fork na CLI.
 /// Diz ao agente que é uma cópia da conversa, não uma troca de agente.
-pub fn build_fork_context(events: &[AgentEvent], changed_files: &[String], max_chars: usize) -> String {
+pub fn build_fork_context(
+    events: &[AgentEvent],
+    changed_files: &[String],
+    max_chars: usize,
+) -> String {
     let intro = "[Contexto montado pelo Argus. Este é um ramo da conversa original: o histórico foi copiado, mas a sessão da CLI é nova. Abaixo, o resumo do que aconteceu até aqui: pedidos do usuário e respostas do agente, sem a saída das ferramentas. Não responda a este bloco: responda ao pedido que vem depois dele.]";
     build(events, intro.to_string(), changed_files, max_chars, false)
 }
 
-fn build(events: &[AgentEvent], intro: String, changed_files: &[String], max_chars: usize, resumed: bool) -> String {
+fn build(
+    events: &[AgentEvent],
+    intro: String,
+    changed_files: &[String],
+    max_chars: usize,
+    resumed: bool,
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     for ev in events {
         match ev {
             // Só o agente principal: eventos de subagente (`Scoped`) ficam de fora.
-            AgentEvent::User(t) if !t.trim().is_empty() => lines.push(format!("Usuário: {}", t.trim())),
-            AgentEvent::Text(t) if !t.trim().is_empty() => lines.push(format!("Agente: {}", t.trim())),
+            AgentEvent::User(t) if !t.trim().is_empty() => {
+                lines.push(format!("Usuário: {}", t.trim()))
+            }
+            AgentEvent::Text(t) if !t.trim().is_empty() => {
+                lines.push(format!("Agente: {}", t.trim()))
+            }
             _ => {}
         }
     }
@@ -99,7 +122,10 @@ fn build(events: &[AgentEvent], intro: String, changed_files: &[String], max_cha
             out.push_str(&format!("- {f}\n"));
         }
         if changed_files.len() > MAX_FILES {
-            out.push_str(&format!("- (e mais {} arquivos)\n", changed_files.len() - MAX_FILES));
+            out.push_str(&format!(
+                "- (e mais {} arquivos)\n",
+                changed_files.len() - MAX_FILES
+            ));
         }
     }
     out.push_str("\n\n[Fim do contexto. Pedido atual do usuário:]");
@@ -112,7 +138,10 @@ mod tests {
     use serde_json::json;
 
     fn sw(from: &str, to: &str) -> AgentEvent {
-        AgentEvent::ProviderSwitch { from: from.into(), to: to.into() }
+        AgentEvent::ProviderSwitch {
+            from: from.into(),
+            to: to.into(),
+        }
     }
 
     #[test]
@@ -120,23 +149,45 @@ mod tests {
         let events = vec![
             AgentEvent::User("crie o módulo de login".into()),
             AgentEvent::Session("s1".into()),
-            AgentEvent::ToolUse { name: "Write".into(), input: json!({"file_path": "login.rs", "content": "SEGREDO_DA_FERRAMENTA"}) },
+            AgentEvent::ToolUse {
+                name: "Write".into(),
+                input: json!({"file_path": "login.rs", "content": "SEGREDO_DA_FERRAMENTA"}),
+            },
             AgentEvent::Text("interno do subagente".into()).scoped(Some("toolu_1")),
             AgentEvent::Text("Criei o módulo em login.rs.".into()),
             AgentEvent::Raw("aviso do stderr".into()),
-            AgentEvent::Result { ok: true, summary: "fim".into(), cost: None },
+            AgentEvent::Result {
+                ok: true,
+                summary: "fim".into(),
+                cost: None,
+            },
             sw("claude", "opencode"),
         ];
-        let c = build_context(&events, "opencode", "Claude Code", false, &["login.rs".into()], MAX_CHARS);
+        let c = build_context(
+            &events,
+            "opencode",
+            "Claude Code",
+            false,
+            &["login.rs".into()],
+            MAX_CHARS,
+        );
         assert!(c.contains("Usuário: crie o módulo de login"));
         assert!(c.contains("Agente: Criei o módulo em login.rs."));
         assert!(c.contains("Arquivos alterados até aqui:\n- login.rs"));
         assert!(c.contains("outro agente (Claude Code)"));
         assert!(c.ends_with("[Fim do contexto. Pedido atual do usuário:]"));
-        for absent in ["SEGREDO_DA_FERRAMENTA", "interno do subagente", "aviso do stderr", "s1"] {
+        for absent in [
+            "SEGREDO_DA_FERRAMENTA",
+            "interno do subagente",
+            "aviso do stderr",
+            "s1",
+        ] {
             assert!(!c.contains(absent), "{absent} não devia entrar: {c}");
         }
-        assert_eq!(build_context(&[], "opencode", "Claude Code", false, &[], MAX_CHARS), "");
+        assert_eq!(
+            build_context(&[], "opencode", "Claude Code", false, &[], MAX_CHARS),
+            ""
+        );
     }
 
     #[test]
@@ -157,7 +208,9 @@ mod tests {
     fn long_history_loses_the_middle_with_a_notice() {
         let mut events = vec![AgentEvent::User("PRIMEIRO pedido".into())];
         for i in 0..400 {
-            events.push(AgentEvent::Text(format!("resposta intermediária número {i} com algum texto para ocupar espaço")));
+            events.push(AgentEvent::Text(format!(
+                "resposta intermediária número {i} com algum texto para ocupar espaço"
+            )));
         }
         events.push(AgentEvent::User("ÚLTIMO pedido".into()));
         let c = build_context(&events, "opencode", "Claude Code", false, &[], 2_000);

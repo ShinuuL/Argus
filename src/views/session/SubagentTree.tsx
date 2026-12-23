@@ -1,5 +1,5 @@
 /** Árvore de subagentes da sessão (somente leitura): status e duração de cada um. */
-import { subagentDuration, subagentStatus, subagentStatusLabel, type SubagentNode } from "./events";
+import { capitalizeSentenceStart, subagentDuration, subagentModelLabel, subagentStatus, subagentStatusLabel, type SubagentNode } from "./events";
 
 export interface SubagentTreeProps {
   nodes: SubagentNode[];
@@ -29,19 +29,20 @@ export function SubagentTree({ nodes, selected, taskActive, now, onSelect }: Sub
       {nodes.map((node) => {
         const status = subagentStatus(node, taskActive);
         const duration = subagentDuration(node, status, now);
-        const name = node.description || node.subagent_type || node.id;
+        const model = subagentModelLabel(node.model);
+        const name = capitalizeSentenceStart(node.description || node.subagent_type || node.id);
         return (
           <button
             key={node.id}
             className={selected === node.id ? "ses-tree-row sel" : "ses-tree-row"}
             style={{ paddingLeft: 22 + node.depth * 14 }}
             aria-current={selected === node.id}
-            title={`${name}\n${node.subagent_type} · ${subagentStatusLabel(status)}${duration ? ` · ${duration}` : ""}`}
+            title={`${name}\n${node.subagent_type} · ${subagentStatusLabel(status)}${model ? ` · ${model}` : ""}${duration ? ` · ${duration}` : ""}`}
             onClick={() => onSelect(node.id)}
           >
             <span className={`ses-dot ${status}`} aria-hidden="true" />
             <span className="ses-tree-name ellipsis">{name}</span>
-            <span className="ses-tree-meta small muted">{duration ?? subagentStatusLabel(status)}</span>
+            <span className="ses-tree-meta small muted">{[model, duration ?? subagentStatusLabel(status)].filter(Boolean).join(" · ")}</span>
           </button>
         );
       })}
@@ -75,11 +76,13 @@ export function BackgroundStrip({
         {vivos.length === 1 ? "1 subagente em segundo plano" : `${vivos.length} subagentes em segundo plano`}
       </span>
       {vivos.map((n) => {
-        const name = n.description || n.subagent_type || n.id;
+        const name = capitalizeSentenceStart(n.description || n.subagent_type || n.id);
         const duration = subagentDuration(n, "background", now);
+        const model = subagentModelLabel(n.model);
         return (
-          <button key={n.id} type="button" className="ses-bgstrip-chip" title={`${name}\nAbrir o subagente`} onClick={() => onOpen(n.id)}>
+          <button key={n.id} type="button" className="ses-bgstrip-chip" title={`${name}${model ? ` · ${model}` : ""}\nAbrir o subagente`} onClick={() => onOpen(n.id)}>
             <span className="ellipsis">{name}</span>
+            {model && <span className="muted">{model}</span>}
             {duration && <span className="muted">{duration}</span>}
           </button>
         );

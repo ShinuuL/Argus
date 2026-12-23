@@ -1,10 +1,11 @@
 //! Pasta raiz: escolher, varrer projetos e ligar o monitoramento.
 use super::{blocking, err, monitor};
+use crate::events::WORKSPACE_CHANGED;
 use crate::state::AppCtx;
 use argus_core::workspace::{self, Project};
 use serde::Serialize;
-use crate::events::WORKSPACE_CHANGED;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -16,18 +17,67 @@ pub struct RootInfo {
     pub watch_error: Option<String>,
 }
 
+fn schedule_missing_sessions(app: &AppHandle, projects: &[Project]) {
+    static PENDING: OnceLock<Mutex<std::collections::HashSet<u64>>> = OnceLock::new();
+    let missing: std::collections::HashSet<PathBuf> = projects
+        .iter()
+        .filter(|p| p.missing)
+        .map(|p| p.path.clone())
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let orch = app.state::<AppCtx>().orch.clone();
+    let pending = PENDING.get_or_init(Default::default);
+    let ids: Vec<u64> = {
+        let mut pending = pending.lock().unwrap();
+        orch.tasks()
+            .into_iter()
+            .filter(|t| missing.contains(&t.project) && pending.insert(t.id))
+            .map(|t| t.id)
+            .collect()
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for id in ids {
+            if let Err(e) = orch.delete(id).await {
+                eprintln!("workspace: não foi possível excluir sessão {id} de projeto removido: {e}");
+            }
+            if let Some(pending) = PENDING.get() {
+                pending.lock().unwrap().remove(&id);
+            }
+        }
+        if let Err(e) =
+            tauri::async_runtime::spawn_blocking(move || refresh_root(&app, false)).await
+        {
+            eprintln!("workspace: não foi possível atualizar projetos depois da limpeza: {e}");
+        }
+    });
+}
+
 /// Projetos de `dir`: os varridos mais os que têm sessões e cuja pasta sumiu
 /// (ficam como "pasta ausente" até as sessões serem excluídas).
 fn list_projects(app: &AppHandle, dir: &Path) -> Result<Vec<Project>, String> {
     let ctx = app.state::<AppCtx>();
     let scanned = workspace::scan(dir).map_err(err)?;
     let with_sessions = ctx.orch.tasks().into_iter().map(|t| t.project);
-    Ok(workspace::with_session_projects(dir, scanned, with_sessions))
+    Ok(workspace::with_session_projects(
+        dir,
+        scanned,
+        with_sessions,
+    ))
 }
 
 /// Pastas existentes (as que o watcher e o remoto usam).
 fn existing(projects: &[Project]) -> Vec<PathBuf> {
-    projects.iter().filter(|p| !p.missing).map(|p| p.path.clone()).collect()
+    projects
+        .iter()
+        .filter(|p| !p.missing)
+        .map(|p| p.path.clone())
+        .collect()
 }
 
 /// Varre `dir`, guarda como raiz atual, liga os watchers (o dos projetos e o do
@@ -64,14 +114,21 @@ pub fn open_root(app: &AppHandle, dir: PathBuf) -> Result<RootInfo, String> {
     ctx.remote.set_projects(paths.clone());
     // O Screen-Mirror pode estar dentro da pasta raiz: atualiza o MCP dos agentes.
     ctx.mirror.sync_agent_mcp(Some(&dir));
-    let mut watch_error = monitor::start_watch(app, paths.clone()).err().map(|e| format!("Monitoramento indisponível: {e}"));
+    let mut watch_error = monitor::start_watch(app, paths.clone())
+        .err()
+        .map(|e| format!("Monitoramento indisponível: {e}"));
     if let Err(e) = start_root_watch(app, dir.clone()) {
         watch_error.get_or_insert(format!("Monitoramento da pasta raiz indisponível: {e}"));
     }
     for p in paths {
         monitor::refresh_status(app.clone(), p);
     }
-    Ok(RootInfo { root: dir, projects, watch_error })
+    schedule_missing_sessions(app, &projects);
+    Ok(RootInfo {
+        root: dir,
+        projects,
+        watch_error,
+    })
 }
 
 /// Observa o primeiro nível da raiz: subpasta criada, removida ou renomeada
@@ -99,7 +156,9 @@ fn start_root_watch(app: &AppHandle, dir: PathBuf) -> Result<(), String> {
 /// Devolve None se não há raiz aberta.
 pub fn refresh_root(app: &AppHandle, statuses: bool) -> Result<Option<RootInfo>, String> {
     let ctx = app.state::<AppCtx>();
-    let Some(dir) = ctx.root.lock().map_err(err)?.clone() else { return Ok(None) };
+    let Some(dir) = ctx.root.lock().map_err(err)?.clone() else {
+        return Ok(None);
+    };
     if !dir.is_dir() {
         return Err(format!("a pasta raiz {} não existe mais", dir.display()));
     }
@@ -118,14 +177,21 @@ pub fn refresh_root(app: &AppHandle, statuses: bool) -> Result<Option<RootInfo>,
     let mut watch_error = None;
     if before != after {
         ctx.remote.set_projects(after.clone());
-        watch_error = monitor::start_watch(app, after.clone()).err().map(|e| format!("Monitoramento indisponível: {e}"));
+        watch_error = monitor::start_watch(app, after.clone())
+            .err()
+            .map(|e| format!("Monitoramento indisponível: {e}"));
     }
     for p in &after {
         if statuses || !before.contains(p) {
             monitor::refresh_status(app.clone(), p.clone());
         }
     }
-    let info = RootInfo { root: dir, projects, watch_error };
+    schedule_missing_sessions(app, &projects);
+    let info = RootInfo {
+        root: dir,
+        projects,
+        watch_error,
+    };
     if changed {
         let _ = app.emit(WORKSPACE_CHANGED, &info);
     }
@@ -143,7 +209,12 @@ pub async fn workspace_refresh(app: AppHandle) -> Result<Option<RootInfo>, Strin
 #[tauri::command]
 pub async fn workspace_pick_root(app: AppHandle) -> Result<Option<PathBuf>, String> {
     blocking(move || {
-        Ok(app.dialog().file().set_title("Pasta raiz").blocking_pick_folder().and_then(|f| f.into_path().ok()))
+        Ok(app
+            .dialog()
+            .file()
+            .set_title("Pasta raiz")
+            .blocking_pick_folder()
+            .and_then(|f| f.into_path().ok()))
     })
     .await
 }
@@ -159,7 +230,8 @@ pub async fn workspace_create_project(app: AppHandle, name: String) -> Result<Ro
             root.ok_or_else(|| "Abra uma pasta raiz antes de criar um projeto.".to_string())?
         };
         workspace::create_project(&root, &name).map_err(err)?;
-        refresh_root(&app, false)?.ok_or_else(|| "a pasta raiz fechou durante a criação do projeto".to_string())
+        refresh_root(&app, false)?
+            .ok_or_else(|| "a pasta raiz fechou durante a criação do projeto".to_string())
     })
     .await
 }
@@ -190,11 +262,17 @@ fn remember_root(app: &AppHandle, dir: &Path) {
 /// Pasta raiz do início: `ARGUS_ROOT` (se for pasta) tem prioridade; sem ela,
 /// a última escolhida, se ainda existir. None = abre sem raiz, como antes.
 pub fn startup_root(app: &AppHandle) -> Option<(PathBuf, &'static str)> {
-    if let Some(dir) = std::env::var_os("ARGUS_ROOT").map(PathBuf::from).filter(|d| d.is_dir()) {
+    if let Some(dir) = std::env::var_os("ARGUS_ROOT")
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+    {
         return Some((dir, "ARGUS_ROOT"));
     }
     let ctx = app.state::<AppCtx>();
-    ctx.orch.db().and_then(workspace::last_root).map(|d| (d, "última pasta raiz"))
+    ctx.orch
+        .db()
+        .and_then(workspace::last_root)
+        .map(|d| (d, "última pasta raiz"))
 }
 
 /// Pasta raiz já aberta no início (`ARGUS_ROOT` ou a última escolhida), ou None.
@@ -202,7 +280,11 @@ pub fn startup_root(app: &AppHandle) -> Option<(PathBuf, &'static str)> {
 pub async fn workspace_current(ctx: State<'_, AppCtx>) -> Result<Option<RootInfo>, String> {
     let root = ctx.root.lock().map_err(err)?.clone();
     let projects = ctx.projects.lock().map_err(err)?.clone();
-    Ok(root.map(|root| RootInfo { root, projects, watch_error: None }))
+    Ok(root.map(|root| RootInfo {
+        root,
+        projects,
+        watch_error: None,
+    }))
 }
 
 /// Só varre uma pasta, sem mudar a raiz atual.

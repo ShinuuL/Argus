@@ -50,10 +50,14 @@ pub struct CliFlags {
 /// de `--agents` e daria um falso positivo. Vazio quando não dá: o Enxame
 /// continua igual, só sem mostrar os embutidos ao lado do elenco.
 pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli> {
-    let Some(exe) = which_bin("claude") else { return Vec::new() };
+    let Some(exe) = which_bin("claude") else {
+        return Vec::new();
+    };
     let mut cmd = std::process::Command::new(&exe);
     crate::login_path::clean_child_env(&mut cmd);
-    cmd.args(["agents", "--json"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.args(["agents", "--json"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
@@ -62,7 +66,9 @@ pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli>
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let Ok(out) = cmd.output() else { return Vec::new() };
+    let Ok(out) = cmd.output() else {
+        return Vec::new();
+    };
     if !out.status.success() {
         return Vec::new();
     }
@@ -70,7 +76,17 @@ pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli>
 }
 
 impl CliFlags {
-    pub const ALL: CliFlags = CliFlags { exclude_dynamic: true, partial_messages: true, plan: true, bypass: true, effort: true, limits: true, agents: true, hook_events: true, permission_prompt_tool: true };
+    pub const ALL: CliFlags = CliFlags {
+        exclude_dynamic: true,
+        partial_messages: true,
+        plan: true,
+        bypass: true,
+        effort: true,
+        limits: true,
+        agents: true,
+        hook_events: true,
+        permission_prompt_tool: true,
+    };
 
     /// Lê do texto do `claude --help`.
     pub fn from_help(help: &str) -> Self {
@@ -88,6 +104,23 @@ impl CliFlags {
     }
 }
 
+fn project_sets_subagent_model(cwd: &Path) -> bool {
+    ["settings.json", "settings.local.json"].iter().any(|file| {
+        let path = cwd.join(".claude").join(file);
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|settings| {
+                settings
+                    .pointer("/env/CLAUDE_CODE_SUBAGENT_MODEL")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .map(str::to_string)
+            })
+            .is_some_and(|value| !value.is_empty())
+    })
+}
+
 impl ClaudeProvider {
     pub fn new() -> Self {
         Self::default()
@@ -102,7 +135,10 @@ impl ClaudeProvider {
 
     fn flags(&self) -> CliFlags {
         *self.flags.get_or_init(|| {
-            let help = which_bin("claude").and_then(|b| run_capture(&b, &["--help"])).map(|(_, out)| out).unwrap_or_default();
+            let help = which_bin("claude")
+                .and_then(|b| run_capture(&b, &["--help"]))
+                .map(|(_, out)| out)
+                .unwrap_or_default();
             CliFlags::from_help(&help)
         })
     }
@@ -110,8 +146,20 @@ impl ClaudeProvider {
     /// Comando base do claude, usado tanto no turno comum quanto no host.
     /// `stream_input` liga `--input-format stream-json`: nesse modo o prompt não
     /// vai na linha de comando, o stdin fica aberto e cada mensagem vira um turno.
-    fn base_command(&self, cwd: &Path, session: Option<&str>, opts: &TurnOptions, stream_input: bool) -> CommandSpec {
+    fn base_command(
+        &self,
+        cwd: &Path,
+        session: Option<&str>,
+        opts: &TurnOptions,
+        stream_input: bool,
+    ) -> CommandSpec {
         let mut c = CommandSpec::new("claude").arg("-p");
+        if std::env::var_os("CLAUDE_CODE_SUBAGENT_MODEL").is_none()
+            && !project_sets_subagent_model(cwd)
+        {
+            c.env
+                .push(("CLAUDE_CODE_SUBAGENT_MODEL".into(), "sonnet".into()));
+        }
         if let Some(s) = session {
             c = c.arg("--resume").arg(s);
             if opts.fork {
@@ -124,7 +172,11 @@ impl ClaudeProvider {
         }
         let flags = self.flags();
         // O esforço vale por processo, como o modelo.
-        if let Some(e) = opts.effort.as_deref().filter(|e| flags.effort && crate::agents::todos::valid_effort(e)) {
+        if let Some(e) = opts
+            .effort
+            .as_deref()
+            .filter(|e| flags.effort && crate::agents::todos::valid_effort(e))
+        {
             c = c.arg("--effort").arg(e);
         }
         // Paridade com a extensão: a CLI pergunta no stdio e o Argus responde.
@@ -136,7 +188,11 @@ impl ClaudeProvider {
             if let Some(b) = opts.max_budget_usd.filter(|b| b.is_finite() && *b > 0.0) {
                 c = c.arg("--max-budget-usd").arg(format!("{b:.2}"));
             }
-            if let Some(m) = opts.fallback_model.as_deref().filter(|m| valid_model_name(m)) {
+            if let Some(m) = opts
+                .fallback_model
+                .as_deref()
+                .filter(|m| valid_model_name(m))
+            {
                 c = c.arg("--fallback-model").arg(m);
             }
         }
@@ -169,11 +225,17 @@ impl ClaudeProvider {
             // o que não está liberado é negado), só leitura liberada e escrita negada.
             // O chat geral soma ao Planejar a web, gravar na pasta pessoal, abrir
             // arquivos e mexer nos processos do usuário (`chat_geral::claude_args`).
-            AccessMode::Plan if crate::chat_geral::is(cwd) => {
-                c.arg("--permission-mode").arg("default").args(crate::chat_geral::claude_args())
+            AccessMode::Plan if crate::chat_geral::is(cwd) => c
+                .arg("--permission-mode")
+                .arg("default")
+                .args(crate::chat_geral::claude_args()),
+            AccessMode::Plan => c
+                .arg("--permission-mode")
+                .arg("default")
+                .args(crate::permissions::plan_args()),
+            AccessMode::Bypass if flags.bypass => {
+                c.arg("--permission-mode").arg("bypassPermissions")
             }
-            AccessMode::Plan => c.arg("--permission-mode").arg("default").args(crate::permissions::plan_args()),
-            AccessMode::Bypass if flags.bypass => c.arg("--permission-mode").arg("bypassPermissions"),
             AccessMode::Bypass => c.arg("--dangerously-skip-permissions"),
             // Sem `plan` na CLI, Planejar cai no padrão (`acceptEdits`).
             _ => c.arg("--permission-mode").arg("acceptEdits"),
@@ -181,10 +243,7 @@ impl ClaudeProvider {
         if stream_input {
             c = c.arg("--input-format").arg("stream-json");
         }
-        c = c
-            .arg("--output-format")
-            .arg("stream-json")
-            .arg("--verbose");
+        c = c.arg("--output-format").arg("stream-json").arg("--verbose");
         // O texto chega aos pedaços enquanto é gerado (vira `TextDelta`).
         if flags.partial_messages {
             c = c.arg("--include-partial-messages");
@@ -208,6 +267,9 @@ impl AgentProvider for ClaudeProvider {
     fn cheap_model(&self) -> Option<String> {
         Some("haiku".into())
     }
+    fn default_model(&self) -> Option<String> {
+        Some("opus".into())
+    }
     fn detect(&self) -> Option<PathBuf> {
         which_bin("claude")
     }
@@ -220,16 +282,27 @@ impl AgentProvider for ClaudeProvider {
     }
 
     fn login_status(&self) -> LoginStatus {
-        let Some(bin) = self.detect() else { return LoginStatus::NotInstalled };
+        let Some(bin) = self.detect() else {
+            return LoginStatus::NotInstalled;
+        };
         if let Some((_, out)) = run_capture(&bin, &["auth", "status"]) {
             if let Some(b) = parse_auth_status(&out) {
-                return if b { LoginStatus::LoggedIn } else { LoginStatus::LoggedOut };
+                return if b {
+                    LoginStatus::LoggedIn
+                } else {
+                    LoginStatus::LoggedOut
+                };
             }
         }
         // Fallback: verifica só a EXISTÊNCIA do arquivo, nunca lê o conteúdo.
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
         match home {
-            Some(ref h) if PathBuf::from(h).join(".claude").join(".credentials.json").exists() => {
+            Some(ref h)
+                if PathBuf::from(h)
+                    .join(".claude")
+                    .join(".credentials.json")
+                    .exists() =>
+            {
                 LoginStatus::LoggedIn
             }
             _ => LoginStatus::Unknown,
@@ -240,12 +313,23 @@ impl AgentProvider for ClaudeProvider {
         CommandSpec::new("claude").arg("auth").arg("login")
     }
 
-    fn task_command(&self, prompt: &str, cwd: &Path, session: Option<&str>, opts: &TurnOptions) -> CommandSpec {
+    fn task_command(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        session: Option<&str>,
+        opts: &TurnOptions,
+    ) -> CommandSpec {
         // `claude -p` sem argumento de prompt lê o prompt da entrada padrão.
         self.base_command(cwd, session, opts, false).stdin(prompt)
     }
 
-    fn host_command(&self, cwd: &Path, session: Option<&str>, opts: &TurnOptions) -> Option<CommandSpec> {
+    fn host_command(
+        &self,
+        cwd: &Path,
+        session: Option<&str>,
+        opts: &TurnOptions,
+    ) -> Option<CommandSpec> {
         // Mesmo comando do turno comum, com entrada em stream-json e sem prompt:
         // o stdin fica aberto e cada turno entra como uma mensagem.
         Some(self.base_command(cwd, session, opts, true))
@@ -272,17 +356,24 @@ impl AgentProvider for ClaudeProvider {
     }
 
     fn host_turn_ended(&self, line: &str) -> bool {
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return false };
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+            return false;
+        };
         v.get("type").and_then(Value::as_str) == Some("result")
     }
 
     fn host_turn_started(&self, line: &str) -> bool {
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return false };
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+            return false;
+        };
         // Linha de subagente (em segundo plano, depois do `result`) não é turno da
         // conversa: sem isto a primeira mensagem dele abria um "turno de segundo
         // plano", a sessão voltava a "trabalhando" e o que o usuário digitasse ia
         // para a fila, justo o que o `run_in_background` existe para evitar.
-        if v.get("parent_tool_use_id").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
+        if v.get("parent_tool_use_id")
+            .and_then(Value::as_str)
+            .is_some_and(|p| !p.is_empty())
+        {
             return false;
         }
         match v.get("type").and_then(Value::as_str) {
@@ -292,12 +383,19 @@ impl AgentProvider for ClaudeProvider {
         }
     }
     fn parse_line(&self, line: &str) -> Vec<AgentEvent> {
-        self.parser.lock().unwrap_or_else(|e| e.into_inner()).parse(line)
+        self.parser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .parse(line)
     }
 
     fn begin_turn(&self, session: Option<&str>) {
         if let Some(s) = session {
-            self.parser.lock().unwrap_or_else(|e| e.into_inner()).totals.remove(s);
+            self.parser
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .totals
+                .remove(s);
         }
     }
 
@@ -337,7 +435,9 @@ impl PartialUsage {
     fn take_by_model(&mut self) -> Vec<TokenUsage> {
         let mut out: Vec<TokenUsage> = Vec::new();
         for id in self.order.drain(..) {
-            let Some(u) = self.by_msg.remove(&id) else { continue };
+            let Some(u) = self.by_msg.remove(&id) else {
+                continue;
+            };
             match out.iter_mut().find(|o| o.model == u.model) {
                 Some(o) => {
                     o.input_tokens += u.input_tokens;
@@ -355,12 +455,17 @@ impl PartialUsage {
 
 impl TurnTracker for PartialUsage {
     fn observe(&mut self, line: &str, _events: &[AgentEvent]) {
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+            return;
+        };
         match v.get("type").and_then(Value::as_str) {
             // O `result` já informa o acumulado do processo (o parser desconta o
             // anterior): o que foi visto até aqui está contado.
             Some("result") => {
-                if _events.iter().any(|e| matches!(e, AgentEvent::Result { .. })) {
+                if _events
+                    .iter()
+                    .any(|e| matches!(e, AgentEvent::Result { .. }))
+                {
                     self.viu_result = true;
                 } else {
                     self.so_fantasma = true;
@@ -373,16 +478,22 @@ impl TurnTracker for PartialUsage {
                 let Some(ev) = v.get("event") else { return };
                 match ev.get("type").and_then(Value::as_str) {
                     Some("message_start") => {
-                        let Some(id) = ev.pointer("/message/id").and_then(Value::as_str) else { return };
+                        let Some(id) = ev.pointer("/message/id").and_then(Value::as_str) else {
+                            return;
+                        };
                         self.streaming = Some((id.to_string(), 0));
                         // Mesmo formato da linha `assistant`: reaproveita a contagem.
                         if let Some(msg) = ev.get("message") {
-                            let line = serde_json::json!({ "type": "assistant", "message": msg }).to_string();
+                            let line = serde_json::json!({ "type": "assistant", "message": msg })
+                                .to_string();
                             self.observe(&line, _events);
                         }
                     }
                     Some("content_block_delta") => {
-                        let text = ev.pointer("/delta/text").or_else(|| ev.pointer("/delta/partial_json")).and_then(Value::as_str);
+                        let text = ev
+                            .pointer("/delta/text")
+                            .or_else(|| ev.pointer("/delta/partial_json"))
+                            .and_then(Value::as_str);
                         if let (Some(t), Some((id, chars))) = (text, self.streaming.as_mut()) {
                             *chars += t.chars().count() as u64;
                             let est = chars.div_ceil(4);
@@ -395,11 +506,23 @@ impl TurnTracker for PartialUsage {
                 }
             }
             Some("assistant") => {
-                let Some(us) = v.pointer("/message/usage") else { return };
-                let id = v.pointer("/message/id").and_then(Value::as_str).unwrap_or_default();
+                let Some(us) = v.pointer("/message/usage") else {
+                    return;
+                };
+                let id = v
+                    .pointer("/message/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 // Sem id não há como juntar as repetições: conta a linha sozinha.
-                let id = if id.is_empty() { format!("#{}", self.order.len()) } else { id.to_string() };
-                let model = v.pointer("/message/model").and_then(Value::as_str).filter(|m| !m.starts_with('<'));
+                let id = if id.is_empty() {
+                    format!("#{}", self.order.len())
+                } else {
+                    id.to_string()
+                };
+                let model = v
+                    .pointer("/message/model")
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.starts_with('<'));
                 let cur = TokenUsage {
                     input_tokens: u(us, "input_tokens"),
                     output_tokens: u(us, "output_tokens"),
@@ -427,12 +550,20 @@ impl TurnTracker for PartialUsage {
 
     fn finish(&mut self, end: TurnEnd) -> Vec<AgentEvent> {
         // Só sobra uso quando nenhum `result` cobriu as últimas mensagens.
-        let mut evs: Vec<AgentEvent> = self.take_by_model().into_iter().map(AgentEvent::Usage).collect();
+        let mut evs: Vec<AgentEvent> = self
+            .take_by_model()
+            .into_iter()
+            .map(AgentEvent::Usage)
+            .collect();
         // Processo que saiu bem tendo mandado só o `result` vazio descartado
         // pelo parser (nada novo aconteceu): o turno terminou, não ficou "sem
         // resultado". Sem isto, o chat ganhava o aviso de resposta cortada.
         if self.so_fantasma && !self.viu_result && matches!(end, TurnEnd::Exited { ok: true }) {
-            evs.push(AgentEvent::Result { ok: true, summary: String::new(), cost: None });
+            evs.push(AgentEvent::Result {
+                ok: true,
+                summary: String::new(),
+                cost: None,
+            });
         }
         self.so_fantasma = false;
         self.viu_result = false;
@@ -468,13 +599,38 @@ pub fn parse_control_request(v: &Value) -> Option<AgentEvent> {
     if req.get("subtype").and_then(Value::as_str) != Some("can_use_tool") {
         return None;
     }
-    let tool = req.get("tool_name").and_then(Value::as_str).unwrap_or("ferramenta").to_string();
+    let tool = req
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .unwrap_or("ferramenta")
+        .to_string();
     let input = req.get("input").cloned().unwrap_or(Value::Null);
-    let suggestions = req.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
-    let tool_use_id = req.get("tool_use_id").and_then(Value::as_str).map(str::to_string);
-    let decision_reason = req.get("decision_reason").and_then(Value::as_str).map(str::to_string);
-    let blocked_path = req.get("blocked_path").and_then(Value::as_str).map(str::to_string);
-    Some(AgentEvent::PermissionRequest { request: request_id, tool, input, suggestions, tool_use_id, decision_reason, blocked_path })
+    let suggestions = req
+        .get("permission_suggestions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let tool_use_id = req
+        .get("tool_use_id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let decision_reason = req
+        .get("decision_reason")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let blocked_path = req
+        .get("blocked_path")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some(AgentEvent::PermissionRequest {
+        request: request_id,
+        tool,
+        input,
+        suggestions,
+        tool_use_id,
+        decision_reason,
+        blocked_path,
+    })
 }
 
 /// Pedido de interrupção do turno atual (control_request), mantém o processo vivo.
@@ -483,7 +639,8 @@ pub fn interrupt_request(request_id: &str) -> String {
         "type": "control_request",
         "request_id": request_id,
         "request": { "subtype": "interrupt" }
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Troca o modelo da sessão viva (control_request set_model).
@@ -492,7 +649,8 @@ pub fn set_model_request(request_id: &str, model: &str) -> String {
         "type": "control_request",
         "request_id": request_id,
         "request": { "subtype": "set_model", "model": model }
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Troca o modo de permissão da sessão viva (control_request set_permission_mode).
@@ -501,7 +659,8 @@ pub fn set_permission_mode_request(request_id: &str, mode: &str) -> String {
         "type": "control_request",
         "request_id": request_id,
         "request": { "subtype": "set_permission_mode", "mode": mode }
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Pede o status dos servidores MCP (control_request mcp_status).
@@ -510,7 +669,8 @@ pub fn mcp_status_request(request_id: &str) -> String {
         "type": "control_request",
         "request_id": request_id,
         "request": { "subtype": "mcp_status" }
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Resumo em pt-BR da resposta do `mcp_status` (`{ mcpServers: [{ name, status }], connectorsPending? }`,
@@ -523,25 +683,48 @@ pub fn mcp_status_summary(r: &Value) -> String {
         ("pending", "conectando"),
         ("disabled", "desligados"),
     ];
-    let servers = r.get("mcpServers").and_then(Value::as_array).cloned().unwrap_or_default();
-    let pending = r.get("connectorsPending").and_then(Value::as_bool).unwrap_or(false);
-    let carregando = " Os conectores da conta ainda estão carregando; peça de novo em alguns segundos.";
+    let servers = r
+        .get("mcpServers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let pending = r
+        .get("connectorsPending")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let carregando =
+        " Os conectores da conta ainda estão carregando; peça de novo em alguns segundos.";
     if servers.is_empty() {
-        return format!("Nenhum servidor MCP nesta conversa.{}", if pending { carregando } else { "" });
+        return format!(
+            "Nenhum servidor MCP nesta conversa.{}",
+            if pending { carregando } else { "" }
+        );
     }
     let mut grupos: Vec<(String, Vec<String>)> = Vec::new();
     for sv in &servers {
         let st = s(sv, "status");
-        let rotulo = GRUPOS.iter().find(|(k, _)| *k == st).map(|(_, r)| r.to_string()).unwrap_or_else(|| st.to_string());
+        let rotulo = GRUPOS
+            .iter()
+            .find(|(k, _)| *k == st)
+            .map(|(_, r)| r.to_string())
+            .unwrap_or_else(|| st.to_string());
         let nome = s(sv, "name").to_string();
         match grupos.iter_mut().find(|(r, _)| *r == rotulo) {
             Some((_, v)) => v.push(nome),
             None => grupos.push((rotulo, vec![nome])),
         }
     }
-    let ordem = |r: &str| GRUPOS.iter().position(|(_, g)| *g == r).unwrap_or(GRUPOS.len());
+    let ordem = |r: &str| {
+        GRUPOS
+            .iter()
+            .position(|(_, g)| *g == r)
+            .unwrap_or(GRUPOS.len())
+    };
     grupos.sort_by_key(|(r, _)| ordem(r));
-    let contagem: Vec<String> = grupos.iter().map(|(r, v)| format!("{} {r}", v.len())).collect();
+    let contagem: Vec<String> = grupos
+        .iter()
+        .map(|(r, v)| format!("{} {r}", v.len()))
+        .collect();
     let mut out = format!("Servidores MCP desta conversa: {}.", contagem.join(", "));
     if pending {
         out.push_str(carregando);
@@ -557,23 +740,35 @@ pub fn mcp_status_summary(r: &Value) -> String {
 }
 
 /// Resposta ao `can_use_tool` (vai no stdin da CLI).
-pub fn permission_response(request_id: &str, allow: bool, input: Value, message: Option<String>, updated_permissions: Option<Value>) -> String {
+pub fn permission_response(
+    request_id: &str,
+    allow: bool,
+    input: Value,
+    message: Option<String>,
+    updated_permissions: Option<Value>,
+) -> String {
     let response = if allow {
         let mut o = serde_json::Map::new();
         o.insert("behavior".into(), Value::String("allow".into()));
         o.insert("updatedInput".into(), input);
-        if let Some(up) = updated_permissions { o.insert("updatedPermissions".into(), up); }
+        if let Some(up) = updated_permissions {
+            o.insert("updatedPermissions".into(), up);
+        }
         Value::Object(o)
     } else {
         let mut o = serde_json::Map::new();
         o.insert("behavior".into(), Value::String("deny".into()));
-        o.insert("message".into(), Value::String(message.unwrap_or_else(|| "Negado pelo usuário no Argus.".into())));
+        o.insert(
+            "message".into(),
+            Value::String(message.unwrap_or_else(|| "Negado pelo usuário no Argus.".into())),
+        );
         Value::Object(o)
     };
     serde_json::json!({
         "type": "control_response",
         "response": { "subtype": "success", "request_id": request_id, "response": response }
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Classifica uma linha como resposta ao `initialize`: lista de modelos ou erro
@@ -592,48 +787,136 @@ fn init_reply(v: &Value) -> Option<InitReply> {
         }));
     }
     let Some(list) = r.pointer("/response/models").and_then(Value::as_array) else {
-        return Some(InitReply::Error("a resposta da CLI não traz a lista de modelos (versão da CLI diferente?)".into()));
+        return Some(InitReply::Error(
+            "a resposta da CLI não traz a lista de modelos (versão da CLI diferente?)".into(),
+        ));
     };
-    Some(InitReply::Models(
-        list.iter()
-            .filter_map(|m| {
-                let value = m.get("value")?.as_str()?;
-                let is_default = value == "default";
-                if !is_default && !valid_model_name(value) {
-                    return None;
-                }
-                // A descrição vem como "Opus 5 with 1M context · Best for everyday...":
-                // antes do " · " o nome com versão, depois a descrição. O
-                // `displayName` ("Opus (1M context)") não traz a versão.
-                let desc = s(m, "description");
-                let (head, tail) = desc.split_once(" · ").unwrap_or((desc, ""));
-                let wide = value.ends_with("[1m]") || head.contains("1M context");
-                let mut name = head.replace(" with 1M context", "").trim().to_string();
-                if name.is_empty() {
-                    name = s(m, "displayName").replace(" (1M context)", "").trim().to_string();
-                }
-                if name.is_empty() {
-                    name = value.to_string();
-                }
-                if is_default {
-                    // Qual modelo o padrão resolve, se a CLI disse.
-                    let which = if head.is_empty() {
-                        "o padrão da CLI".to_string()
-                    } else if wide {
+    let mut models: Vec<ModelInfo> = list
+        .iter()
+        .filter_map(|m| {
+            let value = m.get("value")?.as_str()?;
+            let is_default = value == "default";
+            if !is_default && !valid_model_name(value) {
+                return None;
+            }
+            let desc = s(m, "description");
+            let (head, tail) = desc.split_once(" · ").unwrap_or(("", desc));
+            let display = s(m, "displayName");
+            let resolved = s(m, "resolvedModel");
+            let wide = value.to_ascii_lowercase().ends_with("[1m]")
+                || display.to_ascii_lowercase().contains("1m context")
+                || desc.to_ascii_lowercase().contains("1m context")
+                || resolved.to_ascii_lowercase().contains("[1m]");
+            let versioned_name = [head, display]
+                .into_iter()
+                .find_map(versioned_model_name)
+                .or_else(|| pretty_resolved_model(resolved))
+                .or_else(|| versioned_model_name(resolved));
+            if is_default {
+                // Qual modelo o padrão resolve, se a CLI disse.
+                let which = if let Some(name) = versioned_name {
+                    if wide {
                         format!("{name} · 1M")
                     } else {
                         name
-                    };
-                    return Some(ModelInfo {
-                        default: true,
-                        ..ModelInfo::new(value, "Padrão (recomendado)", format!("{which} — usado quando nenhum é escolhido"))
-                    });
-                }
-                let badge = if wide { "1M" } else { "" };
-                Some(ModelInfo { badge: badge.into(), ..ModelInfo::new(value, name, tail.trim()) })
+                    }
+                } else if !desc.trim().is_empty() {
+                    desc.trim().to_string()
+                } else {
+                    "o padrão da CLI".to_string()
+                };
+                return Some(ModelInfo {
+                    default: true,
+                    ..ModelInfo::new(
+                        value,
+                        "Padrão (recomendado)",
+                        format!("{which} — usado quando nenhum é escolhido"),
+                    )
+                });
+            }
+            let name = versioned_name
+                .or_else(|| clean_model_display(display))
+                .unwrap_or_else(|| value.to_string());
+            let badge = if wide { "1M" } else { "" };
+            let hint = if tail.trim().is_empty() && !looks_like_versioned_model(desc) {
+                desc.trim()
+            } else {
+                tail.trim()
+            };
+            let hint = if wide {
+                [hint, "Janela de 1M; custo maior."]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                hint.to_string()
+            };
+            Some(ModelInfo {
+                badge: badge.into(),
+                ..ModelInfo::new(value, name, hint)
             })
-            .collect(),
-    ))
+        })
+        .collect();
+    if let Some(index) = models
+        .iter()
+        .position(|m| m.value.eq_ignore_ascii_case("opus[1m]"))
+    {
+        if !models.iter().any(|m| m.value.eq_ignore_ascii_case("opus")) {
+            let mut standard = models[index].clone();
+            standard.value = "opus".into();
+            standard.badge.clear();
+            standard.hint = "Janela padrão; custo menor que 1M.".into();
+            models.insert(index, standard);
+        }
+    }
+    Some(InitReply::Models(models))
+}
+
+fn looks_like_versioned_model(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    ["opus", "sonnet", "haiku", "fable"]
+        .iter()
+        .any(|family| lower.contains(family))
+        && value.chars().any(|c| c.is_ascii_digit())
+}
+
+fn versioned_model_name(value: &str) -> Option<String> {
+    let value = value
+        .trim()
+        .replace(" (1M context)", "")
+        .replace(" with 1M context", "");
+    looks_like_versioned_model(&value).then_some(value)
+}
+
+fn clean_model_display(value: &str) -> Option<String> {
+    let value = value.trim().replace(" (1M context)", "");
+    (!value.is_empty()).then_some(value)
+}
+
+fn pretty_resolved_model(value: &str) -> Option<String> {
+    let lower = value.to_ascii_lowercase();
+    let (family, tail) = ["opus", "sonnet", "haiku", "fable"]
+        .iter()
+        .find_map(|family| {
+            let prefix = format!("claude-{family}-");
+            lower.strip_prefix(&prefix).map(|tail| (*family, tail))
+        })?;
+    let numbers: Vec<&str> = tail
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let major = *numbers.first()?;
+    let family = match family {
+        "opus" => "Opus",
+        "sonnet" => "Sonnet",
+        "haiku" => "Haiku",
+        _ => "Fable",
+    };
+    Some(match numbers.get(1).filter(|n| n.len() < 5) {
+        Some(minor) => format!("{family} {major}.{minor}"),
+        None => format!("{family} {major}"),
+    })
 }
 
 /// Quanto esperar a resposta ao `initialize`. A CLI roda os hooks de início de
@@ -649,13 +932,20 @@ fn claude_indisponivel(path: Option<&std::ffi::OsStr>) -> String {
     let Some(path) = path else { return generica };
     for dir in std::env::split_paths(path) {
         let link = dir.join("claude");
-        let Ok(meta) = std::fs::symlink_metadata(&link) else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&link) else {
+            continue;
+        };
         if !meta.file_type().is_symlink() || link.exists() {
             continue;
         }
-        let destino = std::fs::read_link(&link).map(|p| p.display().to_string()).unwrap_or_default();
+        let destino = std::fs::read_link(&link)
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
         return if destino.is_empty() {
-            format!("O link da CLI claude em {} está quebrado. Reinstale a CLI para continuar.", link.display())
+            format!(
+                "O link da CLI claude em {} está quebrado. Reinstale a CLI para continuar.",
+                link.display()
+            )
         } else {
             format!("O link da CLI claude em {} está quebrado: {} não existe. Reinstale a CLI para continuar.", link.display(), destino)
         };
@@ -676,17 +966,27 @@ fn probe_models() -> Result<Vec<ModelInfo>, String> {
         .ok_or_else(|| claude_indisponivel(std::env::var_os("PATH").as_deref()))?;
     let mut cmd = Command::new(&exe);
     crate::login_path::clean_child_env(&mut cmd);
-    cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"])
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+    ])
+    .current_dir(std::env::temp_dir())
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| format!("Não foi possível executar {}: {e}", exe.display()))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Não foi possível executar {}: {e}", exe.display()))?;
     // O stdin fica aberto até a resposta: fechá-lo antes encerraria a CLI.
     let mut stdin = child.stdin.take();
     if let Some(stdin) = stdin.as_mut() {
@@ -724,7 +1024,9 @@ fn probe_models() -> Result<Vec<ModelInfo>, String> {
     let (tx, rx) = std::sync::mpsc::channel::<Option<InitReply>>();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
             if let Some(reply) = init_reply(&v) {
                 let _ = tx.send(Some(reply));
                 return;
@@ -739,7 +1041,10 @@ fn probe_models() -> Result<Vec<ModelInfo>, String> {
     drop(stdin);
     let tail = || {
         let b = errbuf.lock().unwrap_or_else(|e| e.into_inner());
-        let t = strip_ansi(&b).split_whitespace().collect::<Vec<_>>().join(" ");
+        let t = strip_ansi(&b)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let n = t.chars().count();
         let t: String = t.chars().skip(n.saturating_sub(400)).collect();
         if t.is_empty() {
@@ -752,17 +1057,25 @@ fn probe_models() -> Result<Vec<ModelInfo>, String> {
         Ok(Some(InitReply::Models(m))) if !m.is_empty() => Ok(m),
         Ok(Some(InitReply::Models(_))) => Err("A CLI claude respondeu sem nenhum modelo.".into()),
         Ok(Some(InitReply::Error(e))) => Err(format!("A CLI claude recusou a consulta: {e}.")),
-        Ok(None) | Err(RecvTimeoutError::Disconnected) => Err(format!("A CLI claude encerrou sem informar os modelos.{}", tail())),
-        Err(RecvTimeoutError::Timeout) => {
-            Err(format!("O claude não informou a lista de modelos em {} s.{}", PROBE_TIMEOUT.as_secs(), tail()))
-        }
+        Ok(None) | Err(RecvTimeoutError::Disconnected) => Err(format!(
+            "A CLI claude encerrou sem informar os modelos.{}",
+            tail()
+        )),
+        Err(RecvTimeoutError::Timeout) => Err(format!(
+            "O claude não informou a lista de modelos em {} s.{}",
+            PROBE_TIMEOUT.as_secs(),
+            tail()
+        )),
     }
 }
 
 /// Motivo legível de um `system/permission_denied`. A negação pela lista de
 /// comandos liberados (`rule`) não ganha motivo: o cartão já explica esse caso.
 fn denial_reason(v: &Value) -> Option<String> {
-    let kind = v.get("decision_reason_type").and_then(Value::as_str).unwrap_or_default();
+    let kind = v
+        .get("decision_reason_type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let raw = v
         .get("decision_reason")
         .and_then(Value::as_str)
@@ -782,29 +1095,52 @@ fn denial_reason(v: &Value) -> Option<String> {
 /// Hook que começou (`system/hook_started`): item discreto no chat.
 fn hook_started(v: &Value) -> AgentEvent {
     let txt = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let name = Some(txt("hook_name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "hook".into());
+    let name = Some(txt("hook_name"))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "hook".into());
     let event = Some(txt("hook_event"))
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| name.split(':').next().unwrap_or("").to_string());
-    AgentEvent::Hook { name, event, outcome: "started".into(), code: None, detail: String::new() }
+    AgentEvent::Hook {
+        name,
+        event,
+        outcome: "started".into(),
+        code: None,
+        detail: String::new(),
+    }
 }
 
 /// Hook que terminou (`system/hook_response`): vira um item do chat (nome,
 /// evento, resultado). O "falhou (código 0)" de antes era hook cancelado.
 fn hook_de(v: &Value) -> AgentEvent {
     let txt = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let name = Some(txt("hook_name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "hook".into());
+    let name = Some(txt("hook_name"))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "hook".into());
     let event = Some(txt("hook_event"))
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| name.split(':').next().unwrap_or("").to_string());
-    let outcome = Some(txt("outcome")).filter(|o| !o.is_empty()).unwrap_or_else(|| "success".into());
+    let outcome = Some(txt("outcome"))
+        .filter(|o| !o.is_empty())
+        .unwrap_or_else(|| "success".into());
     let code = v.get("exit_code").and_then(Value::as_i64);
     let detail = ["stderr", "output", "stdout"]
         .iter()
-        .find_map(|k| v.get(*k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+        .find_map(|k| {
+            v.get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or("");
     let detail: String = detail.chars().take(400).collect();
-    AgentEvent::Hook { name, event, outcome, code, detail }
+    AgentEvent::Hook {
+        name,
+        event,
+        outcome,
+        code,
+        detail,
+    }
 }
 
 /// Nova tentativa na API (`system/api_retry`), num formato tolerante: os campos que vierem.
@@ -821,15 +1157,26 @@ fn aviso_de_retry(v: &Value) -> AgentEvent {
     if let Some(ms) = num("retry_delay_ms") {
         text.push_str(&format!(" em {:.0} s", ms as f64 / 1000.0));
     }
-    let err = v.get("error_status").and_then(|e| e.as_u64().map(|n| n.to_string()).or_else(|| e.as_str().map(str::to_string)));
-    let msg = v.get("error").and_then(|e| e.as_str().map(str::to_string).or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string)));
+    let err = v.get("error_status").and_then(|e| {
+        e.as_u64()
+            .map(|n| n.to_string())
+            .or_else(|| e.as_str().map(str::to_string))
+    });
+    let msg = v.get("error").and_then(|e| {
+        e.as_str()
+            .map(str::to_string)
+            .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
+    });
     match (err, msg) {
         (Some(s), Some(m)) => text.push_str(&format!(": {s} {m}")),
         (Some(s), None) => text.push_str(&format!(": {s}")),
         (None, Some(m)) => text.push_str(&format!(": {m}")),
         _ => {}
     }
-    AgentEvent::Notice { level: "warn".into(), text }
+    AgentEvent::Notice {
+        level: "warn".into(),
+        text,
+    }
 }
 
 fn ev_is_empty_denial(ev: &AgentEvent) -> bool {
@@ -883,14 +1230,34 @@ pub fn parse_stream_json(line: &str) -> Vec<AgentEvent> {
 /// `task_notification` (`duration_ms`, `total_tokens`, `tool_uses`). None se
 /// nenhum número vier.
 fn subagent_stats(id: &str, v: &Value) -> Option<AgentEvent> {
-    let num = |keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_u64));
+    let usage = v.get("usage");
+    let num = |keys: &[&str]| {
+        keys.iter().find_map(|k| {
+            v.get(*k)
+                .or_else(|| usage.and_then(|u| u.get(*k)))
+                .and_then(Value::as_u64)
+        })
+    };
     let duration_ms = num(&["totalDurationMs", "duration_ms"]);
     let tokens = num(&["totalTokens", "total_tokens"]);
     let tool_uses = num(&["totalToolUseCount", "tool_uses"]);
-    if duration_ms.is_none() && tokens.is_none() && tool_uses.is_none() {
+    let model = v
+        .get("resolvedModel")
+        .or_else(|| v.get("model"))
+        .or_else(|| usage.and_then(|u| u.get("model")))
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    if model.is_none() && duration_ms.is_none() && tokens.is_none() && tool_uses.is_none() {
         return None;
     }
-    Some(AgentEvent::SubagentStats { id: id.to_string(), duration_ms, tokens, tool_uses })
+    Some(AgentEvent::SubagentStats {
+        id: id.to_string(),
+        model,
+        duration_ms,
+        tokens,
+        tool_uses,
+    })
 }
 
 /// O relatório do subagente quando ele veio pelo *hand-back*, não embutido.
@@ -1021,7 +1388,9 @@ fn usage_delta(cur: &TokenUsage, prev: Option<&TokenUsage>) -> TokenUsage {
         cache_read: cur.cache_read - p.cache_read,
         cache_write: cur.cache_write - p.cache_write,
         model: cur.model.clone(),
-        cost_usd: cur.cost_usd.map(|c| (c - p.cost_usd.unwrap_or(0.0)).max(0.0)),
+        cost_usd: cur
+            .cost_usd
+            .map(|c| (c - p.cost_usd.unwrap_or(0.0)).max(0.0)),
     }
 }
 
@@ -1035,8 +1404,16 @@ impl StreamParser {
     /// fica com o maior valor visto. Devolve Some só quando o valor mudou.
     fn context_of(&mut self, v: &Value) -> Option<ContextUsage> {
         let us = v.pointer("/message/usage")?;
-        let session = v.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string();
-        let id = v.pointer("/message/id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let session = v
+            .get("session_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let id = v
+            .pointer("/message/id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let model = v
             .pointer("/message/model")
             .and_then(Value::as_str)
@@ -1074,10 +1451,17 @@ impl StreamParser {
     /// `task_notification` (ver `task_updated`). O resultado é o último texto
     /// que o subagente escreveu.
     fn close_finished(&mut self, sid: &str) -> Vec<AgentEvent> {
-        let ids: Vec<String> = self.finished.iter().filter(|(_, (_, s))| s == sid).map(|(id, _)| id.clone()).collect();
+        let ids: Vec<String> = self
+            .finished
+            .iter()
+            .filter(|(_, (_, s))| s == sid)
+            .map(|(id, _)| id.clone())
+            .collect();
         let mut evs = Vec::new();
         for id in ids {
-            let Some((ok, _)) = self.finished.remove(&id) else { continue };
+            let Some((ok, _)) = self.finished.remove(&id) else {
+                continue;
+            };
             if self.open.remove(&id).is_some() {
                 let result = self.last_text.remove(&id).unwrap_or_default();
                 evs.push(AgentEvent::SubagentEnd { id, ok, result });
@@ -1107,18 +1491,27 @@ impl StreamParser {
             Some("stream_event") => {
                 let main = v.get("parent_tool_use_id").map_or(true, Value::is_null);
                 let ev = v.get("event");
-                let delta = ev.and_then(|e| e.get("type")).and_then(Value::as_str) == Some("content_block_delta");
-                let kind = ev.and_then(|e| e.pointer("/delta/type")).and_then(Value::as_str);
+                let delta = ev.and_then(|e| e.get("type")).and_then(Value::as_str)
+                    == Some("content_block_delta");
+                let kind = ev
+                    .and_then(|e| e.pointer("/delta/type"))
+                    .and_then(Value::as_str);
                 if !main || !delta {
                     return vec![];
                 }
                 match kind {
-                    Some("text_delta") => match ev.and_then(|e| e.pointer("/delta/text")).and_then(Value::as_str) {
+                    Some("text_delta") => match ev
+                        .and_then(|e| e.pointer("/delta/text"))
+                        .and_then(Value::as_str)
+                    {
                         Some(t) if !t.is_empty() => vec![AgentEvent::TextDelta(t.to_string())],
                         _ => vec![],
                     },
                     // Raciocínio ao vivo (vem em `delta.thinking`).
-                    Some("thinking_delta") => match ev.and_then(|e| e.pointer("/delta/thinking")).and_then(Value::as_str) {
+                    Some("thinking_delta") => match ev
+                        .and_then(|e| e.pointer("/delta/thinking"))
+                        .and_then(Value::as_str)
+                    {
                         Some(t) if !t.is_empty() => vec![AgentEvent::ThinkingDelta(t.to_string())],
                         _ => vec![],
                     },
@@ -1128,13 +1521,21 @@ impl StreamParser {
             // Limite do plano (conferido no 2.1.220: `rate_limit_info` com
             // `rateLimitType`, `utilization`, `resetsAt` e `status`).
             Some("rate_limit_event") => {
-                let Some(i) = v.get("rate_limit_info") else { return vec![] };
-                let Some(window) = i.get("rateLimitType").and_then(Value::as_str) else { return vec![] };
+                let Some(i) = v.get("rate_limit_info") else {
+                    return vec![];
+                };
+                let Some(window) = i.get("rateLimitType").and_then(Value::as_str) else {
+                    return vec![];
+                };
                 vec![AgentEvent::RateLimit {
                     window: window.to_string(),
                     utilization: i.get("utilization").and_then(Value::as_f64),
                     resets_at: i.get("resetsAt").and_then(Value::as_u64),
-                    status: i.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
+                    status: i
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                 }]
             }
             Some(_) => vec![],
@@ -1144,7 +1545,11 @@ impl StreamParser {
 
     /// Mensagem do agente: texto, raciocínio e chamadas de ferramenta (a de subagente abre o cartão).
     fn ler_assistant(&mut self, v: &Value, parent: Option<&str>) -> Vec<AgentEvent> {
-        let ctx = if parent.is_none() { self.context_of(v) } else { None };
+        let ctx = if parent.is_none() {
+            self.context_of(v)
+        } else {
+            None
+        };
         let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else {
             return ctx.map(AgentEvent::Context).into_iter().collect();
         };
@@ -1184,7 +1589,13 @@ impl StreamParser {
                         _ => None,
                     };
                     self.last_tool_scope = parent.map(str::to_string);
-                    evs.push(AgentEvent::ToolUse { name: name.to_string(), input }.scoped(parent));
+                    evs.push(
+                        AgentEvent::ToolUse {
+                            name: name.to_string(),
+                            input,
+                        }
+                        .scoped(parent),
+                    );
                     evs.extend(start);
                 }
                 _ => {}
@@ -1196,11 +1607,16 @@ impl StreamParser {
 
     /// Mensagens `user` só interessam pelo `tool_result`: saída de ferramenta ou fim de subagente.
     fn ler_user(&mut self, v: &Value, parent: Option<&str>) -> Vec<AgentEvent> {
-        let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else { return vec![] };
+        let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else {
+            return vec![];
+        };
         let tur = v.get("tool_use_result");
         if let Some(metas) = v.get("tool_result_meta").and_then(Value::as_array) {
             for m in metas {
-                if m.pointer("/permission_decision/source").and_then(Value::as_str) == Some("user_reject") {
+                if m.pointer("/permission_decision/source")
+                    .and_then(Value::as_str)
+                    == Some("user_reject")
+                {
                     let id = s(m, "id");
                     if !id.is_empty() {
                         self.user_rejected.insert(id.to_string());
@@ -1216,15 +1632,22 @@ impl StreamParser {
             let id = s(block, "tool_use_id");
             if !self.open.contains_key(id) {
                 if !self.spawned.contains(id) {
-                    let ok = !block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                    let output = truncate_chars(&content_text(block.get("content")), TOOL_OUTPUT_MAX);
+                    let ok = !block
+                        .get("is_error")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let output =
+                        truncate_chars(&content_text(block.get("content")), TOOL_OUTPUT_MAX);
                     evs.push(AgentEvent::ToolResult { ok, output }.scoped(parent));
                 }
                 continue;
             }
             let status = tur.map(|t| s(t, "status")).unwrap_or_default();
             let is_async = status.contains("async")
-                || tur.and_then(|t| t.get("isAsync")).and_then(Value::as_bool).unwrap_or(false);
+                || tur
+                    .and_then(|t| t.get("isAsync"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
             if is_async {
                 // Lançado em segundo plano: continua aberto até o
                 // `task_notification`. O evento sai só na virada, porque
@@ -1238,7 +1661,10 @@ impl StreamParser {
             if let Some(stats) = tur.and_then(|t| subagent_stats(id, t)) {
                 evs.push(stats);
             }
-            let is_error = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            let is_error = block
+                .get("is_error")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             // O hand-back vem primeiro: quando ele existe, o `content` e
             // o bloco trazem só o ponteiro ("leia noutro lugar"), e
             // gravar isso perderia o trabalho inteiro do subagente.
@@ -1260,13 +1686,22 @@ impl StreamParser {
 
     /// Fim do turno: uso por modelo, custo descontado do acumulado, negações e o `Result`.
     fn ler_result(&mut self, v: &Value) -> Vec<AgentEvent> {
-        let mut evs = self.close_finished(v.get("session_id").and_then(Value::as_str).unwrap_or(""));
+        let mut evs =
+            self.close_finished(v.get("session_id").and_then(Value::as_str).unwrap_or(""));
         // Uso por modelo (preferido: já traz custo por modelo); senão o agregado.
         // Já inclui o consumo dos subagentes.
         let mut usages = Vec::new();
-        if let Some(mu) = v.get("modelUsage").and_then(Value::as_object).filter(|m| !m.is_empty()) {
+        if let Some(mu) = v
+            .get("modelUsage")
+            .and_then(Value::as_object)
+            .filter(|m| !m.is_empty())
+        {
             for (model, m) in mu {
-                if let Some(w) = m.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0) {
+                if let Some(w) = m
+                    .get("contextWindow")
+                    .and_then(Value::as_u64)
+                    .filter(|w| *w > 0)
+                {
                     self.windows.insert(model.clone(), w);
                 }
                 usages.push(TokenUsage {
@@ -1290,7 +1725,10 @@ impl StreamParser {
         }
         // Os totais são acumulados no processo: desconta o que o `result`
         // anterior desta sessão já informou.
-        let totals = self.totals.entry(s(v, "session_id").to_string()).or_default();
+        let totals = self
+            .totals
+            .entry(s(v, "session_id").to_string())
+            .or_default();
         let usages: Vec<TokenUsage> = usages
             .into_iter()
             .map(|u| {
@@ -1300,14 +1738,23 @@ impl StreamParser {
             })
             .collect();
         let cost = v.get("total_cost_usd").and_then(Value::as_f64).map(|c| {
-            let delta = if c + 1e-12 >= totals.cost { c - totals.cost } else { c };
+            let delta = if c + 1e-12 >= totals.cost {
+                c - totals.cost
+            } else {
+                c
+            };
             totals.cost = c;
             delta.max(0.0)
         });
         // Comando de barra que a própria CLI resolve (`/context`, `/cost`...): nenhum
         // modelo foi chamado, tudo vem zerado. Sem evento de uso, o turno não entra
         // nas métricas nem na contagem de turnos da tarefa.
-        evs.extend(usages.into_iter().filter(|u| !u.is_empty()).map(AgentEvent::Usage));
+        evs.extend(
+            usages
+                .into_iter()
+                .filter(|u| !u.is_empty())
+                .map(AgentEvent::Usage),
+        );
         // Ferramentas negadas por falta de permissão (conferido no claude 2.1.220:
         // `permission_denials: [{ tool_name, tool_use_id, tool_input }]`).
         if let Some(denials) = v.get("permission_denials").and_then(Value::as_array) {
@@ -1318,7 +1765,11 @@ impl StreamParser {
                 }
                 let ev = AgentEvent::Denied {
                     tool: s(d, "tool_name").to_string(),
-                    command: d.pointer("/tool_input/command").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    command: d
+                        .pointer("/tool_input/command")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
                     reason: self.denial_reasons.remove(s(d, "tool_use_id")),
                 };
                 if !ev_is_empty_denial(&ev) && !evs.contains(&ev) {
@@ -1327,9 +1778,16 @@ impl StreamParser {
             }
         }
         let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-        let sub_ok = v.get("subtype").and_then(Value::as_str).map_or(true, |s| s == "success");
+        let sub_ok = v
+            .get("subtype")
+            .and_then(Value::as_str)
+            .map_or(true, |s| s == "success");
         let ok = !is_error && sub_ok;
-        let summary = v.get("result").and_then(Value::as_str).unwrap_or_default().to_string();
+        let summary = v
+            .get("result")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         // `result` vazio: sucesso sem texto, sem uso novo e sem negação. É o
         // que a CLI imprime quando nada novo aconteceu (num processo retomado,
         // um `result` de zero turnos antes de chamar o modelo; ou um `result`
@@ -1339,7 +1797,11 @@ impl StreamParser {
             return evs;
         }
         // A janela informada no `result` completa o último pedido da sessão.
-        if let Some((_, c)) = v.get("session_id").and_then(Value::as_str).and_then(|sid| self.ctx.get_mut(sid)) {
+        if let Some((_, c)) = v
+            .get("session_id")
+            .and_then(Value::as_str)
+            .and_then(|sid| self.ctx.get_mut(sid))
+        {
             let w = c.model.as_deref().and_then(|m| window_of(&self.windows, m));
             if w.is_some() && w != c.window {
                 c.window = w;
@@ -1360,14 +1822,26 @@ impl StreamParser {
     /// Hooks que não são de ferramenta (SessionStart, Stop...) são do turno.
     fn hook_owner(&self, v: &Value) -> Option<String> {
         let ev = s(v, "hook_event");
-        let ev = if ev.is_empty() { s(v, "hook_name").split(':').next().unwrap_or("") } else { ev };
-        if !matches!(ev, "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest") {
+        let ev = if ev.is_empty() {
+            s(v, "hook_name").split(':').next().unwrap_or("")
+        } else {
+            ev
+        };
+        if !matches!(
+            ev,
+            "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest"
+        ) {
             return None;
         }
         if self.open.is_empty() {
             return None;
         }
-        let fg: Vec<&String> = self.open.iter().filter(|(_, bg)| !**bg).map(|(k, _)| k).collect();
+        let fg: Vec<&String> = self
+            .open
+            .iter()
+            .filter(|(_, bg)| !**bg)
+            .map(|(k, _)| k)
+            .collect();
         match fg.as_slice() {
             [um] => Some((*um).clone()),
             _ => self.last_tool_scope.clone(),
@@ -1376,7 +1850,10 @@ impl StreamParser {
 
     /// Mensagens `system`: sessão, negações, subagentes, compactação, hooks, avisos e segundo plano.
     fn ler_system(&mut self, v: &Value) -> Vec<AgentEvent> {
-        match (v.get("subtype").and_then(Value::as_str), v.get("session_id").and_then(Value::as_str)) {
+        match (
+            v.get("subtype").and_then(Value::as_str),
+            v.get("session_id").and_then(Value::as_str),
+        ) {
             (Some("init"), Some(sid)) => vec![AgentEvent::Session(sid.to_string())],
             // Motivo da negação (conferido no 2.1.335): guarda até o `result`,
             // que é quem lista as negações do turno.
@@ -1394,13 +1871,13 @@ impl StreamParser {
                 self.last_text.remove(id);
                 if self.open.get(id) == Some(&true) {
                     self.open.remove(id);
-                    let stats = v.get("usage").and_then(|u| subagent_stats(id, u));
+                    let stats = subagent_stats(id, v);
                     stats
                         .into_iter()
                         .chain([AgentEvent::SubagentEnd {
-                        id: id.to_string(),
-                        ok: s(v, "status") == "completed",
-                        result: s(v, "summary").to_string(),
+                            id: id.to_string(),
+                            ok: s(v, "status") == "completed",
+                            result: s(v, "summary").to_string(),
                         }])
                         .collect()
                 } else {
@@ -1426,11 +1903,19 @@ impl StreamParser {
             // Fim de uma compactação (pedida pelo Argus ou automática da CLI).
             (Some("compact_boundary"), _) => {
                 let m = v.get("compact_metadata");
-                let n = |k: &str| m.and_then(|m| m.get(k)).and_then(Value::as_u64).unwrap_or(0);
+                let n = |k: &str| {
+                    m.and_then(|m| m.get(k))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                };
                 vec![AgentEvent::Compacted {
                     pre_tokens: n("pre_tokens"),
                     post_tokens: n("post_tokens"),
-                    trigger: m.and_then(|m| m.get("trigger")).and_then(Value::as_str).unwrap_or("auto").to_string(),
+                    trigger: m
+                        .and_then(|m| m.get("trigger"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("auto")
+                        .to_string(),
                 }]
             }
             // Hook que começou/terminou: vira item discreto no chat.
@@ -1451,10 +1936,23 @@ impl StreamParser {
                 };
                 vec![hook_de(v).scoped(scope.as_deref())]
             }
-            (Some("notification"), _) => match v.get("text").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+            (Some("notification"), _) => match v
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
                 // O "ctrl+o" do texto é do terminal interativo, não daqui.
                 Some(t) => vec![AgentEvent::Notice {
-                    level: if v.get("key").and_then(Value::as_str).is_some_and(|k| k.contains("error")) { "warn".into() } else { "info".into() },
+                    level: if v
+                        .get("key")
+                        .and_then(Value::as_str)
+                        .is_some_and(|k| k.contains("error"))
+                    {
+                        "warn".into()
+                    } else {
+                        "info".into()
+                    },
                     text: t.split(" · ctrl+").next().unwrap_or(t).to_string(),
                 }],
                 None => vec![],
@@ -1487,11 +1985,18 @@ impl StreamParser {
             // "em segundo plano" para sempre na tela. Quem fecha nesse caso
             // é a próxima lista de segundo plano ou o `result` da sessão.
             (Some("task_updated"), sid) => {
-                let status = v.pointer("/patch/status").and_then(Value::as_str).unwrap_or("");
-                if matches!(status, "completed" | "failed" | "killed" | "stopped" | "cancelled") {
+                let status = v
+                    .pointer("/patch/status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if matches!(
+                    status,
+                    "completed" | "failed" | "killed" | "stopped" | "cancelled"
+                ) {
                     if let Some(id) = self.task_ids.remove(s(v, "task_id")) {
                         if self.open.get(&id) == Some(&true) {
-                            self.finished.insert(id, (status == "completed", sid.unwrap_or("").to_string()));
+                            self.finished
+                                .insert(id, (status == "completed", sid.unwrap_or("").to_string()));
                         }
                     }
                 }
@@ -1517,11 +2022,21 @@ mod tests {
         assert!(evs.is_empty());
         t.observe(fantasma, &evs);
         let fim = t.finish(TurnEnd::Exited { ok: true });
-        assert!(matches!(fim.as_slice(), [AgentEvent::Result { ok: true, .. }]));
+        assert!(matches!(
+            fim.as_slice(),
+            [AgentEvent::Result { ok: true, .. }]
+        ));
 
         let mut t = PartialUsage::default();
         t.observe(fantasma, &[]);
-        t.observe(fantasma, &[AgentEvent::Result { ok: true, summary: "x".into(), cost: None }]);
+        t.observe(
+            fantasma,
+            &[AgentEvent::Result {
+                ok: true,
+                summary: "x".into(),
+                cost: None,
+            }],
+        );
         assert!(t.finish(TurnEnd::Exited { ok: true }).is_empty());
 
         let mut t = PartialUsage::default();
@@ -1538,12 +2053,26 @@ mod tests {
     #[test]
     fn parses_fixtures() {
         let p = ClaudeProvider::new();
-        assert_eq!(p.parse_line(INIT), vec![AgentEvent::Session("0730ecc5-b2da".into())]);
-        assert_eq!(p.parse_line(HOOK), vec![AgentEvent::Hook { name: "hook".into(), event: "hook".into(), outcome: "started".into(), code: None, detail: String::new() }]);
+        assert_eq!(
+            p.parse_line(INIT),
+            vec![AgentEvent::Session("0730ecc5-b2da".into())]
+        );
+        assert_eq!(
+            p.parse_line(HOOK),
+            vec![AgentEvent::Hook {
+                name: "hook".into(),
+                event: "hook".into(),
+                outcome: "started".into(),
+                code: None,
+                detail: String::new()
+            }]
+        );
         let mut evs = p.parse_line(MIXED);
         assert_eq!(evs.len(), 4);
         assert_eq!(evs.remove(0), AgentEvent::Thinking("...".into()));
-        assert!(matches!(&evs[2], AgentEvent::Context(c) if c.input_tokens == 9 && c.model.as_deref() == Some("m")));
+        assert!(
+            matches!(&evs[2], AgentEvent::Context(c) if c.input_tokens == 9 && c.model.as_deref() == Some("m"))
+        );
         assert_eq!(evs[0], AgentEvent::Text("Vou listar".into()));
         match &evs[1] {
             AgentEvent::ToolUse { name, input } => {
@@ -1571,22 +2100,59 @@ mod tests {
             vec![AgentEvent::Notice { level: "warn".into(), text: "Stop hook error occurred".into() }]
         );
         let bad = p.parse_line(r#"{"type":"system","subtype":"hook_response","hook_name":"Stop","stderr":"boom","exit_code":2,"outcome":"error"}"#);
-        assert_eq!(bad, vec![AgentEvent::Hook { name: "Stop".into(), event: "Stop".into(), outcome: "error".into(), code: Some(2), detail: "boom".into() }]);
+        assert_eq!(
+            bad,
+            vec![AgentEvent::Hook {
+                name: "Stop".into(),
+                event: "Stop".into(),
+                outcome: "error".into(),
+                code: Some(2),
+                detail: "boom".into()
+            }]
+        );
         // 2.1.335: com --include-hook-events vem o evento e o id.
         let pre = p.parse_line(r#"{"type":"system","subtype":"hook_response","hook_id":"h1","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","output":"bloqueado","stdout":"","stderr":"","exit_code":2,"outcome":"error"}"#);
-        assert_eq!(pre, vec![AgentEvent::Hook { name: "PreToolUse:Bash".into(), event: "PreToolUse".into(), outcome: "error".into(), code: Some(2), detail: "bloqueado".into() }]);
+        assert_eq!(
+            pre,
+            vec![AgentEvent::Hook {
+                name: "PreToolUse:Bash".into(),
+                event: "PreToolUse".into(),
+                outcome: "error".into(),
+                code: Some(2),
+                detail: "bloqueado".into()
+            }]
+        );
         let retry = p.parse_line(r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":4000,"error_status":529}"#);
-        assert_eq!(retry, vec![AgentEvent::Notice { level: "warn".into(), text: "A API falhou; tentando de novo (2 de 10) em 4 s: 529".into() }]);
-        assert!(p.parse_line(r#"{"type":"system","subtype":"status","status":"requesting"}"#).is_empty());
+        assert_eq!(
+            retry,
+            vec![AgentEvent::Notice {
+                level: "warn".into(),
+                text: "A API falhou; tentando de novo (2 de 10) em 4 s: 529".into()
+            }]
+        );
+        assert!(p
+            .parse_line(r#"{"type":"system","subtype":"status","status":"requesting"}"#)
+            .is_empty());
         let th = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"vejamos"}},"parent_tool_use_id":null,"session_id":"s"}"#;
-        assert_eq!(p.parse_line(th), vec![AgentEvent::ThinkingDelta("vejamos".into())]);
+        assert_eq!(
+            p.parse_line(th),
+            vec![AgentEvent::ThinkingDelta("vejamos".into())]
+        );
         // Linha real (claude 2.1.220).
         let rl = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1795525200,"rateLimitType":"seven_day","utilization":0.62,"isUsingOverage":false},"session_id":"s"}"#;
         assert_eq!(
             p.parse_line(rl),
-            vec![AgentEvent::RateLimit { window: "seven_day".into(), utilization: Some(0.62), resets_at: Some(1795525200), status: "allowed_warning".into() }]
+            vec![AgentEvent::RateLimit {
+                window: "seven_day".into(),
+                utilization: Some(0.62),
+                resets_at: Some(1795525200),
+                status: "allowed_warning".into()
+            }]
         );
-        assert_eq!(p.parse_line("texto solto"), vec![AgentEvent::Raw("texto solto".into())]);
+        assert_eq!(
+            p.parse_line("texto solto"),
+            vec![AgentEvent::Raw("texto solto".into())]
+        );
         assert!(p.parse_line("  ").is_empty());
     }
 
@@ -1605,14 +2171,34 @@ mod tests {
                 cost_usd: Some(0.070944),
             })
         );
-        assert_eq!(evs[1], AgentEvent::Result { ok: true, summary: "oi \"aspas\" 100%".into(), cost: Some(0.070944) });
+        assert_eq!(
+            evs[1],
+            AgentEvent::Result {
+                ok: true,
+                summary: "oi \"aspas\" 100%".into(),
+                cost: Some(0.070944)
+            }
+        );
         // Comando resolvido pela própria CLI (`/context`, `/cost`...): nenhum modelo
         // chamado, tudo zerado -> sem evento de uso.
-        let evs = parse_stream_json(r#"{"type":"result","subtype":"success","is_error":false,"duration_ms":412,"duration_api_ms":0,"num_turns":0,"result":"Context Usage","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{}}"#);
-        assert_eq!(evs, vec![AgentEvent::Result { ok: true, summary: "Context Usage".into(), cost: Some(0.0) }]);
+        let evs = parse_stream_json(
+            r#"{"type":"result","subtype":"success","is_error":false,"duration_ms":412,"duration_api_ms":0,"num_turns":0,"result":"Context Usage","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{}}"#,
+        );
+        assert_eq!(
+            evs,
+            vec![AgentEvent::Result {
+                ok: true,
+                summary: "Context Usage".into(),
+                cost: Some(0.0)
+            }]
+        );
         // Sem modelUsage: usa o agregado.
-        let evs = parse_stream_json(r#"{"type":"result","subtype":"error_max_turns","is_error":true,"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}"#);
-        assert!(matches!(&evs[0], AgentEvent::Usage(u) if u.cache_read == 3 && u.cache_write == 4 && u.model.is_none()));
+        let evs = parse_stream_json(
+            r#"{"type":"result","subtype":"error_max_turns","is_error":true,"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}"#,
+        );
+        assert!(
+            matches!(&evs[0], AgentEvent::Usage(u) if u.cache_read == 3 && u.cache_write == 4 && u.model.is_none())
+        );
         assert!(matches!(&evs[1], AgentEvent::Result { ok: false, .. }));
     }
 
@@ -1624,25 +2210,46 @@ mod tests {
         let second = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"Servidor iniciado.","total_cost_usd":0.1669749,"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":44,"outputTokens":1080,"cacheReadInputTokens":115149,"cacheCreationInputTokens":75008,"costUSD":0.1669749}}}"#;
         let p = ClaudeProvider::new();
         let a = p.parse_line(first);
-        assert!(matches!(&a[0], AgentEvent::Usage(u) if u.cache_write == 71055 && u.cost_usd == Some(0.144613)));
+        assert!(
+            matches!(&a[0], AgentEvent::Usage(u) if u.cache_write == 71055 && u.cost_usd == Some(0.144613))
+        );
         let b = p.parse_line(second);
         match &b[0] {
             AgentEvent::Usage(u) => {
-                assert_eq!((u.input_tokens, u.output_tokens, u.cache_read, u.cache_write), (26, 583, 115149, 3953));
-                assert!((u.cost_usd.unwrap() - 0.0223619).abs() < 1e-9, "{:?}", u.cost_usd);
+                assert_eq!(
+                    (u.input_tokens, u.output_tokens, u.cache_read, u.cache_write),
+                    (26, 583, 115149, 3953)
+                );
+                assert!(
+                    (u.cost_usd.unwrap() - 0.0223619).abs() < 1e-9,
+                    "{:?}",
+                    u.cost_usd
+                );
             }
             o => panic!("{o:?}"),
         }
-        assert!(matches!(&b[1], AgentEvent::Result { cost: Some(c), .. } if (c - 0.0223619).abs() < 1e-9));
+        assert!(
+            matches!(&b[1], AgentEvent::Result { cost: Some(c), .. } if (c - 0.0223619).abs() < 1e-9)
+        );
         // A soma dos eventos é o total real do processo, não o dobro.
-        let total: f64 = [&a[0], &b[0]].iter().map(|e| match e { AgentEvent::Usage(u) => u.cost_usd.unwrap(), _ => 0.0 }).sum();
+        let total: f64 = [&a[0], &b[0]]
+            .iter()
+            .map(|e| match e {
+                AgentEvent::Usage(u) => u.cost_usd.unwrap(),
+                _ => 0.0,
+            })
+            .sum();
         assert!((total - 0.1669749).abs() < 1e-9);
         // Um terceiro `result` idêntico (nada novo) não gera uso.
-        assert!(matches!(p.parse_line(second).as_slice(), [AgentEvent::Result { cost: Some(c), .. }] if *c == 0.0));
+        assert!(
+            matches!(p.parse_line(second).as_slice(), [AgentEvent::Result { cost: Some(c), .. }] if *c == 0.0)
+        );
         // Processo novo da mesma sessão (`--resume`): os totais recomeçam do zero.
         p.begin_turn(Some("s1"));
         let c = p.parse_line(second);
-        assert!(matches!(&c[0], AgentEvent::Usage(u) if u.cache_write == 75008 && u.cost_usd == Some(0.1669749)));
+        assert!(
+            matches!(&c[0], AgentEvent::Usage(u) if u.cache_write == 75008 && u.cost_usd == Some(0.1669749))
+        );
         // Outra sessão não é afetada pelos totais desta.
         let other = first.replace("\"s1\"", "\"s2\"");
         assert!(matches!(&p.parse_line(&other)[0], AgentEvent::Usage(u) if u.cache_write == 71055));
@@ -1652,7 +2259,12 @@ mod tests {
 
     #[test]
     fn task_command_shape() {
-        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi \"x\" 100%\nlinha", Path::new("."), None, &TurnOptions::default());
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "oi \"x\" 100%\nlinha",
+            Path::new("."),
+            None,
+            &TurnOptions::default(),
+        );
         let tail = [
             "--exclude-dynamic-system-prompt-sections",
             "--permission-mode",
@@ -1665,28 +2277,73 @@ mod tests {
         ];
         assert_eq!(c.args, [&["-p"][..], &tail].concat());
         assert_eq!(c.stdin.as_deref(), Some("oi \"x\" 100%\nlinha"));
-        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("e agora?", Path::new("."), Some("abc"), &TurnOptions::default());
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "e agora?",
+            Path::new("."),
+            Some("abc"),
+            &TurnOptions::default(),
+        );
         assert_eq!(c.args, [&["-p", "--resume", "abc"][..], &tail].concat());
         // Modelo e aviso de ambiente acompanham também a retomada; nunca entra `--add-dir` do projeto.
-        let opts = TurnOptions { model: Some("opus[1m]".into()), system_note: Some("cópia isolada do projeto x".into()), ..Default::default() };
-        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), Some("abc"), &opts);
-        let extra = ["-p", "--resume", "abc", "--model", "opus[1m]", "--append-system-prompt", "cópia isolada do projeto x"];
+        let opts = TurnOptions {
+            model: Some("opus[1m]".into()),
+            system_note: Some("cópia isolada do projeto x".into()),
+            ..Default::default()
+        };
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "oi",
+            Path::new("."),
+            Some("abc"),
+            &opts,
+        );
+        let extra = [
+            "-p",
+            "--resume",
+            "abc",
+            "--model",
+            "opus[1m]",
+            "--append-system-prompt",
+            "cópia isolada do projeto x",
+        ];
         assert_eq!(c.args, [&extra[..], &tail].concat());
         assert!(!c.args.iter().any(|a| a == "--add-dir"));
-        let bad = TurnOptions { model: Some("--dangerously-skip-permissions".into()), ..Default::default() };
-        assert_eq!(ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &bad).args, [&["-p"][..], &tail].concat());
+        let bad = TurnOptions {
+            model: Some("--dangerously-skip-permissions".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ClaudeProvider::with_flags(CliFlags::ALL)
+                .task_command("oi", Path::new("."), None, &bad)
+                .args,
+            [&["-p"][..], &tail].concat()
+        );
     }
 
     #[test]
     fn host_command_keeps_the_same_flags_and_adds_stream_input() {
         let p = ClaudeProvider::with_flags(CliFlags::ALL);
-        let c = p.host_command(Path::new("."), None, &TurnOptions::default()).unwrap();
-        assert!(c.stdin.is_none(), "no host o prompt vai por mensagem, não pelo stdin inteiro");
-        assert!(c.args.windows(2).any(|w| w == ["--input-format", "stream-json"]));
-        assert!(c.args.windows(2).any(|w| w == ["--output-format", "stream-json"]));
+        let c = p
+            .host_command(Path::new("."), None, &TurnOptions::default())
+            .unwrap();
+        assert!(
+            c.stdin.is_none(),
+            "no host o prompt vai por mensagem, não pelo stdin inteiro"
+        );
+        assert!(c
+            .args
+            .windows(2)
+            .any(|w| w == ["--input-format", "stream-json"]));
+        assert!(c
+            .args
+            .windows(2)
+            .any(|w| w == ["--output-format", "stream-json"]));
         assert!(!c.args.iter().any(|a| a == "--resume"));
         // O comum continua sem entrada em stream: um processo por turno.
-        assert!(!p.task_command("oi", Path::new("."), None, &TurnOptions::default()).args.iter().any(|a| a == "--input-format"));
+        assert!(!p
+            .task_command("oi", Path::new("."), None, &TurnOptions::default())
+            .args
+            .iter()
+            .any(|a| a == "--input-format"));
     }
 
     #[test]
@@ -1706,19 +2363,35 @@ mod tests {
         assert!(p.host_turn_started(r#"{"type":"system","subtype":"init","cwd":"/x"}"#));
         assert!(p.host_turn_started(r#"{"type":"assistant","message":{"content":[]}}"#));
         assert!(p.host_turn_started(r#"{"type":"stream_event","event":{"type":"message_start"}}"#));
-        assert!(!p.host_turn_started(r#"{"type":"system","subtype":"task_notification","task_id":"b1"}"#));
-        assert!(!p.host_turn_started(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#));
-        assert!(!p.host_turn_started(r#"{"type":"command_lifecycle","command_uuid":"c","state":"completed"}"#));
+        assert!(!p.host_turn_started(
+            r#"{"type":"system","subtype":"task_notification","task_id":"b1"}"#
+        ));
+        assert!(!p.host_turn_started(
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+        ));
+        assert!(!p.host_turn_started(
+            r#"{"type":"command_lifecycle","command_uuid":"c","state":"completed"}"#
+        ));
         assert!(!p.host_turn_started(r#"{"type":"rate_limit_event"}"#));
         assert!(!p.host_turn_started(r#"{"type":"result","subtype":"success"}"#));
         // Subagente em segundo plano falando depois do `result`: não abre turno.
-        assert!(!p.host_turn_started(r#"{"type":"assistant","parent_tool_use_id":"toolu_01X","message":{"content":[]}}"#));
-        assert!(p.host_turn_started(r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[]}}"#));
+        assert!(!p.host_turn_started(
+            r#"{"type":"assistant","parent_tool_use_id":"toolu_01X","message":{"content":[]}}"#
+        ));
+        assert!(p.host_turn_started(
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[]}}"#
+        ));
         // CLI 2.1.220: sem `user_message_uuids`, mas o lifecycle devolve o uuid
         // enviado. É o que permite manter o host vivo depois do `result`.
-        assert_eq!(p.host_result_message_ids(r#"{"type":"result","uuid":"x","num_turns":1}"#), None);
         assert_eq!(
-            p.host_ack_id(r#"{"type":"command_lifecycle","command_uuid":"msg-7","state":"started"}"#).as_deref(),
+            p.host_result_message_ids(r#"{"type":"result","uuid":"x","num_turns":1}"#),
+            None
+        );
+        assert_eq!(
+            p.host_ack_id(
+                r#"{"type":"command_lifecycle","command_uuid":"msg-7","state":"started"}"#
+            )
+            .as_deref(),
             Some("msg-7")
         );
     }
@@ -1727,28 +2400,80 @@ mod tests {
     fn access_modes_args() {
         use crate::permissions::AccessMode;
         let mode = |flags: CliFlags, access| {
-            let c = ClaudeProvider::with_flags(flags).task_command("oi", Path::new("."), None, &TurnOptions { access, ..Default::default() });
+            let c = ClaudeProvider::with_flags(flags).task_command(
+                "oi",
+                Path::new("."),
+                None,
+                &TurnOptions {
+                    access,
+                    ..Default::default()
+                },
+            );
             let i = c.args.iter().position(|a| a == "--permission-mode");
-            (i.map(|i| c.args[i + 1].clone()), c.args.iter().any(|a| a == "--dangerously-skip-permissions"))
+            (
+                i.map(|i| c.args[i + 1].clone()),
+                c.args.iter().any(|a| a == "--dangerously-skip-permissions"),
+            )
         };
-        assert_eq!(mode(CliFlags::ALL, AccessMode::Plan), (Some("default".into()), false));
-        let plan = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &TurnOptions { access: AccessMode::Plan, ..Default::default() });
-        assert!(plan.args.iter().any(|a| a == "Write") && plan.args.iter().any(|a| a == "Bash(git status:*)"));
-        assert!(!plan.args.iter().any(|a| a == "WebFetch"), "projeto em Planejar não vai à web");
+        assert_eq!(
+            mode(CliFlags::ALL, AccessMode::Plan),
+            (Some("default".into()), false)
+        );
+        let plan = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "oi",
+            Path::new("."),
+            None,
+            &TurnOptions {
+                access: AccessMode::Plan,
+                ..Default::default()
+            },
+        );
+        assert!(
+            plan.args.iter().any(|a| a == "Write")
+                && plan.args.iter().any(|a| a == "Bash(git status:*)")
+        );
+        assert!(
+            !plan.args.iter().any(|a| a == "WebFetch"),
+            "projeto em Planejar não vai à web"
+        );
         // Chat geral: Planejar com a web e a escrita só na pasta pessoal.
-        let chat = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", &crate::chat_geral::dir(), None, &TurnOptions { access: AccessMode::Plan, ..Default::default() });
-        let fim = chat.args.iter().position(|a| a == "--disallowedTools").unwrap();
+        let chat = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "oi",
+            &crate::chat_geral::dir(),
+            None,
+            &TurnOptions {
+                access: AccessMode::Plan,
+                ..Default::default()
+            },
+        );
+        let fim = chat
+            .args
+            .iter()
+            .position(|a| a == "--disallowedTools")
+            .unwrap();
         for t in ["WebSearch", "WebFetch", "Edit(~/**)"] {
             assert!(chat.args[..fim].iter().any(|a| a == t), "{t}");
         }
         assert!(chat.args[fim..].iter().any(|a| a == "Edit(~/.ssh/**)"));
         assert!(!chat.args.iter().any(|a| a == "Write"));
-        assert_eq!(mode(CliFlags::ALL, AccessMode::Bypass), (Some("bypassPermissions".into()), false));
-        assert_eq!(mode(CliFlags::ALL, AccessMode::Normal), (Some("acceptEdits".into()), false));
-        let old = CliFlags { plan: false, bypass: false, ..CliFlags::ALL };
+        assert_eq!(
+            mode(CliFlags::ALL, AccessMode::Bypass),
+            (Some("bypassPermissions".into()), false)
+        );
+        assert_eq!(
+            mode(CliFlags::ALL, AccessMode::Normal),
+            (Some("acceptEdits".into()), false)
+        );
+        let old = CliFlags {
+            plan: false,
+            bypass: false,
+            ..CliFlags::ALL
+        };
         assert_eq!(mode(old, AccessMode::Bypass), (None, true));
         assert_eq!(mode(old, AccessMode::Plan), (Some("default".into()), false));
-        let f = CliFlags::from_help(r#"--permission-mode <mode> (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")"#);
+        let f = CliFlags::from_help(
+            r#"--permission-mode <mode> (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")"#,
+        );
         assert!(f.plan && f.bypass);
     }
 
@@ -1763,10 +2488,19 @@ mod tests {
     #[test]
     fn fork_flag_only_with_resume() {
         let p = ClaudeProvider::with_flags(CliFlags::ALL);
-        let opts = TurnOptions { fork: true, ..Default::default() };
-        let a = p.task_command("oi", Path::new("."), Some("s1"), &opts).args.join(" ");
+        let opts = TurnOptions {
+            fork: true,
+            ..Default::default()
+        };
+        let a = p
+            .task_command("oi", Path::new("."), Some("s1"), &opts)
+            .args
+            .join(" ");
         assert!(a.contains("--resume s1 --fork-session"), "{a}");
-        let a = p.task_command("oi", Path::new("."), None, &opts).args.join(" ");
+        let a = p
+            .task_command("oi", Path::new("."), None, &opts)
+            .args
+            .join(" ");
         assert!(!a.contains("--fork-session"), "{a}");
     }
 
@@ -1775,11 +2509,18 @@ mod tests {
         let help = "--permission-prompt-tool <tool>\n--input-format <format>";
         let f = CliFlags::from_help(help);
         assert!(f.permission_prompt_tool);
-        let c = ClaudeProvider::with_flags(f).host_command(Path::new("."), None, &TurnOptions::default()).unwrap();
+        let c = ClaudeProvider::with_flags(f)
+            .host_command(Path::new("."), None, &TurnOptions::default())
+            .unwrap();
         let a = c.args.join(" ");
         assert!(a.contains("--permission-prompt-tool stdio"), "{a}");
         // spawn por turno (sem stream_input) não usa.
-        let t = ClaudeProvider::with_flags(f).task_command("oi", Path::new("."), None, &TurnOptions::default());
+        let t = ClaudeProvider::with_flags(f).task_command(
+            "oi",
+            Path::new("."),
+            None,
+            &TurnOptions::default(),
+        );
         assert!(!t.args.iter().any(|a| a == "--permission-prompt-tool"));
     }
 
@@ -1790,7 +2531,14 @@ mod tests {
         let evs = p.parse(line);
         assert_eq!(evs.len(), 1);
         match &evs[0] {
-            AgentEvent::PermissionRequest { request, tool, input, tool_use_id, suggestions, .. } => {
+            AgentEvent::PermissionRequest {
+                request,
+                tool,
+                input,
+                tool_use_id,
+                suggestions,
+                ..
+            } => {
                 assert_eq!(request, "req-1");
                 assert_eq!(tool, "Bash");
                 assert_eq!(input.get("command").and_then(|v| v.as_str()), Some("ls"));
@@ -1803,13 +2551,25 @@ mod tests {
 
     #[test]
     fn permission_response_shape() {
-        let allow = permission_response("req-1", true, serde_json::json!({"command":"ls"}), None, None);
+        let allow = permission_response(
+            "req-1",
+            true,
+            serde_json::json!({"command":"ls"}),
+            None,
+            None,
+        );
         let v: serde_json::Value = serde_json::from_str(&allow).unwrap();
         assert_eq!(v["type"], "control_response");
         assert_eq!(v["response"]["request_id"], "req-1");
         assert_eq!(v["response"]["response"]["behavior"], "allow");
         assert_eq!(v["response"]["response"]["updatedInput"]["command"], "ls");
-        let deny = permission_response("req-2", false, serde_json::json!({}), Some("nao".into()), None);
+        let deny = permission_response(
+            "req-2",
+            false,
+            serde_json::json!({}),
+            Some("nao".into()),
+            None,
+        );
         let v: serde_json::Value = serde_json::from_str(&deny).unwrap();
         assert_eq!(v["response"]["response"]["behavior"], "deny");
         assert_eq!(v["response"]["response"]["message"], "nao");
@@ -1817,23 +2577,72 @@ mod tests {
 
     #[test]
     fn budget_and_fallback_flags() {
-        let opts = TurnOptions { max_budget_usd: Some(2.5), fallback_model: Some("sonnet".into()), effort: Some("high".into()), ..Default::default() };
-        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &opts);
+        let opts = TurnOptions {
+            max_budget_usd: Some(2.5),
+            fallback_model: Some("sonnet".into()),
+            effort: Some("high".into()),
+            ..Default::default()
+        };
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "oi",
+            Path::new("."),
+            None,
+            &opts,
+        );
         let a = c.args.join(" ");
-        assert!(a.contains("--max-budget-usd 2.50") && a.contains("--fallback-model sonnet") && a.contains("--effort high"), "{a}");
+        assert!(
+            a.contains("--max-budget-usd 2.50")
+                && a.contains("--fallback-model sonnet")
+                && a.contains("--effort high"),
+            "{a}"
+        );
         // Valores inválidos ficam de fora.
-        let bad = TurnOptions { max_budget_usd: Some(-1.0), fallback_model: Some("x; rm".into()), effort: Some("ultra".into()), ..Default::default() };
-        let a = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &bad).args.join(" ");
-        assert!(!a.contains("--max-budget-usd") && !a.contains("--fallback-model") && !a.contains("--effort"), "{a}");
+        let bad = TurnOptions {
+            max_budget_usd: Some(-1.0),
+            fallback_model: Some("x; rm".into()),
+            effort: Some("ultra".into()),
+            ..Default::default()
+        };
+        let a = ClaudeProvider::with_flags(CliFlags::ALL)
+            .task_command("oi", Path::new("."), None, &bad)
+            .args
+            .join(" ");
+        assert!(
+            !a.contains("--max-budget-usd")
+                && !a.contains("--fallback-model")
+                && !a.contains("--effort"),
+            "{a}"
+        );
     }
 
     #[test]
     fn old_cli_gets_no_new_flags() {
-        let old = CliFlags::from_help("--model <model>
---verbose");
-        assert_eq!(old, CliFlags { exclude_dynamic: false, partial_messages: false, plan: false, bypass: false, effort: false, limits: false, agents: false, hook_events: false, permission_prompt_tool: false });
-        let c = ClaudeProvider::with_flags(old).task_command("oi", Path::new("."), None, &TurnOptions::default());
-        assert!(!c.args.iter().any(|a| a == "--include-partial-messages" || a == "--exclude-dynamic-system-prompt-sections"));
+        let old = CliFlags::from_help(
+            "--model <model>
+--verbose",
+        );
+        assert_eq!(
+            old,
+            CliFlags {
+                exclude_dynamic: false,
+                partial_messages: false,
+                plan: false,
+                bypass: false,
+                effort: false,
+                limits: false,
+                agents: false,
+                hook_events: false,
+                permission_prompt_tool: false
+            }
+        );
+        let c = ClaudeProvider::with_flags(old).task_command(
+            "oi",
+            Path::new("."),
+            None,
+            &TurnOptions::default(),
+        );
+        assert!(!c.args.iter().any(|a| a == "--include-partial-messages"
+            || a == "--exclude-dynamic-system-prompt-sections"));
         // CLI sem `--agents` não recebe o elenco: ela recusaria a opção e todo
         // turno falharia.
         let com_elenco = TurnOptions {
@@ -1845,16 +2654,37 @@ mod tests {
             }],
             ..Default::default()
         };
-        let c = ClaudeProvider::with_flags(old).task_command("oi", Path::new("."), None, &com_elenco);
+        let c =
+            ClaudeProvider::with_flags(old).task_command("oi", Path::new("."), None, &com_elenco);
         assert!(!c.args.iter().any(|a| a == "--agents"));
         // Com a opção disponível, o elenco vai junto.
-        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &com_elenco);
-        let i = c.args.iter().position(|a| a == "--agents").expect("o elenco tem de ir");
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "oi",
+            Path::new("."),
+            None,
+            &com_elenco,
+        );
+        let i = c
+            .args
+            .iter()
+            .position(|a| a == "--agents")
+            .expect("o elenco tem de ir");
         let v: serde_json::Value = serde_json::from_str(&c.args[i + 1]).unwrap();
-        assert!(v["mural-core"]["prompt"].as_str().unwrap().contains("@mural-core"));
+        assert!(v["mural-core"]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("@mural-core"));
         // Conversa sem enxame não ganha a opção.
-        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command("oi", Path::new("."), None, &TurnOptions::default());
-        assert!(!c.args.iter().any(|a| a == "--agents"), "sem elenco, sem opção");
+        let c = ClaudeProvider::with_flags(CliFlags::ALL).task_command(
+            "oi",
+            Path::new("."),
+            None,
+            &TurnOptions::default(),
+        );
+        assert!(
+            !c.args.iter().any(|a| a == "--agents"),
+            "sem elenco, sem opção"
+        );
     }
 
     #[test]
@@ -1862,10 +2692,16 @@ mod tests {
         let p = ClaudeProvider::new();
         let main = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Olá"}},"parent_tool_use_id":null,"session_id":"s"}"#;
         assert!(matches!(&p.parse_line(main)[..], [AgentEvent::TextDelta(t)] if t == "Olá"));
-        let sub = main.replace("\"parent_tool_use_id\":null", "\"parent_tool_use_id\":\"toolu_1\"");
+        let sub = main.replace(
+            "\"parent_tool_use_id\":null",
+            "\"parent_tool_use_id\":\"toolu_1\"",
+        );
         assert!(p.parse_line(&sub).is_empty());
         let thinking = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}},"parent_tool_use_id":null}"#;
-        assert_eq!(p.parse_line(thinking), vec![AgentEvent::ThinkingDelta("hm".into())]);
+        assert_eq!(
+            p.parse_line(thinking),
+            vec![AgentEvent::ThinkingDelta("hm".into())]
+        );
         let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{}},"parent_tool_use_id":null}"#;
         assert!(p.parse_line(start).is_empty());
     }
@@ -1883,7 +2719,8 @@ mod tests {
             "Servidores MCP desta conversa: 2 conectados, 1 pedem login, 1 falharam.\nConectados: claude.ai Claude Data, claude.ai Claude Docs.\nPedem login: claude.ai Tactiq.\nFalharam: local."
         );
         let vazio = serde_json::json!({"mcpServers":[],"connectorsPending":true});
-        assert!(mcp_status_summary(&vazio).starts_with("Nenhum servidor MCP nesta conversa. Os conectores"));
+        assert!(mcp_status_summary(&vazio)
+            .starts_with("Nenhum servidor MCP nesta conversa. Os conectores"));
     }
 
     /// Hook de ferramenta vai para quem chamou a ferramenta. Ordem real (CLI
@@ -1896,8 +2733,16 @@ mod tests {
         let main = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo um"}}]},"parent_tool_use_id":null,"session_id":"s1"}"#;
         let agent = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_S","name":"Agent","input":{"description":"d","subagent_type":"general-purpose","prompt":"p"}}]},"parent_tool_use_id":null,"session_id":"s1"}"#;
         let sub = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"pwd"}}]},"parent_tool_use_id":"toolu_S","session_id":"s1"}"#;
-        let started = |id: &str| format!(r#"{{"type":"system","subtype":"hook_started","hook_id":"{id}","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","session_id":"s1"}}"#);
-        let done = |id: &str| format!(r#"{{"type":"system","subtype":"hook_response","hook_id":"{id}","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","output":"","stdout":"","stderr":"","exit_code":0,"outcome":"success","session_id":"s1"}}"#);
+        let started = |id: &str| {
+            format!(
+                r#"{{"type":"system","subtype":"hook_started","hook_id":"{id}","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","session_id":"s1"}}"#
+            )
+        };
+        let done = |id: &str| {
+            format!(
+                r#"{{"type":"system","subtype":"hook_response","hook_id":"{id}","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","output":"","stdout":"","stderr":"","exit_code":0,"outcome":"success","session_id":"s1"}}"#
+            )
+        };
         let is_scoped = |evs: &[AgentEvent], who: &str| matches!(evs, [AgentEvent::Scoped { subagent, event }] if subagent == who && matches!(**event, AgentEvent::Hook { .. }));
         let is_main = |evs: &[AgentEvent]| matches!(evs, [AgentEvent::Hook { .. }]);
         p.parse(main);
@@ -1922,8 +2767,19 @@ mod tests {
         let tool = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Negado pelo usuário no Argus.","is_error":true,"tool_use_id":"toolu_U"}]},"parent_tool_use_id":null,"session_id":"s1","tool_use_result":"Error: Negado pelo usuário no Argus.","tool_result_meta":[{"id":"toolu_U","non_execution_kind":"permission-rule","permission_decision":{"decision":"reject","source":"user_reject"}}]}"#;
         let res = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"NEGADO","total_cost_usd":0.1,"modelUsage":{},"permission_denials":[{"tool_name":"Write","tool_use_id":"toolu_U","tool_input":{"file_path":"/tmp/x"}},{"tool_name":"Bash","tool_use_id":"toolu_R","tool_input":{"command":"git push"}}]}"#;
         p.parse(tool);
-        let denied: Vec<AgentEvent> = p.parse(res).into_iter().filter(|e| matches!(e, AgentEvent::Denied { .. })).collect();
-        assert_eq!(denied, vec![AgentEvent::Denied { tool: "Bash".into(), command: "git push".into(), reason: None }]);
+        let denied: Vec<AgentEvent> = p
+            .parse(res)
+            .into_iter()
+            .filter(|e| matches!(e, AgentEvent::Denied { .. }))
+            .collect();
+        assert_eq!(
+            denied,
+            vec![AgentEvent::Denied {
+                tool: "Bash".into(),
+                command: "git push".into(),
+                reason: None
+            }]
+        );
     }
 
     /// Linhas reais (claude 2.1.335, encurtadas): o `system/permission_denied`
@@ -1938,20 +2794,33 @@ mod tests {
         assert!(p.parse(rule).is_empty());
         assert!(p.parse(other).is_empty());
         let res = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"ok","total_cost_usd":0.1,"modelUsage":{},"permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_A","tool_input":{"command":"rm -rf x"}},{"tool_name":"Bash","tool_use_id":"toolu_B","tool_input":{"command":"git push"}},{"tool_name":"Bash","tool_use_id":"toolu_C","tool_input":{"command":"echo $X"}}]}"#;
-        let denied: Vec<AgentEvent> = p.parse(res).into_iter().filter(|e| matches!(e, AgentEvent::Denied { .. })).collect();
+        let denied: Vec<AgentEvent> = p
+            .parse(res)
+            .into_iter()
+            .filter(|e| matches!(e, AgentEvent::Denied { .. }))
+            .collect();
         assert_eq!(
             denied,
             vec![
                 AgentEvent::Denied {
                     tool: "Bash".into(),
                     command: "rm -rf x".into(),
-                    reason: Some("Negado pelo classificador do modo Auto: [Destructive or Unwanted Actions]".into()),
+                    reason: Some(
+                        "Negado pelo classificador do modo Auto: [Destructive or Unwanted Actions]"
+                            .into()
+                    ),
                 },
-                AgentEvent::Denied { tool: "Bash".into(), command: "git push".into(), reason: None },
+                AgentEvent::Denied {
+                    tool: "Bash".into(),
+                    command: "git push".into(),
+                    reason: None
+                },
                 AgentEvent::Denied {
                     tool: "Bash".into(),
                     command: "echo $X".into(),
-                    reason: Some("A variable in this command can't be checked before it runs".into()),
+                    reason: Some(
+                        "A variable in this command can't be checked before it runs".into()
+                    ),
                 },
             ]
         );
@@ -1962,30 +2831,84 @@ mod tests {
     fn denied_tools_become_events() {
         let line = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s9","result":"feito","total_cost_usd":0.1,"modelUsage":{},"permission_denials":[{"tool_name":"PowerShell","tool_use_id":"toolu_01","tool_input":{"command":"git push .","description":"Execute git push ."}},{"tool_name":"PowerShell","tool_use_id":"toolu_02","tool_input":{"command":"git push .","description":"de novo"}},{"tool_name":"Read","tool_use_id":"toolu_03","tool_input":{"file_path":"C:\\fora.txt"}}]}"#;
         let evs = parse_stream_json(line);
-        let denied: Vec<&AgentEvent> = evs.iter().filter(|e| matches!(e, AgentEvent::Denied { .. })).collect();
-        assert_eq!(denied.len(), 2, "o mesmo comando negado duas vezes aparece uma vez: {evs:?}");
-        assert_eq!(denied[0], &AgentEvent::Denied { tool: "PowerShell".into(), command: "git push .".into(), reason: None });
-        assert_eq!(denied[1], &AgentEvent::Denied { tool: "Read".into(), command: String::new(), reason: None });
-        assert!(matches!(evs.last(), Some(AgentEvent::Result { ok: true, .. })));
+        let denied: Vec<&AgentEvent> = evs
+            .iter()
+            .filter(|e| matches!(e, AgentEvent::Denied { .. }))
+            .collect();
+        assert_eq!(
+            denied.len(),
+            2,
+            "o mesmo comando negado duas vezes aparece uma vez: {evs:?}"
+        );
+        assert_eq!(
+            denied[0],
+            &AgentEvent::Denied {
+                tool: "PowerShell".into(),
+                command: "git push .".into(),
+                reason: None
+            }
+        );
+        assert_eq!(
+            denied[1],
+            &AgentEvent::Denied {
+                tool: "Read".into(),
+                command: String::new(),
+                reason: None
+            }
+        );
+        assert!(matches!(
+            evs.last(),
+            Some(AgentEvent::Result { ok: true, .. })
+        ));
     }
 
     #[test]
     fn models_come_from_the_initialize_response() {
         // Forma real da resposta (claude 2.1.220), encurtada.
         let v = serde_json::json!({"type":"control_response","response":{"subtype":"success","request_id":"r1","response":{
-            "account": {"qualquer": "coisa"},
-            "models":[
-                {"value":"default","displayName":"Default (recommended)","description":"d"},
-                {"value":"opus[1m]","displayName":"Opus (1M context)","description":"Opus 5 with 1M context · Best for everyday, complex tasks"},
-                {"value":"haiku","displayName":"Haiku","description":""},
-                {"value":"com espaço","displayName":"x","description":""}
-            ]}}});
+        "account": {"qualquer": "coisa"},
+        "models":[
+            {"value":"default","displayName":"Default (recommended)","description":"d"},
+            {"value":"opus[1m]","displayName":"Opus (1M context)","description":"Opus 5 with 1M context · Best for everyday, complex tasks"},
+            {"value":"haiku","displayName":"Haiku","description":""},
+            {"value":"com espaço","displayName":"x","description":""}
+        ]}}});
         let m = models_from_initialize(&v).unwrap();
-        assert_eq!(m.len(), 3, "sem nome inválido: {m:?}");
-        assert!(m[0].default && m[0].hint == "d — usado quando nenhum é escolhido", "{:?}", m[0]);
-        assert_eq!((m[1].value.as_str(), m[1].label.as_str(), m[1].hint.as_str(), m[1].badge.as_str()), ("opus[1m]", "Opus 5", "Best for everyday, complex tasks", "1M"));
-        assert_eq!((m[2].value.as_str(), m[2].label.as_str(), m[2].hint.as_str(), m[2].badge.as_str()), ("haiku", "Haiku", "", ""));
-        assert_eq!(models_from_initialize(&serde_json::json!({"type":"system","subtype":"init"})), None);
+        assert_eq!(m.len(), 4, "sem nome inválido: {m:?}");
+        assert!(
+            m[0].default && m[0].hint == "d — usado quando nenhum é escolhido",
+            "{:?}",
+            m[0]
+        );
+        assert_eq!(
+            (
+                m[1].value.as_str(),
+                m[1].label.as_str(),
+                m[1].badge.as_str()
+            ),
+            ("opus", "Opus 5", "")
+        );
+        assert_eq!(m[1].hint, "Janela padrão; custo menor que 1M.");
+        assert_eq!(
+            (
+                m[2].value.as_str(),
+                m[2].label.as_str(),
+                m[2].badge.as_str()
+            ),
+            ("opus[1m]", "Opus 5", "1M")
+        );
+        assert!(
+            m[2].hint.contains("Best for everyday, complex tasks")
+                && m[2].hint.contains("custo maior")
+        );
+        assert_eq!(
+            (m[3].value.as_str(), m[3].label.as_str(), m[3].hint.as_str()),
+            ("haiku", "Haiku", "")
+        );
+        assert_eq!(
+            models_from_initialize(&serde_json::json!({"type":"system","subtype":"init"})),
+            None
+        );
     }
 
     /// Link do instalador nativo sem a versão que ele aponta: a mensagem tem
@@ -2008,8 +2931,14 @@ mod tests {
         // de CLI ausente (que é o que `which_bin` diria).
         std::fs::create_dir_all(dir.path().join("versoes")).unwrap();
         std::fs::write(&alvo, b"ok").unwrap();
-        assert_eq!(claude_indisponivel(Some(&path)), "A CLI claude não está instalada (não foi achada no PATH).");
-        assert_eq!(claude_indisponivel(None), "A CLI claude não está instalada (não foi achada no PATH).");
+        assert_eq!(
+            claude_indisponivel(Some(&path)),
+            "A CLI claude não está instalada (não foi achada no PATH)."
+        );
+        assert_eq!(
+            claude_indisponivel(None),
+            "A CLI claude não está instalada (não foi achada no PATH)."
+        );
     }
 
     /// Consulta real à CLI instalada (só o pedido `initialize`: nenhum modelo é
@@ -2023,40 +2952,70 @@ mod tests {
         assert!(!r.unwrap().is_empty());
     }
 
-    /// Resposta real do claude 2.1.220 ao `initialize`, observada em 2026-11-16
-    /// (só `models` e campos inofensivos; `account`, `commands` e o resto saíram).
-    const REAL_INIT: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"argus-modelos","response":{"output_style":"default","models":[{"value":"default","resolvedModel":"claude-opus-5[1m]","displayName":"Default (recommended)","description":"Opus 5 with 1M context · Best for everyday, complex tasks","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"],"supportsAdaptiveThinking":true,"supportsFastMode":true,"supportsAutoMode":true},{"value":"opus[1m]","resolvedModel":"claude-opus-5[1m]","displayName":"Opus (1M context)","description":"Opus 5 with 1M context · Best for everyday, complex tasks","supportsEffort":true,"supportsFastMode":true},{"value":"claude-fable-5-2[1m]","resolvedModel":"claude-fable-5-2","displayName":"Fable","description":"Fable 5.2 · Most capable for your hardest and longest-running tasks","supportsEffort":true},{"value":"sonnet","resolvedModel":"claude-sonnet-5","displayName":"Sonnet","description":"Sonnet 5 · Efficient for routine tasks","supportsEffort":true},{"value":"haiku","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku","description":"Haiku 4.5 · Fastest for quick answers"}],"pid":1234}}}"#;
+    /// Forma atual do initialize: versões em `resolvedModel` e descrição sem
+    /// separador de nome. Só os campos necessários ao seletor foram guardados.
+    const REAL_INIT: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"argus-modelos","response":{"models":[{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","description":"For complex work and everyday tasks"},{"value":"opus[1m]","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"For complex work and everyday tasks"},{"value":"claude-fable-5-2","resolvedModel":"claude-fable-5-2","displayName":"Fable","description":"Most capable for difficult tasks"},{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet","description":"Efficient for routine tasks"},{"value":"haiku","resolvedModel":"claude-haiku-5-5-20251101","displayName":"Haiku","description":"Fast for simpler tasks"}]}}}"#;
 
     #[test]
     fn real_initialize_response_is_parsed() {
         let v: Value = serde_json::from_str(REAL_INIT).unwrap();
         let m = models_from_initialize(&v).unwrap();
         let vals: Vec<&str> = m.iter().map(|m| m.value.as_str()).collect();
-        assert_eq!(vals, ["default", "opus[1m]", "claude-fable-5-2[1m]", "sonnet", "haiku"]);
+        assert_eq!(
+            vals,
+            [
+                "default",
+                "opus",
+                "opus[1m]",
+                "claude-fable-5-2",
+                "sonnet",
+                "haiku"
+            ]
+        );
         assert!(m[0].default);
         assert_eq!(m[0].label, "Padrão (recomendado)");
-        assert_eq!(m[0].hint, "Opus 5 · 1M — usado quando nenhum é escolhido");
-        assert_eq!((m[2].label.as_str(), m[2].badge.as_str()), ("Fable 5.2", "1M"));
-        assert_eq!(m[2].hint, "Most capable for your hardest and longest-running tasks");
-        assert_eq!((m[3].label.as_str(), m[3].badge.as_str()), ("Sonnet 5", ""));
-        assert_eq!(m[4].label, "Haiku 4.5");
+        assert_eq!(m[0].hint, "Opus 5.6 — usado quando nenhum é escolhido");
+        assert_eq!((m[1].label.as_str(), m[1].badge.as_str()), ("Opus 5.6", ""));
+        assert_eq!(m[1].hint, "Janela padrão; custo menor que 1M.");
+        assert_eq!(
+            (m[2].label.as_str(), m[2].badge.as_str()),
+            ("Opus 5.6", "1M")
+        );
+        assert_eq!(
+            (m[3].label.as_str(), m[3].badge.as_str()),
+            ("Fable 5.2", "")
+        );
+        assert_eq!(
+            (m[4].label.as_str(), m[4].badge.as_str()),
+            ("Sonnet 5.5", "")
+        );
+        assert_eq!(m[5].label, "Haiku 5.5");
         assert!(m.iter().skip(1).all(|m| !m.default));
     }
 
     #[test]
     fn initialize_errors_are_reported() {
         let err = serde_json::json!({"type":"control_response","response":{"subtype":"error","request_id":"x","error":"Already initialized"}});
-        assert_eq!(init_reply(&err), Some(InitReply::Error("Already initialized".into())));
+        assert_eq!(
+            init_reply(&err),
+            Some(InitReply::Error("Already initialized".into()))
+        );
         assert_eq!(models_from_initialize(&err), None);
         // Sucesso sem `models` (formato mudou): erro explícito, nunca lista vazia calada.
         let other = serde_json::json!({"type":"control_response","response":{"subtype":"success","request_id":"x","response":{"commands":[]}}});
         assert!(matches!(init_reply(&other), Some(InitReply::Error(_))));
-        assert_eq!(init_reply(&serde_json::json!({"type":"system","subtype":"hook_started"})), None);
+        assert_eq!(
+            init_reply(&serde_json::json!({"type":"system","subtype":"hook_started"})),
+            None
+        );
     }
 
     #[test]
     fn auth_status() {
-        assert_eq!(parse_auth_status("{\"loggedIn\": true, \"authMethod\":\"x\"}\n"), Some(true));
+        assert_eq!(
+            parse_auth_status("{\"loggedIn\": true, \"authMethod\":\"x\"}\n"),
+            Some(true)
+        );
         assert_eq!(parse_auth_status("{\n \"loggedIn\": false\n}"), Some(false));
         assert_eq!(parse_auth_status("lixo"), None);
     }
@@ -2080,11 +3039,23 @@ mod tests {
             .collect();
         assert_eq!(ctx.len(), 3, "{ctx:#?}");
         assert_eq!((ctx[0].total(), ctx[0].window), (39408, None));
-        assert_eq!((ctx[1].input_tokens, ctx[1].cache_write, ctx[1].output_tokens), (2, 40536, 31));
-        assert_eq!((ctx[2].total(), ctx[2].window, ctx[2].model.as_deref()), (40538, Some(1_000_000), Some("claude-fable-5")));
+        assert_eq!(
+            (
+                ctx[1].input_tokens,
+                ctx[1].cache_write,
+                ctx[1].output_tokens
+            ),
+            (2, 40536, 31)
+        );
+        assert_eq!(
+            (ctx[2].total(), ctx[2].window, ctx[2].model.as_deref()),
+            (40538, Some(1_000_000), Some("claude-fable-5"))
+        );
         // A janela aprendida vale para os próximos pedidos do mesmo modelo.
         let next = r#"{"type":"assistant","message":{"id":"msg_X","model":"claude-fable-5","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":40538,"cache_creation_input_tokens":10,"output_tokens":3}},"parent_tool_use_id":null,"session_id":"s2"}"#;
-        assert!(matches!(p.parse_line(next).as_slice(), [AgentEvent::Context(c)] if c.window == Some(1_000_000) && c.total() == 40549));
+        assert!(
+            matches!(p.parse_line(next).as_slice(), [AgentEvent::Context(c)] if c.window == Some(1_000_000) && c.total() == 40549)
+        );
     }
 
     /// Troca de modelo: o contexto passa a ser o do pedido novo, com a janela do
@@ -2092,20 +3063,31 @@ mod tests {
     #[test]
     fn context_follows_last_call_and_model_switch() {
         let mut p = StreamParser::new();
-        let ctx = |evs: Vec<AgentEvent>| evs.into_iter().find_map(|e| match e { AgentEvent::Context(c) => Some(c), _ => None });
+        let ctx = |evs: Vec<AgentEvent>| {
+            evs.into_iter().find_map(|e| match e {
+                AgentEvent::Context(c) => Some(c),
+                _ => None,
+            })
+        };
         let a = ctx(p.parse(A1_TEXT)).unwrap();
         assert_eq!((a.total(), a.output_tokens), (17003, 8));
         // Mesma mensagem, mais saída: atualiza só a saída.
         let a = ctx(p.parse(A1_TOOL)).unwrap();
         assert_eq!((a.total(), a.output_tokens), (17003, 61));
-        assert!(ctx(p.parse(A1_TOOL)).is_none(), "repetição idêntica não emite");
+        assert!(
+            ctx(p.parse(A1_TOOL)).is_none(),
+            "repetição idêntica não emite"
+        );
         // Subagente não conta.
         assert!(ctx(p.parse(A_SUB)).is_none());
         let b = ctx(p.parse(A2)).unwrap();
         assert_eq!(b.total(), 17301);
         let sw = r#"{"type":"assistant","message":{"id":"msg_01C","model":"claude-opus-4-5[1m]","content":[],"usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":300000,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"s1"}"#;
         let c = ctx(p.parse(sw)).unwrap();
-        assert_eq!((c.total(), c.model.as_deref()), (300005, Some("claude-opus-4-5[1m]")));
+        assert_eq!(
+            (c.total(), c.model.as_deref()),
+            (300005, Some("claude-opus-4-5[1m]"))
+        );
         let mut c2 = c.clone();
         crate::agents::context::resolve_window(&mut c2, None);
         assert_eq!(c2.window, Some(1_000_000));
@@ -2125,9 +3107,16 @@ mod tests {
     fn lista_de_trabalho_em_segundo_plano() {
         let p = ClaudeProvider::new();
         let cheia = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bs2q823af","task_type":"local_bash","description":"cargo test workspace"}],"session_id":"s"}"#;
-        let vazia = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"s"}"#;
-        assert_eq!(p.parse_line(cheia), vec![AgentEvent::BackgroundTasks { live: 1 }]);
-        assert_eq!(p.parse_line(vazia), vec![AgentEvent::BackgroundTasks { live: 0 }]);
+        let vazia =
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"s"}"#;
+        assert_eq!(
+            p.parse_line(cheia),
+            vec![AgentEvent::BackgroundTasks { live: 1 }]
+        );
+        assert_eq!(
+            p.parse_line(vazia),
+            vec![AgentEvent::BackgroundTasks { live: 0 }]
+        );
         // Sem a lista não há o que afirmar: melhor nenhum evento que um zero falso.
         let sem = r#"{"type":"system","subtype":"background_tasks_changed","session_id":"s"}"#;
         assert_eq!(p.parse_line(sem), vec![]);
@@ -2177,21 +3166,48 @@ mod tests {
         let all: Vec<AgentEvent> = raw
             .into_iter()
             // Hooks da fixture (SessionStart) têm teste próprio.
-            .filter(|e| !matches!(e, AgentEvent::Context(_) | AgentEvent::RateLimit { .. } | AgentEvent::SubagentProgress { .. } | AgentEvent::Hook { .. }))
+            .filter(|e| {
+                !matches!(
+                    e,
+                    AgentEvent::Context(_)
+                        | AgentEvent::RateLimit { .. }
+                        | AgentEvent::SubagentProgress { .. }
+                        | AgentEvent::Hook { .. }
+                )
+            })
             .collect();
         // A saída do Glob de dentro do subagente vem marcada com o id dele.
         assert!(all.iter().any(|e| matches!(e, AgentEvent::Scoped { subagent, event } if subagent == SUB && matches!(&**event, AgentEvent::ToolResult { ok: true, .. }))));
-        let evs: Vec<AgentEvent> = all.into_iter().filter(|e| e.kind() != "ToolResult").collect();
+        let evs: Vec<AgentEvent> = all
+            .into_iter()
+            .filter(|e| e.kind() != "ToolResult")
+            .collect();
         let kinds: Vec<&str> = evs.iter().map(|e| e.kind()).collect();
         assert_eq!(
             kinds,
-            ["Session", "ToolUse", "SubagentStart", "ToolUse", "SubagentStats", "SubagentEnd", "Text", "Usage", "Result"],
+            [
+                "Session",
+                "ToolUse",
+                "SubagentStart",
+                "ToolUse",
+                "SubagentStats",
+                "SubagentEnd",
+                "Text",
+                "Usage",
+                "Result"
+            ],
             "{evs:#?}"
         );
         // O tool_use que cria o subagente continua aparecendo no chat principal.
         assert!(matches!(&evs[1], AgentEvent::ToolUse { name, .. } if name == "Agent"));
         match &evs[2] {
-            AgentEvent::SubagentStart { id, parent, description, subagent_type, prompt } => {
+            AgentEvent::SubagentStart {
+                id,
+                parent,
+                description,
+                subagent_type,
+                prompt,
+            } => {
                 assert_eq!(id, SUB);
                 assert_eq!(parent, &None);
                 assert_eq!(description, "Listar arquivos da pasta");
@@ -2204,18 +3220,36 @@ mod tests {
         match &evs[3] {
             AgentEvent::Scoped { subagent, event } => {
                 assert_eq!(subagent, SUB);
-                assert!(matches!(&**event, AgentEvent::ToolUse { name, input } if name == "Glob" && input["pattern"] == "**/*"));
+                assert!(
+                    matches!(&**event, AgentEvent::ToolUse { name, input } if name == "Glob" && input["pattern"] == "**/*")
+                );
             }
             o => panic!("{o:?}"),
         }
         // Duração e tokens que a CLI informa no fim do subagente.
         assert_eq!(
             evs[4],
-            AgentEvent::SubagentStats { id: SUB.into(), duration_ms: Some(14989), tokens: Some(29039), tool_uses: Some(1) }
+            AgentEvent::SubagentStats {
+                id: SUB.into(),
+                model: Some("claude-fable-5".into()),
+                duration_ms: Some(14989),
+                tokens: Some(29039),
+                tool_uses: Some(1)
+            }
         );
-        assert_eq!(evs[5], AgentEvent::SubagentEnd { id: SUB.into(), ok: true, result: "- alfa.txt\n- beta.md".into() });
+        assert_eq!(
+            evs[5],
+            AgentEvent::SubagentEnd {
+                id: SUB.into(),
+                ok: true,
+                result: "- alfa.txt\n- beta.md".into()
+            }
+        );
         // O texto final é do agente principal (sem invólucro).
-        assert_eq!(evs[6], AgentEvent::Text("A pasta contém dois arquivos: `alfa.txt` e `beta.md`.".into()));
+        assert_eq!(
+            evs[6],
+            AgentEvent::Text("A pasta contém dois arquivos: `alfa.txt` e `beta.md`.".into())
+        );
         assert!(matches!(&evs[8], AgentEvent::Result { ok: true, .. }));
         let subs = subagents_of(&evs);
         assert_eq!(subs.len(), 1);
@@ -2240,12 +3274,16 @@ mod tests {
     #[test]
     fn handback_entrega_o_relatorio_e_nao_o_ponteiro() {
         let linha = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("claude_handback.jsonl"),
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("fixtures")
+                .join("claude_handback.jsonl"),
         )
         .unwrap();
         let mut p = StreamParser::new();
         // O subagente precisa estar aberto para o fim dele ser reconhecido.
-        p.open.insert("toolu_01FenaBRkjt6LR7VHrNkRLSS".into(), false);
+        p.open
+            .insert("toolu_01FenaBRkjt6LR7VHrNkRLSS".into(), false);
         let evs = p.parse(linha.trim());
         let fim = evs
             .iter()
@@ -2256,46 +3294,70 @@ mod tests {
             .expect("o fim do subagente tem de sair");
         assert_eq!(fim.0, "toolu_01FenaBRkjt6LR7VHrNkRLSS");
         assert!(*fim.1, "status completed");
-        assert!(fim.2.starts_with("Cenário TK-77888"), "o relatório, não o ponteiro: {:?}", &fim.2[..60.min(fim.2.len())]);
+        assert!(
+            fim.2.starts_with("Cenário TK-77888"),
+            "o relatório, não o ponteiro: {:?}",
+            &fim.2[..60.min(fim.2.len())]
+        );
         assert!(
             !fim.2.contains("it is not repeated here"),
             "o ponteiro não pode sobrar no lugar do trabalho do subagente"
         );
         // Os números do subagente continuam saindo.
-        assert!(evs.iter().any(|e| matches!(e, AgentEvent::SubagentStats { tokens: Some(t), .. } if *t > 0)));
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, AgentEvent::SubagentStats { tokens: Some(t), .. } if *t > 0)));
     }
 
     /// Sem hand-back nada muda: o resultado continua vindo do `content`. É o
     /// caminho da CLI 2.1.220, que ainda embute o relatório.
     #[test]
     fn sem_handback_o_resultado_vem_do_content_como_antes() {
-        assert_eq!(handback_report(&serde_json::json!({ "status": "completed" })), "");
-        assert_eq!(handback_report(&serde_json::json!({ "handbackReport": { "text": "oi" } })), "oi");
-        // Formas toleradas: texto solto e lista de blocos.
-        assert_eq!(handback_report(&serde_json::json!({ "handbackReport": "solto" })), "solto");
         assert_eq!(
-            handback_report(&serde_json::json!({ "handbackReport": [{ "type": "text", "text": "em bloco" }] })),
+            handback_report(&serde_json::json!({ "status": "completed" })),
+            ""
+        );
+        assert_eq!(
+            handback_report(&serde_json::json!({ "handbackReport": { "text": "oi" } })),
+            "oi"
+        );
+        // Formas toleradas: texto solto e lista de blocos.
+        assert_eq!(
+            handback_report(&serde_json::json!({ "handbackReport": "solto" })),
+            "solto"
+        );
+        assert_eq!(
+            handback_report(
+                &serde_json::json!({ "handbackReport": [{ "type": "text", "text": "em bloco" }] })
+            ),
             "em bloco"
         );
         // Snake_case, caso a CLI mude de convenção.
-        assert_eq!(handback_report(&serde_json::json!({ "handback_report": { "text": "x" } })), "x");
+        assert_eq!(
+            handback_report(&serde_json::json!({ "handback_report": { "text": "x" } })),
+            "x"
+        );
     }
 
     #[test]
     fn nested_subagents() {
         let mut p = StreamParser::new();
-        let evs: Vec<AgentEvent> =
-            [N_A, N_TEXT, N_INNER, N_PROMPT, N_B_END, N_A_END].iter().flat_map(|l| p.parse(l)).collect();
+        let evs: Vec<AgentEvent> = [N_A, N_TEXT, N_INNER, N_PROMPT, N_B_END, N_A_END]
+            .iter()
+            .flat_map(|l| p.parse(l))
+            .collect();
         let tool = |name: &str, d: &str, pr: &str, t: &str| AgentEvent::ToolUse {
             name: name.into(),
             input: serde_json::json!({"description": d, "prompt": pr, "subagent_type": t}),
         };
-        let start = |id: &str, parent: Option<&str>, d: &str, pr: &str, t: &str| AgentEvent::SubagentStart {
-            id: id.into(),
-            parent: parent.map(str::to_string),
-            description: d.into(),
-            subagent_type: t.into(),
-            prompt: pr.into(),
+        let start = |id: &str, parent: Option<&str>, d: &str, pr: &str, t: &str| {
+            AgentEvent::SubagentStart {
+                id: id.into(),
+                parent: parent.map(str::to_string),
+                description: d.into(),
+                subagent_type: t.into(),
+                prompt: pr.into(),
+            }
         };
         assert_eq!(
             evs,
@@ -2306,8 +3368,16 @@ mod tests {
                 tool("Agent", "dentro", "p2", "general-purpose").scoped(Some("tA")),
                 start("tB", Some("tA"), "dentro", "p2", "general-purpose"),
                 AgentEvent::Text("neto".into()).scoped(Some("tB")),
-                AgentEvent::SubagentEnd { id: "tB".into(), ok: false, result: "falhou".into() },
-                AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "ok".into() },
+                AgentEvent::SubagentEnd {
+                    id: "tB".into(),
+                    ok: false,
+                    result: "falhou".into()
+                },
+                AgentEvent::SubagentEnd {
+                    id: "tA".into(),
+                    ok: true,
+                    result: "ok".into()
+                },
             ]
         );
         let subs = subagents_of(&evs);
@@ -2324,9 +3394,19 @@ mod tests {
         let launched = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tA","content":"em segundo plano"}]},"parent_tool_use_id":null,"tool_use_result":{"status":"async_launched","isAsync":true}}"#;
         // Não é o fim do subagente: é o aviso de que ele saiu do turno e segue
         // vivo. Sem este evento a tela o daria por interrompido.
-        assert_eq!(p.parse(launched), vec![AgentEvent::SubagentDetached { id: "tA".into() }]);
+        assert_eq!(
+            p.parse(launched),
+            vec![AgentEvent::SubagentDetached { id: "tA".into() }]
+        );
         let done = r#"{"type":"system","subtype":"task_notification","tool_use_id":"tA","status":"completed","summary":"feito"}"#;
-        assert_eq!(p.parse(done), vec![AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "feito".into() }]);
+        assert_eq!(
+            p.parse(done),
+            vec![AgentEvent::SubagentEnd {
+                id: "tA".into(),
+                ok: true,
+                result: "feito".into()
+            }]
+        );
         assert!(p.parse(done).is_empty());
         // Com `usage` no aviso, os números vêm antes do fim.
         p.parse(N_A);
@@ -2335,8 +3415,18 @@ mod tests {
         assert_eq!(
             p.parse(with_usage),
             vec![
-                AgentEvent::SubagentStats { id: "tA".into(), duration_ms: Some(4000), tokens: Some(120), tool_uses: Some(3) },
-                AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "ok".into() },
+                AgentEvent::SubagentStats {
+                    id: "tA".into(),
+                    model: None,
+                    duration_ms: Some(4000),
+                    tokens: Some(120),
+                    tool_uses: Some(3)
+                },
+                AgentEvent::SubagentEnd {
+                    id: "tA".into(),
+                    ok: true,
+                    result: "ok".into()
+                },
             ]
         );
     }
@@ -2367,7 +3457,14 @@ mod tests {
         p.parse(r#"{"type":"system","subtype":"task_started","task_id":"a2","tool_use_id":"tA","session_id":"s1"}"#);
         p.parse(r#"{"type":"system","subtype":"task_updated","task_id":"a2","patch":{"status":"completed"},"session_id":"s1"}"#);
         let done = r#"{"type":"system","subtype":"task_notification","tool_use_id":"tA","status":"completed","summary":"feito","session_id":"s1"}"#;
-        assert_eq!(p.parse(done), vec![AgentEvent::SubagentEnd { id: "tA".into(), ok: true, result: "feito".into() }]);
+        assert_eq!(
+            p.parse(done),
+            vec![AgentEvent::SubagentEnd {
+                id: "tA".into(),
+                ok: true,
+                result: "feito".into()
+            }]
+        );
         assert_eq!(
             p.parse(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"s1"}"#),
             vec![AgentEvent::BackgroundTasks { live: 0 }]
@@ -2404,8 +3501,16 @@ mod tests {
             model: Some("claude-sonnet-4-5".into()),
             cost_usd: None,
         };
-        let haiku = TokenUsage { input_tokens: 5, output_tokens: 7, model: Some("claude-haiku-4-5-20251001".into()), ..Default::default() };
-        assert_eq!(evs, vec![AgentEvent::Usage(sonnet), AgentEvent::Usage(haiku)]);
+        let haiku = TokenUsage {
+            input_tokens: 5,
+            output_tokens: 7,
+            model: Some("claude-haiku-4-5-20251001".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            evs,
+            vec![AgentEvent::Usage(sonnet), AgentEvent::Usage(haiku)]
+        );
         // Nada é devolvido duas vezes.
         assert!(t.finish(TurnEnd::Cancelled).is_empty());
     }
@@ -2419,7 +3524,10 @@ mod tests {
         let delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"}}}"#;
         feed(t.as_mut(), &mut p, &[start, delta, delta]);
         let evs = t.finish(TurnEnd::Cancelled);
-        assert!(matches!(&evs[..], [AgentEvent::Usage(u)] if u.output_tokens == 57 && u.cache_write == 100), "{evs:?}");
+        assert!(
+            matches!(&evs[..], [AgentEvent::Usage(u)] if u.output_tokens == 57 && u.cache_write == 100),
+            "{evs:?}"
+        );
     }
 
     #[test]
@@ -2436,7 +3544,9 @@ mod tests {
         feed(t.as_mut(), &mut p, &[A1_TEXT, RESULT, A2]);
         let evs = t.finish(TurnEnd::Cancelled);
         assert_eq!(evs.len(), 1);
-        assert!(matches!(&evs[0], AgentEvent::Usage(u) if u.output_tokens == 40 && u.cache_read == 17000));
+        assert!(
+            matches!(&evs[0], AgentEvent::Usage(u) if u.output_tokens == 40 && u.cache_read == 17000)
+        );
     }
 
     #[test]
@@ -2449,7 +3559,10 @@ mod tests {
         // `result` repetido com o mesmo acumulado do processo, sem texto: também some.
         let r2 = RESULT.replace(r#""result":"oi \"aspas\" 100%""#, r#""result":"""#);
         assert_ne!(r2, RESULT);
-        assert!(p.parse(RESULT).iter().any(|e| matches!(e, AgentEvent::Result { .. })));
+        assert!(p
+            .parse(RESULT)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Result { .. })));
         assert!(p.parse(&r2).is_empty());
         // Resposta ao `initialize` e linhas de sistema nunca viram resultado.
         let ctl = r#"{"type":"control_response","response":{"subtype":"success","request_id":"r1","response":{"models":[]}}}"#;
@@ -2458,9 +3571,15 @@ mod tests {
         assert!(p.parse(st).is_empty());
         // Falha sem texto continua sendo resultado (o turno falhou).
         let err = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"result":"","session_id":"s3","total_cost_usd":0,"modelUsage":{}}"#;
-        assert!(matches!(p.parse(err).as_slice(), [AgentEvent::Result { ok: false, .. }]));
+        assert!(matches!(
+            p.parse(err).as_slice(),
+            [AgentEvent::Result { ok: false, .. }]
+        ));
         // Comando resolvido pela CLI (`/cost`): sem uso, mas com texto.
         let local = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"Total cost: $0.00","session_id":"s4","total_cost_usd":0,"modelUsage":{}}"#;
-        assert!(matches!(p.parse(local).as_slice(), [AgentEvent::Result { ok: true, .. }]));
+        assert!(matches!(
+            p.parse(local).as_slice(),
+            [AgentEvent::Result { ok: true, .. }]
+        ));
     }
 }

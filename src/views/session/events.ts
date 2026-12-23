@@ -352,6 +352,8 @@ export function subagentTree(events: AgentEvent[], times: SubagentTimes = {}): S
         background: false,
         ok: null,
         result: null,
+        model: null,
+        duration_ms: null,
         startedAt: t?.startedAt ?? null,
         endedAt: null,
         depth: 0,
@@ -369,6 +371,12 @@ export function subagentTree(events: AgentEvent[], times: SubagentTimes = {}): S
         node.ok = event.SubagentEnd.ok;
         node.result = event.SubagentEnd.result;
         node.endedAt = times[node.id]?.endedAt ?? null;
+      }
+    } else if ("SubagentStats" in event) {
+      const node = byId.get(event.SubagentStats.id);
+      if (node) {
+        node.model = event.SubagentStats.model;
+        node.duration_ms = event.SubagentStats.duration_ms;
       }
     }
   }
@@ -430,11 +438,26 @@ export function formatDuration(ms: number): string {
 
 /** Duração do subagente; null quando a tela não conhece o início (ou o fim de um já terminado). */
 export function subagentDuration(node: SubagentNode, status: SubagentStatus, nowMs: number): string | null {
+  if (status !== "running" && status !== "background" && node.duration_ms != null) {
+    return formatDuration(node.duration_ms);
+  }
   if (node.startedAt == null) return null;
   // "em segundo plano" também é tempo correndo: ele não parou, só saiu do turno.
   if (status === "running" || status === "background") return formatDuration(nowMs - node.startedAt);
   if (node.endedAt == null) return null;
   return formatDuration(node.endedAt - node.startedAt);
+}
+
+export function subagentModelLabel(model: string | null): string | null {
+  if (!model) return null;
+  const match = /^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)/i.exec(model);
+  if (!match) return model;
+  const family = match[1][0].toUpperCase() + match[1].slice(1).toLowerCase();
+  return `${family} ${match[2]}.${match[3]}`;
+}
+
+export function capitalizeSentenceStart(text: string): string {
+  return text.replace(/^(\s*\p{Ll})/u, (first) => first.toLocaleUpperCase("pt-BR"));
 }
 
 /** Resumo de um aviso (stderr/sistema): primeira linha, até 90 caracteres. */
@@ -486,6 +509,13 @@ export interface UsageTotals {
   turns: number;
   /** Custo equivalente em API (USD); null sem tabela de preços. */
   cost: number | null;
+}
+
+/** Média do contexto ocupado por chamada principal (entrada + cache). */
+export function averageContext(events: AgentEvent[]): number | null {
+  const contexts = events.flatMap((event) => "Context" in event ? [event.Context] : []);
+  if (!contexts.length) return null;
+  return Math.round(contexts.reduce((sum, ctx) => sum + ctx.input_tokens + ctx.cache_read + ctx.cache_write, 0) / contexts.length);
 }
 
 /** Soma dos `Usage` do agente principal (o do claude já inclui os subagentes). */
