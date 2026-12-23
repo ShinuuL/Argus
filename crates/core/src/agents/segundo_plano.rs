@@ -58,7 +58,13 @@ pub enum TurnState {
 impl TurnState {
     /// Acabou de vez: nenhum evento tira o turno daqui.
     pub fn terminal(self) -> bool {
-        matches!(self, TurnState::Completed | TurnState::Failed | TurnState::Cancelled | TurnState::Interrupted)
+        matches!(
+            self,
+            TurnState::Completed
+                | TurnState::Failed
+                | TurnState::Cancelled
+                | TurnState::Interrupted
+        )
     }
     pub fn as_str(self) -> &'static str {
         match self {
@@ -193,7 +199,10 @@ impl SessionHostState {
     }
     /// Dá para mandar outro turno por ele.
     pub fn reaproveitavel(self) -> bool {
-        matches!(self, SessionHostState::Ready | SessionHostState::Idle | SessionHostState::Busy)
+        matches!(
+            self,
+            SessionHostState::Ready | SessionHostState::Idle | SessionHostState::Busy
+        )
     }
     pub fn as_str(self) -> &'static str {
         match self {
@@ -341,7 +350,13 @@ pub struct BackgroundTask {
 impl BackgroundTask {
     /// Um trabalho novo, ainda em `Created`. `conversa` é `None` no que não
     /// nasceu de uma conversa.
-    pub fn nova(id: impl Into<String>, conversa: Option<u64>, kind: Tipo, origin: Origem, agora: u64) -> BackgroundTask {
+    pub fn nova(
+        id: impl Into<String>,
+        conversa: Option<u64>,
+        kind: Tipo,
+        origin: Origem,
+        agora: u64,
+    ) -> BackgroundTask {
         let id = id.into();
         BackgroundTask {
             root_task_id: id.clone(),
@@ -501,7 +516,9 @@ pub struct Painel {
 
 impl std::fmt::Debug for Painel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Painel").field("conversas", &self.conversas).finish_non_exhaustive()
+        f.debug_struct("Painel")
+            .field("conversas", &self.conversas)
+            .finish_non_exhaustive()
     }
 }
 
@@ -513,7 +530,10 @@ impl Painel {
     /// Painel que grava o que muda. Sem banco ele funciona igual, só não
     /// lembra depois de fechar.
     pub fn com_banco(db: Option<std::sync::Arc<crate::db::Db>>) -> Painel {
-        Painel { conversas: Mutex::new(HashMap::new()), db }
+        Painel {
+            conversas: Mutex::new(HashMap::new()),
+            db,
+        }
     }
 
     /// Repõe o que estava guardado, agrupando por conversa. Devolve quantas
@@ -540,7 +560,11 @@ impl Painel {
 
     /// Cópia do estado de uma conversa (None se nunca houve evento dela).
     pub fn conversa(&self, conv: u64) -> Option<Conversa> {
-        self.conversas.lock().unwrap().get(&Escopo::Conversa(conv)).cloned()
+        self.conversas
+            .lock()
+            .unwrap()
+            .get(&Escopo::Conversa(conv))
+            .cloned()
     }
 
     /// O trabalho que não nasceu de conversa nenhuma: servidor, rotina,
@@ -557,17 +581,29 @@ impl Painel {
     /// Tudo o que o painel conhece, de todas as conversas e do próprio Argus.
     /// É o que a área "Segundo plano" lista, sem depender de conversa em foco.
     pub fn todas(&self) -> Vec<BackgroundTask> {
-        self.conversas.lock().unwrap().values().flat_map(|c| c.tarefas.iter().cloned()).collect()
+        self.conversas
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|c| c.tarefas.iter().cloned())
+            .collect()
     }
 
     /// Uma tarefa qualquer, esteja ela numa conversa ou solta no Argus.
     pub fn tarefa(&self, conversa: Option<u64>, id: &str) -> Option<BackgroundTask> {
-        self.conversas.lock().unwrap().get(&Escopo::de(conversa)).and_then(|c| c.tarefa(id).cloned())
+        self.conversas
+            .lock()
+            .unwrap()
+            .get(&Escopo::de(conversa))
+            .and_then(|c| c.tarefa(id).cloned())
     }
 
     /// Esquece a conversa (ela foi apagada).
     pub fn esquecer(&self, conv: u64) {
-        self.conversas.lock().unwrap().remove(&Escopo::Conversa(conv));
+        self.conversas
+            .lock()
+            .unwrap()
+            .remove(&Escopo::Conversa(conv));
     }
 
     /// Registra um trabalho que já nasce andando. Devolve `false` se o id já
@@ -614,13 +650,23 @@ impl Painel {
     /// vínculo está em `metadata.conversa`. Ter um fechador só, aqui, evita o
     /// que seria pior que não fechar — dois donos gravando vereditos diferentes
     /// sobre o mesmo trabalho.
-    pub fn conversa_terminou(&self, conv: u64, fim: BackgroundTaskState, motivo: &str, agora: u64) -> usize {
+    pub fn conversa_terminou(
+        &self,
+        conv: u64,
+        fim: BackgroundTaskState,
+        motivo: &str,
+        agora: u64,
+    ) -> usize {
         let tocadas: Vec<BackgroundTask> = {
             let mut m = self.conversas.lock().unwrap();
-            let Some(c) = m.get_mut(&Escopo::Avulso) else { return 0 };
+            let Some(c) = m.get_mut(&Escopo::Avulso) else {
+                return 0;
+            };
             let mut out = Vec::new();
             for t in c.tarefas.iter_mut() {
-                if t.status.terminal() || t.metadata.get("conversa").and_then(|v| v.as_u64()) != Some(conv) {
+                if t.status.terminal()
+                    || t.metadata.get("conversa").and_then(|v| v.as_u64()) != Some(conv)
+                {
                     continue;
                 }
                 if !motivo.is_empty() {
@@ -647,12 +693,22 @@ impl Painel {
     ///
     /// Vale para o que tem PID (servidor, comando). O processo é procurado em
     /// todos os escopos: quem derruba um servidor sabe o PID, não a conversa.
-    pub fn encerrar_processo(&self, pid: u32, novo: BackgroundTaskState, motivo: &str, agora: u64) -> usize {
+    pub fn encerrar_processo(
+        &self,
+        pid: u32,
+        novo: BackgroundTaskState,
+        motivo: &str,
+        agora: u64,
+    ) -> usize {
         let tocadas: Vec<BackgroundTask> = {
             let mut m = self.conversas.lock().unwrap();
             let mut out = Vec::new();
             for c in m.values_mut() {
-                for t in c.tarefas.iter_mut().filter(|t| t.process_id == Some(pid) && !t.status.terminal()) {
+                for t in c
+                    .tarefas
+                    .iter_mut()
+                    .filter(|t| t.process_id == Some(pid) && !t.status.terminal())
+                {
                     if !motivo.is_empty() {
                         t.motivo = motivo.to_string();
                     }
@@ -688,8 +744,15 @@ impl Painel {
             let mut m = self.conversas.lock().unwrap();
             let c = m.entry(esc).or_default();
             let r = f(c);
-            let tocadas: Vec<BackgroundTask> =
-                if self.db.is_some() { c.tarefas.iter().filter(|t| t.updated_at >= agora).cloned().collect() } else { Vec::new() };
+            let tocadas: Vec<BackgroundTask> = if self.db.is_some() {
+                c.tarefas
+                    .iter()
+                    .filter(|t| t.updated_at >= agora)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (r, tocadas)
         };
         if let Some(db) = &self.db {
@@ -723,7 +786,8 @@ impl Painel {
             c.host_para(SessionHostState::Busy);
             let id = format!("turno:{conv}:{agora}");
             if c.tarefa(&id).is_none() {
-                let mut t = BackgroundTask::nova(id.clone(), Some(conv), Tipo::Turno, Origem::Argus, agora);
+                let mut t =
+                    BackgroundTask::nova(id.clone(), Some(conv), Tipo::Turno, Origem::Argus, agora);
                 t.ir_para(BackgroundTaskState::Running, agora);
                 c.tarefas.push(t);
             }
@@ -797,14 +861,21 @@ impl Painel {
     pub fn permissao(&self, conv: u64, tarefa: Option<&str>, pedindo: bool, agora: u64) {
         self.com_em(Escopo::Conversa(conv), agora, |c| match tarefa {
             Some(id) => {
-                let destino =
-                    if pedindo { BackgroundTaskState::WaitingPermission } else { BackgroundTaskState::Running };
+                let destino = if pedindo {
+                    BackgroundTaskState::WaitingPermission
+                } else {
+                    BackgroundTaskState::Running
+                };
                 if let Some(t) = c.tarefa_mut(id) {
                     t.ir_para(destino, agora);
                 }
             }
             None => {
-                let destino = if pedindo { TurnState::WaitingPermission } else { TurnState::Running };
+                let destino = if pedindo {
+                    TurnState::WaitingPermission
+                } else {
+                    TurnState::Running
+                };
                 c.turno_para(destino);
             }
         });
@@ -814,9 +885,11 @@ impl Painel {
     ///
     /// O aviso é anexado à conversa de origem: não vira turno novo do usuário.
     pub fn conclusao_avisada(&self, conv: u64, tarefa: &str, agora: u64) -> bool {
-        self.com_em(Escopo::Conversa(conv), agora, |c| match c.tarefa_mut(tarefa) {
-            Some(t) => t.ir_para(BackgroundTaskState::CompletionNotified, agora),
-            None => false,
+        self.com_em(Escopo::Conversa(conv), agora, |c| {
+            match c.tarefa_mut(tarefa) {
+                Some(t) => t.ir_para(BackgroundTaskState::CompletionNotified, agora),
+                None => false,
+            }
         })
     }
 
@@ -861,11 +934,22 @@ impl Painel {
                 }
                 mudou
             }
-            AgentEvent::SubagentStart { id, parent, description, .. } => {
+            AgentEvent::SubagentStart {
+                id,
+                parent,
+                description,
+                ..
+            } => {
                 if c.tarefa(id).is_some() {
                     return false; // evento repetido
                 }
-                let mut t = BackgroundTask::nova(id.clone(), Some(conv), Tipo::Subagente, Origem::Agente, agora);
+                let mut t = BackgroundTask::nova(
+                    id.clone(),
+                    Some(conv),
+                    Tipo::Subagente,
+                    Origem::Agente,
+                    agora,
+                );
                 t.parent_task_id = parent.clone();
                 // Herda a raiz do pai; sem pai, a raiz é ele mesmo.
                 // Sem pai, a raiz é o turno em andamento; sem turno conhecido,
@@ -894,16 +978,26 @@ impl Painel {
                 _ => false,
             },
             AgentEvent::SubagentEnd { id, ok, .. } => {
-                let fim =
-                    if *ok { BackgroundTaskState::Succeeded } else { BackgroundTaskState::Failed };
+                let fim = if *ok {
+                    BackgroundTaskState::Succeeded
+                } else {
+                    BackgroundTaskState::Failed
+                };
                 match c.tarefa_mut(id) {
                     Some(t) => t.ir_para(fim, agora),
                     None => false,
                 }
             }
-            AgentEvent::SubagentStats { id, duration_ms, tokens, tool_uses } => match c.tarefa_mut(id) {
+            AgentEvent::SubagentStats {
+                id,
+                model,
+                duration_ms,
+                tokens,
+                tool_uses,
+            } => match c.tarefa_mut(id) {
                 Some(t) => {
                     t.metadata = serde_json::json!({
+                        "model": model,
                         "duration_ms": duration_ms,
                         "tokens": tokens,
                         "tool_uses": tool_uses,
@@ -931,7 +1025,11 @@ impl Painel {
             }
             // Fim do turno principal. Nenhuma tarefa-filha é tocada.
             AgentEvent::Result { ok, .. } => {
-                let fim = if *ok { TurnState::Completed } else { TurnState::Failed };
+                let fim = if *ok {
+                    TurnState::Completed
+                } else {
+                    TurnState::Failed
+                };
                 let mudou = c.turno_para(fim);
                 if !c.host.terminal() {
                     c.host = SessionHostState::Idle;
@@ -967,25 +1065,81 @@ mod tests {
     #[test]
     fn json_usa_o_mesmo_texto_do_as_str() {
         fn j<T: Serialize>(v: T) -> String {
-            serde_json::to_value(v).unwrap().as_str().unwrap().to_string()
+            serde_json::to_value(v)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
         }
         use BackgroundTaskState as B;
-        for s in [B::Created, B::Starting, B::Running, B::WaitingPermission, B::WaitingChildProcess, B::CompletionNotified, B::Succeeded, B::Failed, B::CancelRequested, B::Cancelled, B::Interrupted, B::Unknown] {
+        for s in [
+            B::Created,
+            B::Starting,
+            B::Running,
+            B::WaitingPermission,
+            B::WaitingChildProcess,
+            B::CompletionNotified,
+            B::Succeeded,
+            B::Failed,
+            B::CancelRequested,
+            B::Cancelled,
+            B::Interrupted,
+            B::Unknown,
+        ] {
             assert_eq!(j(s), s.as_str());
-            assert_eq!(serde_json::from_value::<B>(serde_json::json!(s.as_str())).unwrap(), s);
+            assert_eq!(
+                serde_json::from_value::<B>(serde_json::json!(s.as_str())).unwrap(),
+                s
+            );
         }
         use TurnState as T;
-        for s in [T::Queued, T::Starting, T::Running, T::WaitingPermission, T::Completed, T::Failed, T::CancelRequested, T::Cancelled, T::Interrupted, T::Unknown] {
+        for s in [
+            T::Queued,
+            T::Starting,
+            T::Running,
+            T::WaitingPermission,
+            T::Completed,
+            T::Failed,
+            T::CancelRequested,
+            T::Cancelled,
+            T::Interrupted,
+            T::Unknown,
+        ] {
             assert_eq!(j(s), s.as_str());
         }
         use SessionHostState as H;
-        for s in [H::Starting, H::Ready, H::Busy, H::Idle, H::Stopping, H::Stopped, H::Crashed, H::Unknown] {
+        for s in [
+            H::Starting,
+            H::Ready,
+            H::Busy,
+            H::Idle,
+            H::Stopping,
+            H::Stopped,
+            H::Crashed,
+            H::Unknown,
+        ] {
             assert_eq!(j(s), s.as_str());
         }
-        for o in [Origem::Argus, Origem::Agente, Origem::Autowork, Origem::Rotina, Origem::Remoto, Origem::Celular, Origem::Externo] {
+        for o in [
+            Origem::Argus,
+            Origem::Agente,
+            Origem::Autowork,
+            Origem::Rotina,
+            Origem::Remoto,
+            Origem::Celular,
+            Origem::Externo,
+        ] {
             assert_eq!(j(o), o.as_str());
         }
-        for t in [Tipo::Turno, Tipo::Subagente, Tipo::Shell, Tipo::Servidor, Tipo::Rotina, Tipo::Sincronia, Tipo::Outro] {
+        for t in [
+            Tipo::Turno,
+            Tipo::Subagente,
+            Tipo::Shell,
+            Tipo::Servidor,
+            Tipo::Rotina,
+            Tipo::Sincronia,
+            Tipo::Outro,
+        ] {
             assert_eq!(j(t), t.as_str());
         }
     }
@@ -1002,7 +1156,11 @@ mod tests {
         }
     }
     fn fim(id: &str, ok: bool) -> AgentEvent {
-        AgentEvent::SubagentEnd { id: id.into(), ok, result: "pronto".into() }
+        AgentEvent::SubagentEnd {
+            id: id.into(),
+            ok,
+            result: "pronto".into(),
+        }
     }
 
     /// A área "Segundo plano" lista tudo sem conversa em foco: as tarefas de
@@ -1014,7 +1172,13 @@ mod tests {
         p.aplicar(1, &start("tA", None), T);
         p.turno_comecou(2, T);
         p.aplicar(2, &start("tB", None), T);
-        assert!(p.registrar(BackgroundTask::nova("srv", None, Tipo::Servidor, Origem::Argus, T)));
+        assert!(p.registrar(BackgroundTask::nova(
+            "srv",
+            None,
+            Tipo::Servidor,
+            Origem::Argus,
+            T
+        )));
 
         let ids: std::collections::HashSet<String> = p.todas().into_iter().map(|t| t.id).collect();
         assert!(ids.contains("tA") && ids.contains("tB") && ids.contains("srv"));
@@ -1029,7 +1193,15 @@ mod tests {
         p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
         p.aplicar(1, &AgentEvent::SubagentDetached { id: "tA".into() }, T + 1);
-        p.aplicar(1, &AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }, T + 2);
+        p.aplicar(
+            1,
+            &AgentEvent::Result {
+                ok: true,
+                summary: "ok".into(),
+                cost: None,
+            },
+            T + 2,
+        );
 
         let c = p.conversa(1).unwrap();
         assert_eq!(c.turno, TurnState::Completed);
@@ -1045,12 +1217,23 @@ mod tests {
         let p = Painel::new();
         p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
-        p.aplicar(1, &AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }, T + 1);
+        p.aplicar(
+            1,
+            &AgentEvent::Result {
+                ok: true,
+                summary: "ok".into(),
+                cost: None,
+            },
+            T + 1,
+        );
         assert!(p.conclusao_avisada(1, "tA", T + 5));
         p.aplicar(1, &fim("tA", true), T + 6);
 
         let c = p.conversa(1).unwrap();
-        assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Succeeded);
+        assert_eq!(
+            c.tarefa("tA").unwrap().status,
+            BackgroundTaskState::Succeeded
+        );
         assert_eq!(c.tarefa("tA").unwrap().finished_at, Some(T + 6));
         // O turno de origem não reabriu nem mudou.
         assert_eq!(c.turno, TurnState::Completed);
@@ -1061,7 +1244,15 @@ mod tests {
         let p = Painel::new();
         p.turno_comecou(1, T);
         p.aplicar(1, &start("tA", None), T);
-        p.aplicar(1, &AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }, T + 1);
+        p.aplicar(
+            1,
+            &AgentEvent::Result {
+                ok: true,
+                summary: "ok".into(),
+                cost: None,
+            },
+            T + 1,
+        );
         p.aplicar(1, &fim("tA", false), T + 2);
 
         let c = p.conversa(1).unwrap();
@@ -1074,7 +1265,10 @@ mod tests {
     fn tool_result_nao_conclui_subagente() {
         let p = Painel::new();
         p.aplicar(1, &start("tA", None), T);
-        let res = AgentEvent::ToolResult { ok: true, output: "ponteiro para o relatório".into() };
+        let res = AgentEvent::ToolResult {
+            ok: true,
+            output: "ponteiro para o relatório".into(),
+        };
         p.aplicar(1, &res.clone().scoped(Some("tA")), T + 1);
         p.aplicar(1, &res, T + 2);
 
@@ -1090,7 +1284,17 @@ mod tests {
         p.aplicar(1, &fim("tA", true), T + 1);
         // Chegam fora de ordem, depois do fim.
         p.aplicar(1, &start("tA", None), T + 2);
-        p.aplicar(1, &AgentEvent::SubagentProgress { id: "tA".into(), activity: "ainda".into(), tokens: None, tool_uses: None, duration_ms: None }, T + 3);
+        p.aplicar(
+            1,
+            &AgentEvent::SubagentProgress {
+                id: "tA".into(),
+                activity: "ainda".into(),
+                tokens: None,
+                tool_uses: None,
+                duration_ms: None,
+            },
+            T + 3,
+        );
         p.aplicar(1, &fim("tA", false), T + 4);
 
         let c = p.conversa(1).unwrap();
@@ -1147,9 +1351,18 @@ mod tests {
         p.aplicar(2, &start("tA", None), T);
         p.aplicar(2, &fim("tA", false), T + 1);
 
-        assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().status, BackgroundTaskState::Running);
-        assert_eq!(p.conversa(2).unwrap().tarefa("tA").unwrap().status, BackgroundTaskState::Failed);
-        assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().conversa, Some(1));
+        assert_eq!(
+            p.conversa(1).unwrap().tarefa("tA").unwrap().status,
+            BackgroundTaskState::Running
+        );
+        assert_eq!(
+            p.conversa(2).unwrap().tarefa("tA").unwrap().status,
+            BackgroundTaskState::Failed
+        );
+        assert_eq!(
+            p.conversa(1).unwrap().tarefa("tA").unwrap().conversa,
+            Some(1)
+        );
     }
 
     #[test]
@@ -1163,7 +1376,10 @@ mod tests {
         for id in ["raiz", "filho", "neto"] {
             assert_eq!(c.tarefa(id).unwrap().root_task_id, "raiz", "{id}");
         }
-        assert_eq!(c.tarefa("neto").unwrap().parent_task_id.as_deref(), Some("filho"));
+        assert_eq!(
+            c.tarefa("neto").unwrap().parent_task_id.as_deref(),
+            Some("filho")
+        );
     }
 
     /// Regra 1: o fim do pai não encerra os filhos.
@@ -1175,7 +1391,10 @@ mod tests {
         p.aplicar(1, &fim("pai", true), T + 2);
 
         let c = p.conversa(1).unwrap();
-        assert_eq!(c.tarefa("filho").unwrap().status, BackgroundTaskState::Running);
+        assert_eq!(
+            c.tarefa("filho").unwrap().status,
+            BackgroundTaskState::Running
+        );
         assert_eq!(c.ativas().len(), 1);
     }
 
@@ -1184,10 +1403,20 @@ mod tests {
         let p = Painel::new();
         p.aplicar(1, &start("tA", None), T);
         p.permissao(1, Some("tA"), true, T + 1);
-        assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().status, BackgroundTaskState::WaitingPermission);
+        assert_eq!(
+            p.conversa(1).unwrap().tarefa("tA").unwrap().status,
+            BackgroundTaskState::WaitingPermission
+        );
         // Qualquer evento do subagente depois da resposta já o tira da espera.
-        p.aplicar(1, &AgentEvent::Text("seguindo".into()).scoped(Some("tA")), T + 2);
-        assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().status, BackgroundTaskState::Running);
+        p.aplicar(
+            1,
+            &AgentEvent::Text("seguindo".into()).scoped(Some("tA")),
+            T + 2,
+        );
+        assert_eq!(
+            p.conversa(1).unwrap().tarefa("tA").unwrap().status,
+            BackgroundTaskState::Running
+        );
     }
 
     #[test]
@@ -1222,7 +1451,15 @@ mod tests {
     fn turno_novo_nao_trava_no_terminal_do_anterior() {
         let p = Painel::new();
         p.turno_comecou(1, T);
-        p.aplicar(1, &AgentEvent::Result { ok: true, summary: String::new(), cost: None }, T);
+        p.aplicar(
+            1,
+            &AgentEvent::Result {
+                ok: true,
+                summary: String::new(),
+                cost: None,
+            },
+            T,
+        );
         assert_eq!(p.conversa(1).unwrap().turno, TurnState::Completed);
         p.turno_pedido(1);
         assert_eq!(p.conversa(1).unwrap().turno, TurnState::Queued);
@@ -1235,7 +1472,15 @@ mod tests {
         let p = Painel::new();
         p.aplicar(1, &start("tA", None), T);
         p.aplicar(1, &AgentEvent::Session("sess-1".into()), T + 1);
-        assert_eq!(p.conversa(1).unwrap().tarefa("tA").unwrap().session_id.as_deref(), Some("sess-1"));
+        assert_eq!(
+            p.conversa(1)
+                .unwrap()
+                .tarefa("tA")
+                .unwrap()
+                .session_id
+                .as_deref(),
+            Some("sess-1")
+        );
     }
 
     #[test]
@@ -1255,7 +1500,13 @@ mod tests {
         p.aplicar(7, &start("filho", Some("pai")), T + 1);
         p.aplicar(
             7,
-            &AgentEvent::SubagentStats { id: "filho".into(), duration_ms: Some(900), tokens: Some(12), tool_uses: Some(3) },
+            &AgentEvent::SubagentStats {
+                id: "filho".into(),
+                model: None,
+                duration_ms: Some(900),
+                tokens: Some(12),
+                tool_uses: Some(3),
+            },
             T + 2,
         );
         p.aplicar(7, &fim("filho", false), T + 3);
@@ -1265,7 +1516,10 @@ mod tests {
         let p2 = Painel::com_banco(Some(db.clone()));
         assert_eq!(p2.carregar(db.list_background_tasks().unwrap(), T + 100), 2);
         let c = p2.conversa(7).unwrap();
-        assert_eq!(c.tarefa("pai").unwrap().status, BackgroundTaskState::Succeeded);
+        assert_eq!(
+            c.tarefa("pai").unwrap().status,
+            BackgroundTaskState::Succeeded
+        );
         let f = c.tarefa("filho").unwrap();
         assert_eq!(f.status, BackgroundTaskState::Failed);
         assert_eq!(f.finished_at, Some(T + 3));
@@ -1297,7 +1551,11 @@ mod tests {
         let p3 = Painel::com_banco(Some(db.clone()));
         p3.carregar(db.list_background_tasks().unwrap(), T + 200);
         let t = p3.conversa(7).unwrap().tarefa("tA").unwrap().clone();
-        assert_eq!(t.finished_at, Some(T + 100), "a segunda abertura não recarimba");
+        assert_eq!(
+            t.finished_at,
+            Some(T + 100),
+            "a segunda abertura não recarimba"
+        );
     }
 
     /// A janela curta de histórico do 4.6 corta por fim, não por idade: o que
@@ -1325,12 +1583,18 @@ mod tests {
     #[test]
     fn trabalho_sem_conversa_vive_no_escopo_avulso() {
         let p = Painel::new();
-        assert!(p.registrar(avulsa("servidor:1", Tipo::Servidor).no_projeto("D:/p").no_processo(4242)));
+        assert!(p.registrar(
+            avulsa("servidor:1", Tipo::Servidor)
+                .no_projeto("D:/p")
+                .no_processo(4242)
+        ));
         assert!(p.registrar(avulsa("rotina:9:100", Tipo::Rotina)));
 
         let av = p.avulsas();
         assert_eq!(av.len(), 2);
-        assert!(av.iter().all(|t| t.conversa.is_none() && t.status == BackgroundTaskState::Running));
+        assert!(av
+            .iter()
+            .all(|t| t.conversa.is_none() && t.status == BackgroundTaskState::Running));
         assert_eq!(av[0].project.as_deref(), Some("D:/p"));
         // E não aparecem em conversa nenhuma.
         assert!(p.conversa(1).is_none());
@@ -1341,9 +1605,18 @@ mod tests {
     fn comeco_repetido_nao_reinicia_trabalho_em_curso() {
         let p = Painel::new();
         assert!(p.registrar(avulsa("servidor:1", Tipo::Servidor)));
-        p.mudar(None, "servidor:1", BackgroundTaskState::WaitingChildProcess, "", T + 5);
+        p.mudar(
+            None,
+            "servidor:1",
+            BackgroundTaskState::WaitingChildProcess,
+            "",
+            T + 5,
+        );
         assert!(!p.registrar(avulsa("servidor:1", Tipo::Servidor)));
-        assert_eq!(p.tarefa(None, "servidor:1").unwrap().status, BackgroundTaskState::WaitingChildProcess);
+        assert_eq!(
+            p.tarefa(None, "servidor:1").unwrap().status,
+            BackgroundTaskState::WaitingChildProcess
+        );
     }
 
     /// Derrubar um servidor fecha a linha dele pelo PID, que é o que quem
@@ -1354,12 +1627,24 @@ mod tests {
         p.registrar(avulsa("servidor:a", Tipo::Servidor).no_processo(10));
         p.registrar(avulsa("servidor:b", Tipo::Servidor).no_processo(20));
 
-        assert_eq!(p.encerrar_processo(10, BackgroundTaskState::Cancelled, "derrubado", T + 1), 1);
-        assert_eq!(p.tarefa(None, "servidor:a").unwrap().status, BackgroundTaskState::Cancelled);
+        assert_eq!(
+            p.encerrar_processo(10, BackgroundTaskState::Cancelled, "derrubado", T + 1),
+            1
+        );
+        assert_eq!(
+            p.tarefa(None, "servidor:a").unwrap().status,
+            BackgroundTaskState::Cancelled
+        );
         assert_eq!(p.tarefa(None, "servidor:a").unwrap().motivo, "derrubado");
-        assert_eq!(p.tarefa(None, "servidor:b").unwrap().status, BackgroundTaskState::Running);
+        assert_eq!(
+            p.tarefa(None, "servidor:b").unwrap().status,
+            BackgroundTaskState::Running
+        );
         // Processo que não era do Argus: nada a fechar, e nenhum erro.
-        assert_eq!(p.encerrar_processo(999, BackgroundTaskState::Cancelled, "", T + 2), 0);
+        assert_eq!(
+            p.encerrar_processo(999, BackgroundTaskState::Cancelled, "", T + 2),
+            0
+        );
     }
 
     /// Rotina e sincronia vivem pela conversa que abriram, e com o mesmo
@@ -1367,18 +1652,38 @@ mod tests {
     #[test]
     fn trabalho_que_abriu_conversa_fecha_com_ela() {
         let p = Painel::new();
-        p.registrar(avulsa("rotina:9:100", Tipo::Rotina).com_metadata(serde_json::json!({ "conversa": 5 })));
-        p.registrar(avulsa("sincronia:1", Tipo::Sincronia).com_metadata(serde_json::json!({ "conversa": 6 })));
+        p.registrar(
+            avulsa("rotina:9:100", Tipo::Rotina).com_metadata(serde_json::json!({ "conversa": 5 })),
+        );
+        p.registrar(
+            avulsa("sincronia:1", Tipo::Sincronia)
+                .com_metadata(serde_json::json!({ "conversa": 6 })),
+        );
         p.registrar(avulsa("servidor:1", Tipo::Servidor));
 
-        assert_eq!(p.conversa_terminou(5, BackgroundTaskState::Failed, "deu ruim", T + 10), 1);
-        assert_eq!(p.tarefa(None, "rotina:9:100").unwrap().status, BackgroundTaskState::Failed);
+        assert_eq!(
+            p.conversa_terminou(5, BackgroundTaskState::Failed, "deu ruim", T + 10),
+            1
+        );
+        assert_eq!(
+            p.tarefa(None, "rotina:9:100").unwrap().status,
+            BackgroundTaskState::Failed
+        );
         assert_eq!(p.tarefa(None, "rotina:9:100").unwrap().motivo, "deu ruim");
         // A da outra conversa e a que não tem conversa não são tocadas.
-        assert_eq!(p.tarefa(None, "sincronia:1").unwrap().status, BackgroundTaskState::Running);
-        assert_eq!(p.tarefa(None, "servidor:1").unwrap().status, BackgroundTaskState::Running);
+        assert_eq!(
+            p.tarefa(None, "sincronia:1").unwrap().status,
+            BackgroundTaskState::Running
+        );
+        assert_eq!(
+            p.tarefa(None, "servidor:1").unwrap().status,
+            BackgroundTaskState::Running
+        );
         // Repetir o fim não mexe mais em nada.
-        assert_eq!(p.conversa_terminou(5, BackgroundTaskState::Succeeded, "", T + 20), 0);
+        assert_eq!(
+            p.conversa_terminou(5, BackgroundTaskState::Succeeded, "", T + 20),
+            0
+        );
     }
 
     /// O trabalho avulso também volta do banco, e também não volta vivo.
@@ -1388,16 +1693,29 @@ mod tests {
         let p = Painel::com_banco(Some(db.clone()));
         p.registrar(avulsa("execucao:100:1", Tipo::Shell).no_projeto("D:/p"));
         p.registrar(avulsa("execucao:100:2", Tipo::Shell).no_projeto("D:/p"));
-        p.mudar(None, "execucao:100:1", BackgroundTaskState::Succeeded, "", T + 1);
+        p.mudar(
+            None,
+            "execucao:100:1",
+            BackgroundTaskState::Succeeded,
+            "",
+            T + 1,
+        );
 
         let p2 = Painel::com_banco(Some(db.clone()));
         p2.carregar(db.list_background_tasks().unwrap(), T + 100);
         let av = p2.avulsas();
         assert_eq!(av.len(), 2);
-        assert_eq!(p2.tarefa(None, "execucao:100:1").unwrap().status, BackgroundTaskState::Succeeded);
+        assert_eq!(
+            p2.tarefa(None, "execucao:100:1").unwrap().status,
+            BackgroundTaskState::Succeeded
+        );
         let viva = p2.tarefa(None, "execucao:100:2").unwrap();
         assert_eq!(viva.status, BackgroundTaskState::Unknown);
-        assert_eq!(viva.project.as_deref(), Some("D:/p"), "o projeto é quem agrupa o avulso");
+        assert_eq!(
+            viva.project.as_deref(),
+            Some("D:/p"),
+            "o projeto é quem agrupa o avulso"
+        );
         assert!(viva.conversa.is_none());
     }
 
@@ -1416,13 +1734,22 @@ mod tests {
         for id in ["tA", "tB"] {
             assert_eq!(c.tarefa(id).unwrap().root_task_id, raiz, "{id}");
         }
-        assert_eq!(c.tarefa("tA").unwrap().parent_task_id.as_deref(), Some(raiz.as_str()));
-        assert_eq!(c.tarefa("tB").unwrap().parent_task_id.as_deref(), Some("tA"));
+        assert_eq!(
+            c.tarefa("tA").unwrap().parent_task_id.as_deref(),
+            Some(raiz.as_str())
+        );
+        assert_eq!(
+            c.tarefa("tB").unwrap().parent_task_id.as_deref(),
+            Some("tA")
+        );
 
         // O turno fecha; o subagente vivo não.
         p.turno_terminou(1, TurnState::Completed, T + 3);
         let c = p.conversa(1).unwrap();
-        assert_eq!(c.tarefa(&raiz).unwrap().status, BackgroundTaskState::Succeeded);
+        assert_eq!(
+            c.tarefa(&raiz).unwrap().status,
+            BackgroundTaskState::Succeeded
+        );
         assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Running);
     }
 
@@ -1445,14 +1772,26 @@ mod tests {
     fn comando_com_filho_vivo_espera_antes_de_terminar() {
         let p = Painel::new();
         p.registrar(avulsa("execucao:1:1", Tipo::Shell).no_processo(77));
-        p.mudar(None, "execucao:1:1", BackgroundTaskState::WaitingChildProcess, "", T + 1);
+        p.mudar(
+            None,
+            "execucao:1:1",
+            BackgroundTaskState::WaitingChildProcess,
+            "",
+            T + 1,
+        );
 
         let t = p.tarefa(None, "execucao:1:1").unwrap();
         assert_eq!(t.status, BackgroundTaskState::WaitingChildProcess);
         assert!(t.status.ativa(), "ainda é trabalho em andamento");
         assert!(t.finished_at.is_none());
 
-        p.mudar(None, "execucao:1:1", BackgroundTaskState::Unknown, "o último processo saiu", T + 9);
+        p.mudar(
+            None,
+            "execucao:1:1",
+            BackgroundTaskState::Unknown,
+            "o último processo saiu",
+            T + 9,
+        );
         let t = p.tarefa(None, "execucao:1:1").unwrap();
         assert_eq!(t.status, BackgroundTaskState::Unknown);
         assert_eq!(t.finished_at, Some(T + 9));
@@ -1460,8 +1799,14 @@ mod tests {
 
     #[test]
     fn nomes_dos_estados_batem_com_a_especificacao() {
-        assert_eq!(BackgroundTaskState::WaitingChildProcess.as_str(), "waiting_child_process");
-        assert_eq!(BackgroundTaskState::CompletionNotified.as_str(), "completion_notified");
+        assert_eq!(
+            BackgroundTaskState::WaitingChildProcess.as_str(),
+            "waiting_child_process"
+        );
+        assert_eq!(
+            BackgroundTaskState::CompletionNotified.as_str(),
+            "completion_notified"
+        );
         assert_eq!(TurnState::CancelRequested.as_str(), "cancel_requested");
         assert_eq!(SessionHostState::Crashed.as_str(), "crashed");
         assert_eq!(Origem::Celular.as_str(), "mobile");

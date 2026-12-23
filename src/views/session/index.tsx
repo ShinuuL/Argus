@@ -52,9 +52,12 @@ import { SessionServersBadge, SessionUsage } from "@/views/servers";
 import { applyTask, canFork, cancelTask, deleteTask, discardTask, forkTask } from "./actions";
 import { ContextMenu, type MenuItem } from "@/shell/ContextMenu";
 import {
+  capitalizeSentenceStart,
   chatEntries,
+  averageContext,
   taskTitle,
   subagentDuration,
+  subagentModelLabel,
   subagentStatus,
   subagentStatusLabel,
   subagentTree,
@@ -330,17 +333,19 @@ function SubagentBar(props: { node: SubagentNode; taskActive: boolean; now: numb
   const { node, taskActive, now, onBack } = props;
   const status = subagentStatus(node, taskActive);
   const duration = subagentDuration(node, status, now);
+  const model = subagentModelLabel(node.model);
   return (
     <div className="ses-sub-bar">
       <button className="wb-sbtn" title="Voltar ao chat principal" onClick={onBack}>
         ← Sessão principal
       </button>
       <span className="ses-sub-bar-name ellipsis" title={node.description}>
-        <b>{node.description || node.id}</b>
+        <b>{capitalizeSentenceStart(node.description || node.id)}</b>
         {node.subagent_type && <span className="ses-sub-meta"> · {node.subagent_type}</span>}
       </span>
       <span className="small">
         <span className={`ses-st ${status}`}>{subagentStatusLabel(status)}</span>
+        {model && <span className="ses-sub-meta"> · {model}</span>}
         {duration && <span className="ses-sub-meta"> · {duration}</span>}
       </span>
       <span className="ses-readonly" title="O chat de um subagente não aceita mensagens nem ações">
@@ -804,6 +809,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
   };
 
   const tokens = totalTokens(totals);
+  const averageContextTokens = useMemo(() => averageContext(events), [events]);
   const closed = task != null && (task.state === "Applied" || task.state === "Discarded");
   /** Sem sessão da CLI não há como continuar (com o turno rodando, a mensagem entra na fila). */
   const noSession = task != null && !busy && task.session_id == null && !task.handoff;
@@ -1002,7 +1008,7 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
               <Icon name="tree" size={15} />
             </button>
           )}
-          {taskId != null && <UsagePill />}
+          {taskId != null && <UsagePill taskId={taskId} />}
           {totals.turns > 0 && (
             <span
               className="cv-total"
@@ -1012,6 +1018,11 @@ export default function ChatTab({ tabId, taskId, project: tabProject, active }: 
                 {formatTokensPt(tokens)} tokens{totals.cost != null && " · "}
               </span>
               {totals.cost != null && <span>{formatUsdPt(totals.cost)} equivalente em API</span>}
+            </span>
+          )}
+          {averageContextTokens != null && (
+            <span className="cv-total" title="Média do contexto ocupado em cada chamada principal ao modelo.">
+              Contexto médio: {formatTokensPt(averageContextTokens)}/chamada
             </span>
           )}
         </header>

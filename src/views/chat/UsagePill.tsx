@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, formatTokensPt, formatUsdPt, onOrch, totalTokens, variantOf, type CostLine } from "@/api";
+import { api, formatTokensPt, formatUsdPt, onOrch, totalTokens, variantOf, type CostLine, type TaskCostLine } from "@/api";
 import { useApp } from "@/store";
 
 /** Mantidos por compatibilidade: delegam ao formatador único de @/api. */
@@ -10,9 +10,10 @@ export const usdPt = formatUsdPt;
  * Pílula "hoje: 1,2 mi tokens · ≈ US$ 3,40 (equivalente em API)". O detalhe
  * por modelo aparece ao passar o mouse. Atualiza a cada evento de uso.
  */
-export function UsagePill() {
+export function UsagePill({ taskId }: { taskId?: number }) {
   const today = useApp((s) => s.today);
   const [models, setModels] = useState<CostLine[]>([]);
+  const [taskCosts, setTaskCosts] = useState<TaskCostLine[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -21,7 +22,10 @@ export function UsagePill() {
       void api
         .metricsReport(1)
         .then((r) => {
-          if (alive) setModels(r.models);
+          if (alive) {
+            setModels(r.models);
+            setTaskCosts(r.insights.tasks);
+          }
         })
         .catch(() => undefined);
     };
@@ -48,10 +52,19 @@ export function UsagePill() {
   const tip = `Uso de hoje: ${tokensPt(today.tokens)} tokens · ≈ ${usdPt(today.cost)} (equivalente em API)
 
 ${detail}`;
+  const taskCost = taskId == null ? 0 : taskCosts.find((t) => t.task_id === taskId)?.cost ?? 0;
+  const share = today.cost > 0 ? taskCost / today.cost : 0;
 
   return (
-    <span className="chat-usage" title={tip}>
-      hoje {tokensPt(today.tokens)} tok · {usdPt(today.cost)}
-    </span>
+    <>
+      <span className="chat-usage" title={tip}>
+        hoje {tokensPt(today.tokens)} tok · {usdPt(today.cost)}
+      </span>
+      {taskId != null && share >= 0.8 && (
+        <span className="chat-usage-alert" role="status" title="Esta tarefa representa pelo menos 80% do custo equivalente registrado hoje.">
+          Tarefa: {Math.round(share * 100)}% do gasto de hoje
+        </span>
+      )}
+    </>
   );
 }

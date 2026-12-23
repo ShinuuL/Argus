@@ -19,7 +19,13 @@ pub struct CommandSpec {
 
 impl CommandSpec {
     pub fn new(program: impl Into<String>) -> Self {
-        Self { program: program.into(), args: Vec::new(), cwd: None, env: Vec::new(), stdin: None }
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+            stdin: None,
+        }
     }
     pub fn arg(mut self, a: impl Into<String>) -> Self {
         self.args.push(a.into());
@@ -80,14 +86,20 @@ pub enum AgentEvent {
     Text(String),
     /// A conversa foi compactada (resumo no lugar do histórico): tamanho do
     /// contexto antes e depois, e se foi pedida (`manual`) ou feita pela CLI (`auto`).
-    Compacted { pre_tokens: u64, post_tokens: u64, trigger: String },
+    Compacted {
+        pre_tokens: u64,
+        post_tokens: u64,
+        trigger: String,
+    },
     /// O Argus vai compactar a conversa antes de mandar a mensagem. `reason` é
     /// `size` (passou do limite) ou `idle` (parada além da vida do cache).
     ///
     /// Só ao vivo, não vai ao histórico: serve para a tela dizer por que a CLI
     /// vai ficar muda por alguns minutos antes de começar a responder. O fim
     /// vem no [`AgentEvent::Compacted`].
-    Compacting { reason: String },
+    Compacting {
+        reason: String,
+    },
     /// Pedaço de texto ainda sendo gerado (claude com `--include-partial-messages`).
     /// Só vai ao vivo para a tela: não é gravado, e o `Text` completo vem depois.
     TextDelta(String),
@@ -96,10 +108,16 @@ pub enum AgentEvent {
     ThinkingDelta(String),
     /// Raciocínio do modelo (bloco `thinking`), mostrado recolhido no chat.
     Thinking(String),
-    ToolUse { name: String, input: serde_json::Value },
+    ToolUse {
+        name: String,
+        input: serde_json::Value,
+    },
     /// Saída de uma ferramenta comum (não de subagente). Vem na mesma ordem dos
     /// `ToolUse` do mesmo dono; `output` é cortado em [`TOOL_OUTPUT_MAX`] caracteres.
-    ToolResult { ok: bool, output: String },
+    ToolResult {
+        ok: bool,
+        output: String,
+    },
     /// O usuário respondeu a um cartão de pergunta (claude `AskUserQuestion` ou
     /// o bloco ```argus-ask). Entra no lugar do `User` daquele turno: o agente
     /// recebe `text` normalmente, mas na conversa isso não é fala do usuário —
@@ -109,11 +127,17 @@ pub enum AgentEvent {
     /// e `extra` o texto de "Outra" (vazio onde não houve). Guardar as escolhas,
     /// e não só o texto enviado, é o que permite o cartão se mostrar respondido
     /// depois de recarregar — remontá-las a partir do texto seria adivinhação.
-    AskAnswered { text: String, picked: Vec<Vec<String>>, extra: Vec<String> },
+    AskAnswered {
+        text: String,
+        picked: Vec<Vec<String>>,
+        extra: Vec<String>,
+    },
     /// O usuário respondeu a uma pergunta ACP (`request` é o id do pedido).
     /// Não é saída de ferramenta: só fecha o cartão correspondente, no histórico
     /// e ao vivo, para ele não voltar a ficar clicável depois de recarregar.
-    AcpAnswered { request: String },
+    AcpAnswered {
+        request: String,
+    },
 
     /// A CLI pediu permissão para usar uma ferramenta (claude
     /// `control_request` `can_use_tool`). O Argus mostra o cartão e responde
@@ -133,8 +157,15 @@ pub enum AgentEvent {
         blocked_path: Option<String>,
     },
     /// O usuário respondeu a um pedido de permissão do Claude; fecha o cartão.
-    PermissionAnswered { request: String, allowed: bool },
-    Result { ok: bool, summary: String, cost: Option<f64> },
+    PermissionAnswered {
+        request: String,
+        allowed: bool,
+    },
+    Result {
+        ok: bool,
+        summary: String,
+        cost: Option<f64>,
+    },
     Usage(TokenUsage),
     Raw(String),
     /// Um subagente nasceu (ferramenta Task/Agent). `id` é o id do tool_use que
@@ -147,7 +178,11 @@ pub enum AgentEvent {
         prompt: String,
     },
     /// O subagente `id` terminou; `result` é o texto devolvido a quem o chamou.
-    SubagentEnd { id: String, ok: bool, result: String },
+    SubagentEnd {
+        id: String,
+        ok: bool,
+        result: String,
+    },
     /// O subagente `id` foi solto em segundo plano: a ferramenta devolveu antes
     /// de ele acabar e o fim virá num `task_notification`, que pode cair num
     /// turno seguinte (ou nunca, se a conversa for encerrada).
@@ -155,17 +190,32 @@ pub enum AgentEvent {
     /// Sem este evento a tela não tinha como distinguir "ainda trabalhando" de
     /// "morreu no meio": todo subagente sem fim com a tarefa parada virava
     /// "interrompido", e isso levava a relançar trabalho que estava andando.
-    SubagentDetached { id: String },
+    SubagentDetached {
+        id: String,
+    },
     /// Números que a CLI informa no fim do subagente `id` (vem logo antes do
     /// `SubagentEnd`): duração total, tokens (claude: `totalTokens`, o tamanho
     /// do contexto da última chamada do subagente) e quantas ferramentas usou.
-    SubagentStats { id: String, duration_ms: Option<u64>, tokens: Option<u64>, tool_uses: Option<u64> },
+    SubagentStats {
+        id: String,
+        #[serde(default)]
+        model: Option<String>,
+        duration_ms: Option<u64>,
+        tokens: Option<u64>,
+        tool_uses: Option<u64>,
+    },
     /// Evento interno do subagente `subagent` (texto, ferramenta...). Os eventos
     /// do agente principal continuam vindo sem este invólucro.
-    Scoped { subagent: String, event: Box<AgentEvent> },
+    Scoped {
+        subagent: String,
+        event: Box<AgentEvent>,
+    },
     /// O usuário trocou o agente (provedor) da conversa: `from` e `to` são ids de
     /// provedor. Vira a linha divisória "Agente trocado: X → Y" no chat.
-    ProviderSwitch { from: String, to: String },
+    ProviderSwitch {
+        from: String,
+        to: String,
+    },
     /// A CLI negou uma ferramenta por falta de permissão. `tool` é o nome da
     /// ferramenta ("Bash", "PowerShell"...) e `command` o comando pedido (vazio
     /// quando a ferramenta não é de shell). `reason` é o motivo que a CLI deu
@@ -187,12 +237,21 @@ pub enum AgentEvent {
     /// nas configurações.
     /// Aviso da CLI que vale mostrar: nova tentativa na API, hook que falhou,
     /// notificação. `level`: "info", "warn" ou "err".
-    Notice { level: String, text: String },
+    Notice {
+        level: String,
+        text: String,
+    },
     /// Um hook disparou (claude `hook_response`, com `--include-hook-events`
     /// todos os eventos vêm, não só o `SessionStart`). `name` é o que a CLI
     /// mostra ("PreToolUse:Bash"), `event` o evento ("PreToolUse"), `outcome`
     /// "success", "error" ou "cancelled", e `detail` o começo da saída.
-    Hook { name: String, event: String, outcome: String, code: Option<i64>, detail: String },
+    Hook {
+        name: String,
+        event: String,
+        outcome: String,
+        code: Option<i64>,
+        detail: String,
+    },
     /// Conferência da caracterização depois do turno (`crate::caracterizacao`):
     /// o Argus rodou os testes do projeto e comparou esperado com atual.
     Caracterizacao(crate::caracterizacao::Resultado),
@@ -200,11 +259,24 @@ pub enum AgentEvent {
     /// `background_tasks_changed`): só o tamanho interessa. Não vai ao histórico
     /// nem à interface: serve ao orquestrador para não matar a CLI com trabalho
     /// em voo (compactação automática, troca de opções, descarte do host).
-    BackgroundTasks { live: usize },
+    BackgroundTasks {
+        live: usize,
+    },
     /// Andamento de um subagente (claude `task_progress`): o que ele está
     /// fazendo agora e os números até aqui. Só ao vivo, não vai ao histórico.
-    SubagentProgress { id: String, activity: String, tokens: Option<u64>, tool_uses: Option<u64>, duration_ms: Option<u64> },
-    RateLimit { window: String, utilization: Option<f64>, resets_at: Option<u64>, status: String },
+    SubagentProgress {
+        id: String,
+        activity: String,
+        tokens: Option<u64>,
+        tool_uses: Option<u64>,
+        duration_ms: Option<u64>,
+    },
+    RateLimit {
+        window: String,
+        utilization: Option<f64>,
+        resets_at: Option<u64>,
+        status: String,
+    },
 }
 
 /// Máximo de caracteres guardados da saída de uma ferramenta (`ToolResult`).
@@ -264,8 +336,19 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
-    pub fn new(value: impl Into<String>, label: impl Into<String>, hint: impl Into<String>) -> Self {
-        ModelInfo { value: value.into(), label: label.into(), hint: hint.into(), group: String::new(), badge: String::new(), default: false }
+    pub fn new(
+        value: impl Into<String>,
+        label: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Self {
+        ModelInfo {
+            value: value.into(),
+            label: label.into(),
+            hint: hint.into(),
+            group: String::new(),
+            badge: String::new(),
+            default: false,
+        }
     }
 }
 
@@ -273,18 +356,24 @@ impl ModelInfo {
 /// separadores: "openai/gpt-6-luna" -> "GPT-6 Luna", "claude-sonnet-4-5" ->
 /// "Claude Sonnet 4.5", "llama-3.1-70b-instruct" -> "Llama 3.1 70B Instruct".
 pub fn pretty_model_name(id: &str) -> String {
-    const UPPER: &[&str] = &["gpt", "glm", "oss", "ai", "vl", "llm", "qwq", "moe", "api", "tts"];
+    const UPPER: &[&str] = &[
+        "gpt", "glm", "oss", "ai", "vl", "llm", "qwq", "moe", "api", "tts",
+    ];
     let name = id.rsplit('/').next().unwrap_or(id);
     let mut out = String::new();
     let mut prev: Option<&str> = None;
     for raw in name.split(['-', '_', ' ']).filter(|t| !t.is_empty()) {
         let lower = raw.to_ascii_lowercase();
         let digit_start = raw.starts_with(|c: char| c.is_ascii_digit());
-        let word = if UPPER.contains(&lower.as_str()) || (digit_start && raw.len() <= 5 && raw.ends_with(['b', 'k', 'm'])) {
+        let word = if UPPER.contains(&lower.as_str())
+            || (digit_start && raw.len() <= 5 && raw.ends_with(['b', 'k', 'm']))
+        {
             raw.to_ascii_uppercase()
         } else {
             let mut c = raw.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
         };
         let all_digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
         let sep = match prev {
@@ -297,7 +386,11 @@ pub fn pretty_model_name(id: &str) -> String {
         out.push_str(&word);
         prev = Some(raw);
     }
-    if out.is_empty() { id.to_string() } else { out }
+    if out.is_empty() {
+        id.to_string()
+    } else {
+        out
+    }
 }
 
 #[cfg(test)]
@@ -320,7 +413,8 @@ pub fn valid_model_name(m: &str) -> bool {
     !m.is_empty()
         && m.len() <= 200
         && !m.starts_with('-')
-        && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-/:[]#@+".contains(c))
+        && m.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-/:[]#@+".contains(c))
 }
 
 /// Resumo de um subagente, montado a partir dos eventos de uma tarefa.
@@ -340,6 +434,12 @@ pub struct SubagentInfo {
     /// Resultado do `SubagentEnd` (None enquanto roda).
     pub ok: Option<bool>,
     pub result: Option<String>,
+    /// Modelo informado pela CLI no resultado do subagente.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Duração informada pela CLI, em milissegundos.
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
 }
 
 /// Lista os subagentes de uma sequência de eventos, na ordem em que nasceram.
@@ -347,7 +447,13 @@ pub fn subagents_of(events: &[AgentEvent]) -> Vec<SubagentInfo> {
     let mut out: Vec<SubagentInfo> = Vec::new();
     for ev in events {
         match ev {
-            AgentEvent::SubagentStart { id, parent, description, subagent_type, prompt } => {
+            AgentEvent::SubagentStart {
+                id,
+                parent,
+                description,
+                subagent_type,
+                prompt,
+            } => {
                 if !out.iter().any(|s| &s.id == id) {
                     out.push(SubagentInfo {
                         id: id.clone(),
@@ -359,6 +465,8 @@ pub fn subagents_of(events: &[AgentEvent]) -> Vec<SubagentInfo> {
                         background: false,
                         ok: None,
                         result: None,
+                        model: None,
+                        duration_ms: None,
                     });
                 }
             }
@@ -373,6 +481,21 @@ pub fn subagents_of(events: &[AgentEvent]) -> Vec<SubagentInfo> {
                     s.background = false;
                     s.ok = Some(*ok);
                     s.result = Some(result.clone());
+                }
+            }
+            AgentEvent::SubagentStats {
+                id,
+                model,
+                duration_ms,
+                ..
+            } => {
+                if let Some(s) = out.iter_mut().find(|s| &s.id == id) {
+                    if model.is_some() {
+                        s.model = model.clone();
+                    }
+                    if duration_ms.is_some() {
+                        s.duration_ms = *duration_ms;
+                    }
                 }
             }
             _ => {}
@@ -394,7 +517,10 @@ impl AgentEvent {
                 | AgentEvent::SubagentDetached { .. }
                 | AgentEvent::Scoped { .. },
             ) => self,
-            (Some(s), _) => AgentEvent::Scoped { subagent: s.to_string(), event: Box::new(self) },
+            (Some(s), _) => AgentEvent::Scoped {
+                subagent: s.to_string(),
+                event: Box::new(self),
+            },
         }
     }
 
@@ -464,7 +590,10 @@ impl AgentEvent {
 pub fn result_message_ids(line: &str) -> Option<Vec<String>> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     let ids = v.get("user_message_uuids")?.as_array()?;
-    let ids: Vec<String> = ids.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+    let ids: Vec<String> = ids
+        .iter()
+        .filter_map(|x| x.as_str().map(str::to_string))
+        .collect();
     (!ids.is_empty()).then_some(ids)
 }
 
@@ -503,7 +632,13 @@ pub trait AgentProvider: Send + Sync {
     fn login_command(&self) -> CommandSpec;
     /// Comando de um turno. O prompt vai em `CommandSpec::stdin`.
     /// Com `session` = Some, continua a conversa existente.
-    fn task_command(&self, prompt: &str, cwd: &Path, session: Option<&str>, opts: &TurnOptions) -> CommandSpec;
+    fn task_command(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        session: Option<&str>,
+        opts: &TurnOptions,
+    ) -> CommandSpec;
     /// Provedor que conversa por ACP: um processo vivo, mensagens JSON-RPC e
     /// pedidos de permissão/pergunta que esperam resposta do usuário. O
     /// orquestrador usa um caminho próprio para ele, sem spawn por turno.
@@ -513,7 +648,12 @@ pub trait AgentProvider: Send + Sync {
     /// Comando de um host que fica vivo entre turnos. `None` (padrão) = um
     /// processo por turno, como sempre. Quando há host, o prompt NÃO vai em
     /// `stdin`: cada turno é uma mensagem enviada por [`Self::host_message`].
-    fn host_command(&self, _cwd: &Path, _session: Option<&str>, _opts: &TurnOptions) -> Option<CommandSpec> {
+    fn host_command(
+        &self,
+        _cwd: &Path,
+        _session: Option<&str>,
+        _opts: &TurnOptions,
+    ) -> Option<CommandSpec> {
         None
     }
     /// Linha enviada ao host para começar um turno. `id` correlaciona a mensagem
@@ -563,13 +703,21 @@ pub trait AgentProvider: Send + Sync {
     }
     /// Pedido de interrupção via protocolo do host (ex.: control_request interrupt).
     /// `None` = provider não suporta; o orquestrador cai no sinal de SO.
-    fn host_interrupt_message(&self, _request_id: &str) -> Option<String> { None }
+    fn host_interrupt_message(&self, _request_id: &str) -> Option<String> {
+        None
+    }
     /// Troca modelo em sessão viva (control_request). None = não suporta.
-    fn host_set_model_message(&self, _request_id: &str, _model: &str) -> Option<String> { None }
+    fn host_set_model_message(&self, _request_id: &str, _model: &str) -> Option<String> {
+        None
+    }
     /// Troca modo de permissão em sessão viva (control_request). None = não suporta.
-    fn host_set_permission_mode_message(&self, _request_id: &str, _mode: &str) -> Option<String> { None }
+    fn host_set_permission_mode_message(&self, _request_id: &str, _mode: &str) -> Option<String> {
+        None
+    }
     /// Pede status MCP em sessão viva (control_request). None = não suporta.
-    fn host_mcp_status_message(&self, _request_id: &str) -> Option<String> { None }
+    fn host_mcp_status_message(&self, _request_id: &str) -> Option<String> {
+        None
+    }
     /// Aquece o que a CLI carrega ao iniciar (flags do `--help`, lista de
     /// modelos). Roda em background na abertura do app. Falha nunca atrapalha
     /// o turno: é só precaução de latência, não parte da conversa.
@@ -666,7 +814,11 @@ const RUNNABLE_EXTS: [&str; 4] = ["com", "exe", "bat", "cmd"];
 /// Núcleo de `which_bin`, com PATH e PATHEXT por parâmetro (para testes).
 /// `pathext` = None usa o padrão do Windows. Fora do Windows, a PATHEXT é
 /// ignorada e vale o primeiro arquivo com o nome exato.
-pub(crate) fn which_in(name: &str, path: &std::ffi::OsStr, pathext: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn which_in(
+    name: &str,
+    path: &std::ffi::OsStr,
+    pathext: Option<&str>,
+) -> Option<PathBuf> {
     if name.is_empty() {
         return None;
     }
@@ -677,9 +829,9 @@ pub(crate) fn which_in(name: &str, path: &std::ffi::OsStr, pathext: Option<&str>
         .filter(|e| RUNNABLE_EXTS.contains(&e.as_str()))
         .collect();
     // Nome que já traz uma extensão executável (`git.exe`) é procurado como veio.
-    let has_ext = Path::new(name)
-        .extension()
-        .is_some_and(|e| RUNNABLE_EXTS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()));
+    let has_ext = Path::new(name).extension().is_some_and(|e| {
+        RUNNABLE_EXTS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str())
+    });
     for dir in std::env::split_paths(path) {
         if dir.as_os_str().is_empty() {
             continue;
@@ -729,14 +881,19 @@ pub(crate) fn run_capture(program: &Path, args: &[&str]) -> Option<(bool, String
 pub(crate) fn run_capture_stdout(program: &Path, args: &[&str]) -> Option<(bool, String)> {
     let mut cmd = std::process::Command::new(program);
     crate::login_path::clean_child_env(&mut cmd);
-    cmd.args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let out = cmd.output().ok()?;
-    Some((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned()))
+    Some((
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+    ))
 }
 
 /// Remove sequências ANSI (cores/cursor) de uma saída de terminal.
@@ -766,33 +923,53 @@ mod tests {
 
     #[test]
     fn command_lifecycle_state_reads_the_cancelled_ack() {
-        let cancelled = r#"{"type":"command_lifecycle","command_uuid":"msg-7","state":"cancelled"}"#;
-        assert_eq!(command_lifecycle_state(cancelled).as_deref(), Some("cancelled"));
+        let cancelled =
+            r#"{"type":"command_lifecycle","command_uuid":"msg-7","state":"cancelled"}"#;
+        assert_eq!(
+            command_lifecycle_state(cancelled).as_deref(),
+            Some("cancelled")
+        );
         assert_eq!(command_lifecycle_id(cancelled).as_deref(), Some("msg-7"));
         let started = r#"{"type":"command_lifecycle","command_uuid":"msg-7","state":"started"}"#;
         assert_eq!(command_lifecycle_state(started).as_deref(), Some("started"));
         assert_eq!(command_lifecycle_state("texto"), None);
-        assert_eq!(command_lifecycle_state(r#"{"type":"result","state":"cancelled"}"#), None);
+        assert_eq!(
+            command_lifecycle_state(r#"{"type":"result","state":"cancelled"}"#),
+            None
+        );
     }
 
     #[test]
     fn result_message_ids_reads_claude_correlation() {
         let com_ids = r#"{"type":"result","user_message_uuids":["a","b"]}"#;
-        assert_eq!(result_message_ids(com_ids), Some(vec!["a".into(), "b".into()]));
+        assert_eq!(
+            result_message_ids(com_ids),
+            Some(vec!["a".into(), "b".into()])
+        );
         // claude 2.1.220: tem uuid próprio e num_turns, mas não correlaciona.
         let sem_ids = r#"{"type":"result","uuid":"x","num_turns":1}"#;
         assert_eq!(result_message_ids(sem_ids), None);
         // Array vazio não correlaciona nada: não pode virar "result alheio".
-        assert_eq!(result_message_ids(r#"{"type":"result","user_message_uuids":[]}"#), None);
+        assert_eq!(
+            result_message_ids(r#"{"type":"result","user_message_uuids":[]}"#),
+            None
+        );
         assert_eq!(result_message_ids("texto"), None);
     }
 
     #[test]
     fn command_lifecycle_id_reads_the_acknowledged_command() {
-        let ack = r#"{"type":"command_lifecycle","command_uuid":"ARGUS-PROBE-1","state":"started"}"#;
+        let ack =
+            r#"{"type":"command_lifecycle","command_uuid":"ARGUS-PROBE-1","state":"started"}"#;
         assert_eq!(command_lifecycle_id(ack).as_deref(), Some("ARGUS-PROBE-1"));
-        assert_eq!(command_lifecycle_id(r#"{"type":"result","command_uuid":"x"}"#), None);
-        assert_eq!(command_lifecycle_id(r#"{"type":"command_lifecycle","state":"queued"}"#), None);
+        assert_eq!(
+            command_lifecycle_id(r#"{"type":"result","command_uuid":"x"}"#),
+            None
+        );
+        assert_eq!(
+            command_lifecycle_id(r#"{"type":"command_lifecycle","state":"queued"}"#),
+            None
+        );
         assert_eq!(command_lifecycle_id("texto"), None);
     }
 
@@ -816,9 +993,18 @@ mod tests {
         let cmd = touch(npm.path(), "opencode.cmd");
         let exe = touch(bun.path(), "opencode.exe");
         let ext = Some(".COM;.EXE;.BAT;.CMD");
-        assert_eq!(which_in("opencode", &join(&[npm.path(), bun.path()]), ext), Some(cmd.clone()));
-        assert_eq!(which_in("opencode", &join(&[bun.path(), npm.path()]), ext), Some(exe));
-        assert_eq!(which_in("nada", &join(&[npm.path(), bun.path()]), ext), None);
+        assert_eq!(
+            which_in("opencode", &join(&[npm.path(), bun.path()]), ext),
+            Some(cmd.clone())
+        );
+        assert_eq!(
+            which_in("opencode", &join(&[bun.path(), npm.path()]), ext),
+            Some(exe)
+        );
+        assert_eq!(
+            which_in("nada", &join(&[npm.path(), bun.path()]), ext),
+            None
+        );
         // Só o script sem extensão: não é executável no Windows.
         let so = tempfile::tempdir().unwrap();
         touch(so.path(), "opencode");
@@ -834,7 +1020,10 @@ mod tests {
         let cmd = touch(d.path(), "tool.cmd");
         touch(d.path(), "tool.ps1");
         let p = join(&[d.path()]);
-        assert_eq!(which_in("tool", &p, Some(".COM;.EXE;.BAT;.CMD")), Some(exe.clone()));
+        assert_eq!(
+            which_in("tool", &p, Some(".COM;.EXE;.BAT;.CMD")),
+            Some(exe.clone())
+        );
         assert_eq!(which_in("tool", &p, Some(".cmd;.exe")), Some(cmd.clone()));
         // `.ps1` na PATHEXT não conta: não roda direto.
         assert_eq!(which_in("tool", &p, Some(".PS1;.CMD")), Some(cmd));
@@ -850,9 +1039,15 @@ mod tests {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         let fb = touch(b.path(), "tool");
-        assert_eq!(which_in("tool", &join(&[a.path(), b.path()]), None), Some(fb));
+        assert_eq!(
+            which_in("tool", &join(&[a.path(), b.path()]), None),
+            Some(fb)
+        );
         let fa = touch(a.path(), "tool");
-        assert_eq!(which_in("tool", &join(&[a.path(), b.path()]), Some(".EXE")), Some(fa));
+        assert_eq!(
+            which_in("tool", &join(&[a.path(), b.path()]), Some(".EXE")),
+            Some(fa)
+        );
     }
 
     #[test]
@@ -868,8 +1063,15 @@ mod tests {
             serde_json::to_string(&start).unwrap(),
             r#"{"SubagentStart":{"id":"toolu_1","parent":null,"description":"Listar","subagent_type":"general-purpose","prompt":"liste"}}"#
         );
-        let end = AgentEvent::SubagentEnd { id: "toolu_1".into(), ok: true, result: "a".into() };
-        assert_eq!(serde_json::to_string(&end).unwrap(), r#"{"SubagentEnd":{"id":"toolu_1","ok":true,"result":"a"}}"#);
+        let end = AgentEvent::SubagentEnd {
+            id: "toolu_1".into(),
+            ok: true,
+            result: "a".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&end).unwrap(),
+            r#"{"SubagentEnd":{"id":"toolu_1","ok":true,"result":"a"}}"#
+        );
         let sc = AgentEvent::Text("oi".into()).scoped(Some("toolu_1"));
         let js = r#"{"Scoped":{"subagent":"toolu_1","event":{"Text":"oi"}}}"#;
         assert_eq!(serde_json::to_string(&sc).unwrap(), js);
@@ -878,8 +1080,14 @@ mod tests {
         assert_eq!(sc.subagent_id(), Some("toolu_1"));
         assert_eq!(sc.inner(), &AgentEvent::Text("oi".into()));
         // Variantes antigas não mudam; Start/End não são envolvidos.
-        assert_eq!(serde_json::to_string(&AgentEvent::Text("oi".into())).unwrap(), r#"{"Text":"oi"}"#);
-        assert_eq!(AgentEvent::Text("x".into()).scoped(None), AgentEvent::Text("x".into()));
+        assert_eq!(
+            serde_json::to_string(&AgentEvent::Text("oi".into())).unwrap(),
+            r#"{"Text":"oi"}"#
+        );
+        assert_eq!(
+            AgentEvent::Text("x".into()).scoped(None),
+            AgentEvent::Text("x".into())
+        );
         assert_eq!(end.clone().scoped(Some("p")), end);
         let info = subagents_of(&[start, sc, end]);
         assert_eq!(info.len(), 1);
@@ -888,14 +1096,26 @@ mod tests {
 
     #[test]
     fn model_names_are_checked() {
-        for ok in ["opus", "opus[1m]", "claude-fable-5-2[1m]", "openai/gpt-6-luna", "provedor/modelo#variante"] {
+        for ok in [
+            "opus",
+            "opus[1m]",
+            "claude-fable-5-2[1m]",
+            "openai/gpt-6-luna",
+            "provedor/modelo#variante",
+        ] {
             assert!(valid_model_name(ok), "{ok}");
         }
         for bad in ["", "--dangerously", "a b", "a\nb", "x;y", "a\"b"] {
             assert!(!valid_model_name(bad), "{bad}");
         }
-        let sw = AgentEvent::ProviderSwitch { from: "claude".into(), to: "opencode".into() };
-        assert_eq!(serde_json::to_string(&sw).unwrap(), r#"{"ProviderSwitch":{"from":"claude","to":"opencode"}}"#);
+        let sw = AgentEvent::ProviderSwitch {
+            from: "claude".into(),
+            to: "opencode".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&sw).unwrap(),
+            r#"{"ProviderSwitch":{"from":"claude","to":"opencode"}}"#
+        );
         assert_eq!(sw.kind(), "ProviderSwitch");
     }
 

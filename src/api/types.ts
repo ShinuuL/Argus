@@ -243,7 +243,7 @@ export type AgentEvent =
    * Números que a CLI informa no fim do subagente `id` (antes do `SubagentEnd`).
    * `tokens` (claude: `totalTokens`) é o contexto da última chamada do subagente.
    */
-  | { SubagentStats: { id: string; duration_ms: number | null; tokens: number | null; tool_uses: number | null } }
+  | { SubagentStats: { id: string; model: string | null; duration_ms: number | null; tokens: number | null; tool_uses: number | null } }
   /** Evento interno do subagente `subagent`; os do agente principal vêm sem este invólucro. */
   | { Scoped: { subagent: string; event: AgentEvent } }
   /** O usuário trocou o agente da conversa (ids de provedor). */
@@ -319,6 +319,10 @@ export interface SubagentInfo {
   /** null enquanto roda. */
   ok: boolean | null;
   result: string | null;
+  /** Modelo reportado pela CLI quando o subagente termina. */
+  model: string | null;
+  /** Duração reportada pela CLI, em milissegundos. */
+  duration_ms: number | null;
 }
 
 export type TaskState =

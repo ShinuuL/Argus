@@ -4,7 +4,10 @@
 //! projeto), sessões conversacionais (vários turnos), modelo e provedor
 //! trocáveis por tarefa, eventos via broadcast e persistência opcional em SQLite.
 
-use super::provider::{subagents_of, valid_model_name, AgentEvent, AgentProvider, CommandSpec, SubagentInfo, TurnEnd, TurnOptions};
+use super::provider::{
+    subagents_of, valid_model_name, AgentEvent, AgentProvider, CommandSpec, SubagentInfo, TurnEnd,
+    TurnOptions,
+};
 use crate::db::Db;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -242,7 +245,10 @@ pub fn compose_note(mode: WorkMode, project: &Path, memory: Option<&str>, brief:
 }
 
 pub fn isolation_note(project: &Path) -> String {
-    let name = project.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = project
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     format!(
         "Você está trabalhando numa cópia isolada (git worktree) do projeto {name}, cuja pasta original é {}. \
          Esta cópia só tem os arquivos versionados no git: pastas e arquivos não versionados ou ignorados da pasta original \
@@ -255,16 +261,30 @@ pub fn isolation_note(project: &Path) -> String {
 
 #[derive(Debug, Clone)]
 pub enum OrchestratorEvent {
-    StateChanged { task: TaskId, state: TaskState },
-    Agent { task: TaskId, event: AgentEvent },
-    Stderr { task: TaskId, line: String },
+    StateChanged {
+        task: TaskId,
+        state: TaskState,
+    },
+    Agent {
+        task: TaskId,
+        event: AgentEvent,
+    },
+    Stderr {
+        task: TaskId,
+        line: String,
+    },
     /// Progresso do modo auto-work (ver `crate::autowork`).
     AutoWork(crate::autowork::AutoWorkEvent),
     /// A tarefa foi excluída (ver `Orchestrator::delete`): some das listas.
-    Removed { task: TaskId },
+    Removed {
+        task: TaskId,
+    },
     /// Alguém mexeu num arquivo (ver [`crate::mural`]). `conflicts` são as
     /// anotações de outras tarefas no mesmo arquivo — vazio no caso comum.
-    Mural { claim: crate::mural::Claim, conflicts: Vec<crate::mural::Claim> },
+    Mural {
+        claim: crate::mural::Claim,
+        conflicts: Vec<crate::mural::Claim>,
+    },
 }
 
 /// Maior título de sessão aceito. Mesmo teto que a interface já usava ao cortar
@@ -273,10 +293,9 @@ pub const TITLE_MAX: usize = 80;
 
 /// Chave e padrão do limite de compactação automática (ver `autocompact_limit`).
 const AUTOCOMPACT_KEY: &str = "autocompact_tokens";
-/// 150 mil tokens: acima disso cada chamada de ferramenta relê um histórico
-/// que um resumo substitui bem (a sessão #9 chegou a ~1 M no modelo de 1M e
-/// sozinha custou 62% do gasto medido).
-pub const AUTOCOMPACT_DEFAULT: u64 = 150_000;
+/// 100 mil tokens: resume antes que chamadas de ferramenta releiam um histórico
+/// grande e caro.
+pub const AUTOCOMPACT_DEFAULT: u64 = 100_000;
 /// Vida do cache de prompt usada pelo claude (cache de 1 hora): depois de uma
 /// pausa maior que isso o próximo pedido regrava o contexto inteiro como escrita
 /// de cache (2x o preço da entrada), então compactar antes sai mais barato.
@@ -330,7 +349,10 @@ pub fn live_rate_limits<I>(rows: I, now: u64) -> Vec<serde_json::Value>
 where
     I: IntoIterator<Item = (String, String)>,
 {
-    live_rate_limit_rows(rows, now).into_iter().map(|(_, v)| v).collect()
+    live_rate_limit_rows(rows, now)
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect()
 }
 
 /// Qual `utilization` guardar quando um `rate_limit_event` chega.
@@ -343,7 +365,11 @@ where
 /// O valor antigo só sobrevive **dentro do mesmo ciclo** (mesmo `resets_at`).
 /// Ciclo novo começa do zero: repetir ali o percentual do anterior seria
 /// afirmar um consumo que ninguém mediu.
-fn manter_utilization(novo: Option<f64>, resets_at: Option<u64>, anterior: Option<&str>) -> Option<f64> {
+fn manter_utilization(
+    novo: Option<f64>,
+    resets_at: Option<u64>,
+    anterior: Option<&str>,
+) -> Option<f64> {
     if novo.is_some() {
         return novo;
     }
@@ -363,12 +389,17 @@ where
 {
     let mut out = Vec::new();
     for (k, s) in rows {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else {
+            continue;
+        };
         let v = v.get("RateLimit").cloned().unwrap_or(v);
         if v.get("window").and_then(|w| w.as_str()).is_none() {
             continue;
         }
-        if v.get("resets_at").and_then(|r| r.as_u64()).is_some_and(|r| r <= now) {
+        if v.get("resets_at")
+            .and_then(|r| r.as_u64())
+            .is_some_and(|r| r <= now)
+        {
             continue;
         }
         // Chave sem provedor (`ratelimit.x`) não é de ninguém: a interface
@@ -410,7 +441,11 @@ where
 /// Decide a compactação antes do turno. `context` = tokens do último pedido;
 /// `limit` = limite configurado (0 desliga os dois gatilhos); `idle_secs` =
 /// segundos desde a última atividade da conversa.
-pub fn compact_reason(context: Option<u64>, limit: u64, idle_secs: Option<i64>) -> Option<CompactReason> {
+pub fn compact_reason(
+    context: Option<u64>,
+    limit: u64,
+    idle_secs: Option<i64>,
+) -> Option<CompactReason> {
     let used = context?;
     if limit == 0 {
         return None;
@@ -433,7 +468,11 @@ pub enum Compactar {
     /// porque ela descarta o host e mata a árvore. `tarefas` conta o segundo
     /// plano e `em_voo` as chamadas do turno principal sem resultado; pelo
     /// menos um dos dois é maior que zero.
-    Adiar { motivo: CompactReason, tarefas: usize, em_voo: usize },
+    Adiar {
+        motivo: CompactReason,
+        tarefas: usize,
+        em_voo: usize,
+    },
     Nao,
 }
 
@@ -447,17 +486,30 @@ pub enum Compactar {
 pub fn decide_compactar(
     motivo: Option<CompactReason>,
     provedor: &str,
-    segundo_plano: usize,
+    subagentes_soltos: usize,
     em_voo: usize,
 ) -> Compactar {
     match motivo {
         // Só o claude tem `/compact` no `-p`.
-        Some(m) if provedor == "claude" => match (segundo_plano, em_voo) {
+        Some(m) if provedor == "claude" => match (subagentes_soltos, em_voo) {
             (0, 0) => Compactar::Agora(m),
-            (t, v) => Compactar::Adiar { motivo: m, tarefas: t, em_voo: v },
+            (t, v) => Compactar::Adiar {
+                motivo: m,
+                tarefas: t,
+                em_voo: v,
+            },
         },
         _ => Compactar::Nao,
     }
+}
+
+fn decide_compactar_com_trabalho(
+    motivo: Option<CompactReason>,
+    provedor: &str,
+    trabalho: &BackgroundWork,
+    em_voo: usize,
+) -> Compactar {
+    decide_compactar(motivo, provedor, trabalho.detached.len(), em_voo)
 }
 
 /// Trabalho em segundo plano de uma conversa. `listed` é o último tamanho da
@@ -638,8 +690,16 @@ struct HostKey {
 fn aviso_retrato_parcial(p: &crate::checkpoints::Pulados) -> String {
     let mb = format!("{:.1}", p.bytes as f64 / (1024.0 * 1024.0)).replace('.', ",");
     let onde: Vec<&str> = p.prefixos.iter().take(3).map(String::as_str).collect();
-    let mais = if p.prefixos.len() > 3 { format!(" e mais {}", p.prefixos.len() - 3) } else { String::new() };
-    let plural = if p.arquivos == 1 { "arquivo novo ficou" } else { "arquivos novos ficaram" };
+    let mais = if p.prefixos.len() > 3 {
+        format!(" e mais {}", p.prefixos.len() - 3)
+    } else {
+        String::new()
+    };
+    let plural = if p.arquivos == 1 {
+        "arquivo novo ficou"
+    } else {
+        "arquivos novos ficaram"
+    };
     format!(
         "Ponto de retorno parcial: {} {plural} de fora ({mb} MB), em {}{mais}. Desfazer este pedido não mexe neles. Se for build ou cache, ponha no .gitignore.",
         int_pt(p.arquivos as u64),
@@ -673,20 +733,34 @@ fn int_pt(n: u64) -> String {
 /// - Normal: `acceptEdits`, ou `auto` se o host já abriu em `auto` (modo Auto
 ///   do projeto com modelo que tem classificador);
 /// - Bypass: `bypassPermissions`.
-fn live_permission_mode(access: crate::permissions::AccessMode, spawned: &[String]) -> &'static str {
+fn live_permission_mode(
+    access: crate::permissions::AccessMode,
+    spawned: &[String],
+) -> &'static str {
     use crate::permissions::AccessMode;
     match access {
         AccessMode::Plan => "default",
         AccessMode::Bypass => "bypassPermissions",
         AccessMode::Normal => {
-            let auto = spawned.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == "auto");
-            if auto { "auto" } else { "acceptEdits" }
+            let auto = spawned
+                .windows(2)
+                .any(|w| w[0] == "--permission-mode" && w[1] == "auto");
+            if auto {
+                "auto"
+            } else {
+                "acceptEdits"
+            }
         }
     }
 }
 
 fn permission_args(args: &[String]) -> Vec<String> {
-    const FLAGS: [&str; 4] = ["--allowedTools", "--disallowedTools", "--permission-mode", "--settings"];
+    const FLAGS: [&str; 4] = [
+        "--allowedTools",
+        "--disallowedTools",
+        "--permission-mode",
+        "--settings",
+    ];
     let mut out = Vec::new();
     let mut inside = false;
     for a in args {
@@ -785,10 +859,15 @@ fn control_response_of(line: &str) -> Option<(String, serde_json::Value)> {
 /// Resposta de controle em texto: Ok com o corpo, Err com a mensagem da CLI.
 fn control_outcome(r: &serde_json::Value) -> Result<serde_json::Value, String> {
     if r.get("subtype").and_then(|t| t.as_str()) == Some("error") {
-        let msg = r.get("error").and_then(|t| t.as_str()).unwrap_or("erro sem mensagem");
+        let msg = r
+            .get("error")
+            .and_then(|t| t.as_str())
+            .unwrap_or("erro sem mensagem");
         return Err(msg.to_string());
     }
-    Ok(r.get("response").cloned().unwrap_or(serde_json::Value::Null))
+    Ok(r.get("response")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
 }
 
 /// Leitor que o vigia ocioso devolve ao turno seguinte, com as linhas que
@@ -835,8 +914,15 @@ fn git_key(project: Option<&Path>, level: &str) -> String {
 fn mode_key(project: Option<&Path>) -> String {
     match project {
         Some(p) => {
-            let c = p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
-            format!("work_mode:{}", if cfg!(windows) { c.to_lowercase() } else { c })
+            let c = p
+                .to_string_lossy()
+                .replace('\\', "/")
+                .trim_end_matches('/')
+                .to_string();
+            format!(
+                "work_mode:{}",
+                if cfg!(windows) { c.to_lowercase() } else { c }
+            )
         }
         None => "work_mode".to_string(),
     }
@@ -893,7 +979,12 @@ fn ler_pref(db: &Db, chave: &str, project: Option<&Path>) -> Option<String> {
 
 /// Grava uma preferência por projeto. A migração vem antes: senão, "apagar"
 /// (`None`) deixaria a chave antiga valendo por baixo na próxima leitura.
-fn gravar_pref(db: &Db, chave: &str, project: Option<&Path>, valor: Option<&str>) -> rusqlite::Result<()> {
+fn gravar_pref(
+    db: &Db,
+    chave: &str,
+    project: Option<&Path>,
+    valor: Option<&str>,
+) -> rusqlite::Result<()> {
     migrar_pref(db, chave, project);
     db.set_setting(chave, valor)
 }
@@ -910,10 +1001,7 @@ impl Orchestrator {
 
     /// Como `new`, gravando tarefas/eventos/consumo em `db` e recarregando o
     /// histórico salvo. Tarefas que estavam rodando ao fechar viram `Failed`.
-    pub fn with_db(
-        providers: Vec<Arc<dyn AgentProvider>>,
-        db: Option<Db>,
-    ) -> Self {
+    pub fn with_db(providers: Vec<Arc<dyn AgentProvider>>, db: Option<Db>) -> Self {
         // Folga para o texto parcial (TextDelta) de várias conversas ao mesmo tempo.
         let (tx, _) = broadcast::channel(8192);
         let db = db.map(Arc::new);
@@ -947,10 +1035,21 @@ impl Orchestrator {
                                 turns: 1,
                                 model: r.model,
                                 // Tarefas antigas (sem a coluna) rodaram todas em worktree.
-                                mode: r.mode.as_deref().and_then(WorkMode::parse).unwrap_or_default(),
+                                mode: r
+                                    .mode
+                                    .as_deref()
+                                    .and_then(WorkMode::parse)
+                                    .unwrap_or_default(),
                                 handoff: r.handoff,
-                                context: r.context.as_deref().and_then(|s| serde_json::from_str(s).ok()),
-                                access: r.access.as_deref().and_then(crate::permissions::AccessMode::parse).unwrap_or_default(),
+                                context: r
+                                    .context
+                                    .as_deref()
+                                    .and_then(|s| serde_json::from_str(s).ok()),
+                                access: r
+                                    .access
+                                    .as_deref()
+                                    .and_then(crate::permissions::AccessMode::parse)
+                                    .unwrap_or_default(),
                                 archived: r.archived,
                                 fork_of: r.fork_of.map(|v| v as u64),
                                 title: r.title.clone(),
@@ -978,7 +1077,10 @@ impl Orchestrator {
         }
         let o = Self {
             inner: Arc::new(Inner {
-                providers: providers.into_iter().map(|p| (p.id().to_string(), p)).collect(),
+                providers: providers
+                    .into_iter()
+                    .map(|p| (p.id().to_string(), p))
+                    .collect(),
                 tasks: Mutex::new(tasks),
                 cancels: Mutex::new(HashMap::new()),
                 hosts: Mutex::new(HashMap::new()),
@@ -1035,7 +1137,12 @@ impl Orchestrator {
 
     /// Provedores registrados: (id, nome de exibição), por id.
     pub fn providers(&self) -> Vec<(String, String)> {
-        let mut v: Vec<_> = self.inner.providers.values().map(|p| (p.id().to_string(), p.display_name().to_string())).collect();
+        let mut v: Vec<_> = self
+            .inner
+            .providers
+            .values()
+            .map(|p| (p.id().to_string(), p.display_name().to_string()))
+            .collect();
         v.sort();
         v
     }
@@ -1063,7 +1170,9 @@ impl Orchestrator {
     /// de resposta; linhas de stderr voltam como `Raw`. Os eventos internos de
     /// subagentes vêm como `Scoped` (ver `subagents` e `subagent_history`).
     pub fn history(&self, id: TaskId) -> Vec<AgentEvent> {
-        let Some(db) = &self.inner.db else { return vec![] };
+        let Some(db) = &self.inner.db else {
+            return vec![];
+        };
         db.list_events(id as i64)
             .unwrap_or_default()
             .into_iter()
@@ -1080,7 +1189,9 @@ impl Orchestrator {
     /// Conversa de um subagente (somente leitura): o `SubagentStart` dele, os
     /// eventos internos já sem o invólucro `Scoped`, e o `SubagentEnd`.
     pub fn subagent_history(&self, id: TaskId, subagent: &str) -> Vec<AgentEvent> {
-        let Some(db) = &self.inner.db else { return vec![] };
+        let Some(db) = &self.inner.db else {
+            return vec![];
+        };
         db.list_subagent_events(id as i64, subagent)
             .unwrap_or_default()
             .into_iter()
@@ -1096,12 +1207,18 @@ impl Orchestrator {
     /// um projeto. None = nunca escolhida.
     pub fn work_mode_setting(&self, project: Option<&Path>) -> Option<WorkMode> {
         let db = self.inner.db.as_ref()?;
-        ler_pref(db, &mode_key(project), project).as_deref().and_then(WorkMode::parse)
+        ler_pref(db, &mode_key(project), project)
+            .as_deref()
+            .and_then(WorkMode::parse)
     }
 
     /// Grava a preferência de modo de trabalho (None apaga: volta a valer a geral
     /// ou, na geral, o padrão "Isolado"). Sem banco, não faz nada.
-    pub fn set_work_mode_setting(&self, project: Option<&Path>, mode: Option<WorkMode>) -> Result<(), OrchestratorError> {
+    pub fn set_work_mode_setting(
+        &self,
+        project: Option<&Path>,
+        mode: Option<WorkMode>,
+    ) -> Result<(), OrchestratorError> {
         if let Some(db) = &self.inner.db {
             gravar_pref(db, &mode_key(project), project, mode.map(WorkMode::as_str))?;
         }
@@ -1120,9 +1237,19 @@ impl Orchestrator {
     }
 
     /// Grava a preferência de um nível de git (None apaga). Sem banco, não faz nada.
-    pub fn set_git_setting(&self, project: Option<&Path>, level: &str, on: Option<bool>) -> Result<(), OrchestratorError> {
+    pub fn set_git_setting(
+        &self,
+        project: Option<&Path>,
+        level: &str,
+        on: Option<bool>,
+    ) -> Result<(), OrchestratorError> {
         if let Some(db) = &self.inner.db {
-            gravar_pref(db, &git_key(project, level), project, on.map(|b| if b { "on" } else { "off" }))?;
+            gravar_pref(
+                db,
+                &git_key(project, level),
+                project,
+                on.map(|b| if b { "on" } else { "off" }),
+            )?;
         }
         Ok(())
     }
@@ -1132,7 +1259,11 @@ impl Orchestrator {
     /// na cópia isolada; "Git remoto" desligado; "Compilar e testar" ligado).
     pub fn git_levels(&self, project: &Path, mode: WorkMode) -> crate::permissions::GitLevels {
         let def = crate::permissions::GitLevels::defaults(mode);
-        let pick = |level: &str, d: bool| self.git_setting(Some(project), level).or_else(|| self.git_setting(None, level)).unwrap_or(d);
+        let pick = |level: &str, d: bool| {
+            self.git_setting(Some(project), level)
+                .or_else(|| self.git_setting(None, level))
+                .unwrap_or(d)
+        };
         crate::permissions::GitLevels {
             local: pick("local", def.local),
             remote: pick("remote", def.remote),
@@ -1142,13 +1273,22 @@ impl Orchestrator {
 
     /// Preferência gravada de modo de permissão: a geral (`project` = None) ou a de
     /// um projeto. None = segue a geral / o padrão ("Auto").
-    pub fn permission_mode_setting(&self, project: Option<&Path>) -> Option<crate::permissions::PermissionMode> {
+    pub fn permission_mode_setting(
+        &self,
+        project: Option<&Path>,
+    ) -> Option<crate::permissions::PermissionMode> {
         let db = self.inner.db.as_ref()?;
-        ler_pref(db, &perm_key(project), project).as_deref().and_then(crate::permissions::PermissionMode::parse)
+        ler_pref(db, &perm_key(project), project)
+            .as_deref()
+            .and_then(crate::permissions::PermissionMode::parse)
     }
 
     /// Grava a preferência de modo de permissão (None apaga). Sem banco, não faz nada.
-    pub fn set_permission_mode_setting(&self, project: Option<&Path>, mode: Option<crate::permissions::PermissionMode>) -> Result<(), OrchestratorError> {
+    pub fn set_permission_mode_setting(
+        &self,
+        project: Option<&Path>,
+        mode: Option<crate::permissions::PermissionMode>,
+    ) -> Result<(), OrchestratorError> {
         if let Some(db) = &self.inner.db {
             gravar_pref(db, &perm_key(project), project, mode.map(|m| m.as_str()))?;
         }
@@ -1157,7 +1297,9 @@ impl Orchestrator {
 
     /// Modo de permissão de um turno em `project`: o do projeto, o geral, "Auto".
     pub fn permission_mode(&self, project: &Path) -> crate::permissions::PermissionMode {
-        self.permission_mode_setting(Some(project)).or_else(|| self.permission_mode_setting(None)).unwrap_or_default()
+        self.permission_mode_setting(Some(project))
+            .or_else(|| self.permission_mode_setting(None))
+            .unwrap_or_default()
     }
 
     /// Modo de trabalho de uma conversa nova em `project` quando ninguém escolhe:
@@ -1167,14 +1309,30 @@ impl Orchestrator {
         if !crate::isolation::is_git_repo(project) {
             return WorkMode::Direct;
         }
-        self.work_mode_setting(Some(project)).or_else(|| self.work_mode_setting(None)).unwrap_or_default()
+        self.work_mode_setting(Some(project))
+            .or_else(|| self.work_mode_setting(None))
+            .unwrap_or_default()
     }
 
     /// Enfileira uma tarefa com o modelo inicial do provedor e o modo de trabalho
     /// padrão do projeto. Precisa estar dentro de um runtime tokio.
-    pub fn submit(&self, project: impl Into<PathBuf>, provider: &str, prompt: &str) -> Result<TaskId, OrchestratorError> {
+    pub fn submit(
+        &self,
+        project: impl Into<PathBuf>,
+        provider: &str,
+        prompt: &str,
+    ) -> Result<TaskId, OrchestratorError> {
         let model = self.provider(provider)?.default_model();
-        self.submit_with(project, provider, prompt, SubmitOptions { model, mode: None, ..Default::default() })
+        self.submit_with(
+            project,
+            provider,
+            prompt,
+            SubmitOptions {
+                model,
+                mode: None,
+                ..Default::default()
+            },
+        )
     }
 
     /// Como `submit`, com o modelo e o modo de trabalho escolhidos.
@@ -1187,13 +1345,19 @@ impl Orchestrator {
     ) -> Result<TaskId, OrchestratorError> {
         let prov = self.provider(provider)?;
         let project: PathBuf = project.into();
-        let model = opts.model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+        let model = opts
+            .model
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+            .or_else(|| (provider == "claude").then(|| "opus".to_string()));
         if let Some(m) = model.as_deref().filter(|m| !valid_model_name(m)) {
             return Err(OrchestratorError::InvalidModel(m.to_string()));
         }
         // Sem repositório git não existe cópia isolada.
         let mode = match opts.mode {
-            Some(WorkMode::Isolated) if crate::isolation::is_git_repo(&project) => WorkMode::Isolated,
+            Some(WorkMode::Isolated) if crate::isolation::is_git_repo(&project) => {
+                WorkMode::Isolated
+            }
             Some(_) => WorkMode::Direct,
             None => self.default_mode(&project),
         };
@@ -1235,20 +1399,30 @@ impl Orchestrator {
             if task.model.is_some() {
                 db.set_task_model(id as i64, task.model.as_deref())?;
             }
+            if provider == "claude" {
+                db.set_setting(
+                    &super::todos::limits_key(id),
+                    Some(r#"{"max_budget_usd":5.0,"fallback_model":"sonnet"}"#),
+                )?;
+            }
             let _ = db.insert_event(id as i64, "User", &json(&AgentEvent::User(prompt.into())));
         }
         self.inner.tasks.lock().unwrap().insert(id, task.clone());
         let cancel = self.new_cancel(id);
         crate::audit::log(
-            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "tarefa.criou")
-                .task(id as i64)
-                .project(task.project.to_string_lossy().into_owned())
-                .resource("tarefa", id.to_string())
-                .decision(crate::audit::Decision::NotApplicable)
-                .result(crate::audit::Outcome::Success)
-                .detail("provedor", task.provider.clone())
-                .detail("modo", task.mode.as_str())
-                .detail("acesso", task.access.as_str()),
+            crate::audit::Event::new(
+                crate::audit::ActorType::User,
+                crate::audit::Origin::Desktop,
+                "tarefa.criou",
+            )
+            .task(id as i64)
+            .project(task.project.to_string_lossy().into_owned())
+            .resource("tarefa", id.to_string())
+            .decision(crate::audit::Decision::NotApplicable)
+            .result(crate::audit::Outcome::Success)
+            .detail("provedor", task.provider.clone())
+            .detail("modo", task.mode.as_str())
+            .detail("acesso", task.access.as_str()),
         );
         self.emit_state(id, TaskState::Queued);
 
@@ -1312,7 +1486,8 @@ impl Orchestrator {
             let h = host.lock().unwrap_or_else(|e| e.into_inner());
             // O turno em andamento segura o leitor; entre turnos ele fica com o
             // vigia ocioso. Escrever entre turnos abriria um turno que ninguém lê.
-            let in_turn = h.lines.lock().unwrap_or_else(|e| e.into_inner()).is_none() && h.idle.is_none();
+            let in_turn =
+                h.lines.lock().unwrap_or_else(|e| e.into_inner()).is_none() && h.idle.is_none();
             if !in_turn {
                 return Ok(false);
             }
@@ -1370,7 +1545,11 @@ impl Orchestrator {
         };
         let prov = self.provider(&t.provider)?;
         // O histórico até aqui (sem a mensagem nova) é a matéria do resumo.
-        let before = if t.handoff { self.history(id) } else { Vec::new() };
+        let before = if t.handoff {
+            self.history(id)
+        } else {
+            Vec::new()
+        };
         // Pausa desde a última atividade, medida antes de gravar a mensagem nova.
         let idle = self.idle_secs(id);
         self.record(
@@ -1378,19 +1557,27 @@ impl Orchestrator {
             &t,
             0,
             match answer {
-                Some((picked, extra)) => AgentEvent::AskAnswered { text: message.into(), picked, extra },
+                Some((picked, extra)) => AgentEvent::AskAnswered {
+                    text: message.into(),
+                    picked,
+                    extra,
+                },
                 None => AgentEvent::User(message.into()),
             },
         );
         let cancel = self.new_cancel(id);
         crate::audit::log(
-            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "tarefa.retomou")
-                .task(id as i64)
-                .project(t.project.to_string_lossy().into_owned())
-                .resource("tarefa", id.to_string())
-                .decision(crate::audit::Decision::NotApplicable)
-                .result(crate::audit::Outcome::Success)
-                .detail("provedor", t.provider.clone()),
+            crate::audit::Event::new(
+                crate::audit::ActorType::User,
+                crate::audit::Origin::Desktop,
+                "tarefa.retomou",
+            )
+            .task(id as i64)
+            .project(t.project.to_string_lossy().into_owned())
+            .resource("tarefa", id.to_string())
+            .decision(crate::audit::Decision::NotApplicable)
+            .result(crate::audit::Outcome::Success)
+            .detail("provedor", t.provider.clone()),
         );
         self.set_state(id, TaskState::Queued);
 
@@ -1417,14 +1604,33 @@ impl Orchestrator {
                 // aqui, no gatilho de conversa parada. Vale para o segundo plano
                 // e para a chamada de ferramenta do turno principal que ficou
                 // sem resultado, que a lista de segundo plano nunca vê.
-                let decisao = decide_compactar(
+                let trabalho = this
+                    .inner
+                    .bg_live
+                    .lock()
+                    .unwrap()
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default();
+                let decisao = decide_compactar_com_trabalho(
                     this.needs_compact(id, idle),
                     prov.id(),
-                    this.background_live(id),
+                    &trabalho,
                     this.tool_in_flight(id),
                 );
-                if let Compactar::Adiar { motivo, tarefas, em_voo } = decisao {
-                    tracing::info!(task = id, tarefas, em_voo, motivo = motivo.id(), "compact adiado: trabalho vivo");
+                if let Compactar::Adiar {
+                    motivo,
+                    tarefas,
+                    em_voo,
+                } = decisao
+                {
+                    tracing::info!(
+                        task = id,
+                        tarefas,
+                        em_voo,
+                        motivo = motivo.id(),
+                        "compact adiado: trabalho vivo"
+                    );
                 }
                 if let Compactar::Agora(why) = decisao {
                     // `/compact` é um turno à parte e troca a sessão da CLI: um
@@ -1434,12 +1640,28 @@ impl Orchestrator {
                     // A compactação é um turno inteiro e pode demorar minutos sem
                     // imprimir nada. Sem este aviso a tela fica igual a uma CLI
                     // travada: "Trabalhando" parado, e nada dizendo por quê.
-                    this.inner.compacting.lock().unwrap().insert(id, why.id().to_string());
+                    this.inner
+                        .compacting
+                        .lock()
+                        .unwrap()
+                        .insert(id, why.id().to_string());
                     let _ = this.inner.tx.send(OrchestratorEvent::Agent {
                         task: id,
-                        event: AgentEvent::Compacting { reason: why.id().to_string() },
+                        event: AgentEvent::Compacting {
+                            reason: why.id().to_string(),
+                        },
                     });
-                    let compactou = this.run_turn(&t, prov.clone(), "/compact", Some(sid), &workdir, &opts, &cancel).await;
+                    let compactou = this
+                        .run_turn(
+                            &t,
+                            prov.clone(),
+                            "/compact",
+                            Some(sid),
+                            &workdir,
+                            &opts,
+                            &cancel,
+                        )
+                        .await;
                     this.inner.compacting.lock().unwrap().remove(&id);
                     if let Ok((TaskState::Cancelled, _)) = compactou {
                         this.finish(id, &cancel, TaskState::Cancelled);
@@ -1447,11 +1669,23 @@ impl Orchestrator {
                     }
                 }
             }
-            let st = match this.run_turn(&t, prov, &prompt, session.as_deref(), &workdir, &opts, &cancel).await {
+            let st = match this
+                .run_turn(
+                    &t,
+                    prov,
+                    &prompt,
+                    session.as_deref(),
+                    &workdir,
+                    &opts,
+                    &cancel,
+                )
+                .await
+            {
                 Ok((s, used_model)) => {
                     if t.handoff {
                         // O resumo foi entregue: o turno terminou, ou a sessão nova já existe.
-                        let opened = session.is_none() && this.task(id).is_some_and(|x| x.session_id.is_some());
+                        let opened = session.is_none()
+                            && this.task(id).is_some_and(|x| x.session_id.is_some());
                         if s == TaskState::Completed || opened {
                             this.set_handoff(id, false);
                         }
@@ -1470,7 +1704,11 @@ impl Orchestrator {
             this.finish(id, &cancel, st);
             // Como no primeiro turno: depois de `finish`, e só em turno que
             // completou. A conta de turnos decide se vale a chamada.
-            if completou && this.task(id).is_some_and(|x| x.title_auto && deve_reavaliar_titulo(x.turns)) {
+            if completou
+                && this
+                    .task(id)
+                    .is_some_and(|x| x.title_auto && deve_reavaliar_titulo(x.turns))
+            {
                 if let Ok(prov) = this.provider(&t.provider) {
                     this.reavaliar_titulo(id, prov).await;
                 }
@@ -1493,10 +1731,17 @@ impl Orchestrator {
             if let Some(host) = host {
                 let (prov_id, stdin, waiters) = {
                     let h = host.lock().unwrap_or_else(|e| e.into_inner());
-                    (h.key.provider.clone(), h.stdin.clone(), h.control_waiters.clone())
+                    (
+                        h.key.provider.clone(),
+                        h.stdin.clone(),
+                        h.control_waiters.clone(),
+                    )
                 };
                 if prov_id == "claude" {
-                    if let (Ok(prov), Ok(handle)) = (self.provider("claude"), tokio::runtime::Handle::try_current()) {
+                    if let (Ok(prov), Ok(handle)) = (
+                        self.provider("claude"),
+                        tokio::runtime::Handle::try_current(),
+                    ) {
                         let req_id = format!("argus-set-model-{}", crate::mural::agora());
                         if let Some(line) = prov.host_set_model_message(&req_id, m) {
                             // A chave do host passa a dizer o modelo novo para o host não ser
@@ -1530,7 +1775,9 @@ impl Orchestrator {
         }
         {
             let mut tasks = self.inner.tasks.lock().unwrap();
-            let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+            let t = tasks
+                .get_mut(&id)
+                .ok_or(OrchestratorError::UnknownTask(id))?;
             t.model = model.map(str::to_string);
         }
         if let Some(db) = &self.inner.db {
@@ -1570,15 +1817,26 @@ impl Orchestrator {
     }
 
     /// Grava o título e de onde ele veio. `auto` = gerado pelo titler.
-    fn grava_titulo(&self, id: TaskId, title: Option<&str>, auto: bool) -> Result<(), OrchestratorError> {
+    fn grava_titulo(
+        &self,
+        id: TaskId,
+        title: Option<&str>,
+        auto: bool,
+    ) -> Result<(), OrchestratorError> {
         let auto = auto && title.is_some_and(|t| !t.trim().is_empty());
         let title = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| {
             let chars: Vec<char> = t.chars().collect();
-            if chars.len() > TITLE_MAX { chars[..TITLE_MAX].iter().collect() } else { t.to_string() }
+            if chars.len() > TITLE_MAX {
+                chars[..TITLE_MAX].iter().collect()
+            } else {
+                t.to_string()
+            }
         });
         let automatico = {
             let mut tasks = self.inner.tasks.lock().unwrap();
-            let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+            let t = tasks
+                .get_mut(&id)
+                .ok_or(OrchestratorError::UnknownTask(id))?;
             // O último nome do titler fica guardado: o novo, se é dele; senão o
             // que estava valendo (se era dele) ou o que já estava guardado.
             if auto {
@@ -1596,7 +1854,11 @@ impl Orchestrator {
         Ok(())
     }
 
-    pub fn set_access(&self, id: TaskId, access: crate::permissions::AccessMode) -> Result<(), OrchestratorError> {
+    pub fn set_access(
+        &self,
+        id: TaskId,
+        access: crate::permissions::AccessMode,
+    ) -> Result<(), OrchestratorError> {
         // Best-effort: sincroniza modo de permissão no host Claude vivo (control_request set_permission_mode).
         // A chave do host não muda aqui: o próximo turno abre a CLI de novo com o
         // acesso novo. A troca ao vivo só vale para o que ainda roda neste turno.
@@ -1604,10 +1866,18 @@ impl Orchestrator {
         if let Some(host) = host {
             let (prov_id, stdin, waiters, mode) = {
                 let h = host.lock().unwrap_or_else(|e| e.into_inner());
-                (h.key.provider.clone(), h.stdin.clone(), h.control_waiters.clone(), live_permission_mode(access, &h.key.perms))
+                (
+                    h.key.provider.clone(),
+                    h.stdin.clone(),
+                    h.control_waiters.clone(),
+                    live_permission_mode(access, &h.key.perms),
+                )
             };
             if prov_id == "claude" {
-                if let (Ok(prov), Ok(handle)) = (self.provider("claude"), tokio::runtime::Handle::try_current()) {
+                if let (Ok(prov), Ok(handle)) = (
+                    self.provider("claude"),
+                    tokio::runtime::Handle::try_current(),
+                ) {
                     let req_id = format!("argus-set-perm-{}", crate::mural::agora());
                     if let Some(line) = prov.host_set_permission_mode_message(&req_id, mode) {
                         let this = self.clone();
@@ -1624,7 +1894,9 @@ impl Orchestrator {
         }
         {
             let mut tasks = self.inner.tasks.lock().unwrap();
-            let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+            let t = tasks
+                .get_mut(&id)
+                .ok_or(OrchestratorError::UnknownTask(id))?;
             t.access = access;
         }
         if let Some(db) = &self.inner.db {
@@ -1641,7 +1913,9 @@ impl Orchestrator {
         let prov = self.provider(provider)?;
         let (from, task) = {
             let mut tasks = self.inner.tasks.lock().unwrap();
-            let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+            let t = tasks
+                .get_mut(&id)
+                .ok_or(OrchestratorError::UnknownTask(id))?;
             match t.state {
                 ref s if s.is_active() => return Err(OrchestratorError::Busy),
                 TaskState::Applied | TaskState::Discarded => return Err(OrchestratorError::Closed),
@@ -1651,7 +1925,10 @@ impl Orchestrator {
                 return Ok(());
             }
             let from = std::mem::replace(&mut t.provider, provider.to_string());
-            let leaving = ProviderState { session: t.session_id.take(), model: t.model.take() };
+            let leaving = ProviderState {
+                session: t.session_id.take(),
+                model: t.model.take(),
+            };
             t.others.insert(from.clone(), leaving);
             match t.others.remove(provider) {
                 Some(saved) => {
@@ -1675,16 +1952,28 @@ impl Orchestrator {
                 true,
             )?;
         }
-        self.record(id, &task, 0, AgentEvent::ProviderSwitch { from: from.clone(), to: provider.to_string() });
+        self.record(
+            id,
+            &task,
+            0,
+            AgentEvent::ProviderSwitch {
+                from: from.clone(),
+                to: provider.to_string(),
+            },
+        );
         crate::audit::log(
-            crate::audit::Event::new(crate::audit::ActorType::User, crate::audit::Origin::Desktop, "tarefa.trocou_provedor")
-                .task(id as i64)
-                .project(task.project.to_string_lossy().into_owned())
-                .resource("tarefa", id.to_string())
-                .decision(crate::audit::Decision::NotApplicable)
-                .result(crate::audit::Outcome::Success)
-                .detail("de", from)
-                .detail("para", provider.to_string()),
+            crate::audit::Event::new(
+                crate::audit::ActorType::User,
+                crate::audit::Origin::Desktop,
+                "tarefa.trocou_provedor",
+            )
+            .task(id as i64)
+            .project(task.project.to_string_lossy().into_owned())
+            .resource("tarefa", id.to_string())
+            .decision(crate::audit::Decision::NotApplicable)
+            .result(crate::audit::Outcome::Success)
+            .detail("de", from)
+            .detail("para", provider.to_string()),
         );
         Ok(())
     }
@@ -1719,14 +2008,26 @@ impl Orchestrator {
 
     /// Segundos desde a última atividade gravada da conversa (None sem banco/eventos).
     pub fn idle_secs(&self, id: TaskId) -> Option<i64> {
-        let last = self.inner.db.as_ref()?.last_event_at(id as i64).ok().flatten()?;
+        let last = self
+            .inner
+            .db
+            .as_ref()?
+            .last_event_at(id as i64)
+            .ok()
+            .flatten()?;
         Some((crate::db::now() - last).max(0))
     }
 
     /// Compactar antes do turno? `idle` deve ser medido antes de gravar a
     /// mensagem nova (senão a pausa sempre parece zero).
     fn needs_compact(&self, id: TaskId, idle: Option<i64>) -> Option<CompactReason> {
-        let used = self.inner.tasks.lock().unwrap().get(&id).and_then(|t| t.context.as_ref().map(|c| c.total()));
+        let used = self
+            .inner
+            .tasks
+            .lock()
+            .unwrap()
+            .get(&id)
+            .and_then(|t| t.context.as_ref().map(|c| c.total()));
         compact_reason(used, self.autocompact_limit(), idle)
     }
 
@@ -1739,7 +2040,9 @@ impl Orchestrator {
                 let note = compose_note(
                     t.mode,
                     &t.project,
-                    crate::memory::for_project(&t.project).map(|m| m.0).as_deref(),
+                    crate::memory::for_project(&t.project)
+                        .map(|m| m.0)
+                        .as_deref(),
                     self.brief(t.id),
                 );
                 // O chat geral também roda em Planejar, mas não é plano de
@@ -1756,7 +2059,12 @@ impl Orchestrator {
             effort: self.effort(t.id),
             max_budget_usd: self.limits(t.id).max_budget_usd,
             fallback_model: self.limits(t.id).fallback_model,
-            fork: self.inner.db.as_ref().is_some_and(|db| db.get_setting(&super::todos::fork_key(t.id)).ok().flatten().is_some()),
+            fork: self.inner.db.as_ref().is_some_and(|db| {
+                db.get_setting(&super::todos::fork_key(t.id))
+                    .ok()
+                    .flatten()
+                    .is_some()
+            }),
             elenco: t.elenco.clone(),
         }
     }
@@ -1777,7 +2085,9 @@ impl Orchestrator {
             return Err(OrchestratorError::Busy);
         }
         if t.mode != WorkMode::Direct {
-            return Err(OrchestratorError::InvalidModel("ramificar ainda só funciona em conversas Direto na pasta".into()));
+            return Err(OrchestratorError::InvalidModel(
+                "ramificar ainda só funciona em conversas Direto na pasta".into(),
+            ));
         }
         let session = t.session_id.clone().ok_or(OrchestratorError::NoSession)?;
         let cli_fork = t.provider == "claude";
@@ -1797,7 +2107,13 @@ impl Orchestrator {
             ..t.clone()
         };
         if let Some(db) = &self.inner.db {
-            db.insert_task(Some(new_id as i64), &fork.project.to_string_lossy(), &fork.provider, &prompt, &TaskState::Completed.to_db())?;
+            db.insert_task(
+                Some(new_id as i64),
+                &fork.project.to_string_lossy(),
+                &fork.provider,
+                &prompt,
+                &TaskState::Completed.to_db(),
+            )?;
             db.set_task_mode(new_id as i64, fork.mode.as_str())?;
             db.set_task_access(new_id as i64, fork.access.as_str())?;
             db.set_task_model(new_id as i64, fork.model.as_deref())?;
@@ -1813,7 +2129,11 @@ impl Orchestrator {
             for ev in self.history(id) {
                 let _ = db.insert_event_sub(new_id as i64, ev.kind(), &json(&ev), ev.subagent_id());
             }
-            for key in [super::todos::effort_key, super::todos::limits_key, super::todos::todos_key] {
+            for key in [
+                super::todos::effort_key,
+                super::todos::limits_key,
+                super::todos::todos_key,
+            ] {
                 if let Ok(Some(v)) = db.get_setting(&key(id)) {
                     let _ = db.set_setting(&key(new_id), Some(&v));
                 }
@@ -1846,23 +2166,44 @@ impl Orchestrator {
 
     /// Teto de custo e modelo reserva da conversa.
     pub fn limits(&self, id: TaskId) -> super::todos::Limits {
-        let Some(db) = self.inner.db.as_ref() else { return Default::default() };
-        db.get_setting(&super::todos::limits_key(id)).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let Some(db) = self.inner.db.as_ref() else {
+            return Default::default();
+        };
+        db.get_setting(&super::todos::limits_key(id))
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
     }
 
     /// Grava os limites (valem a partir do próximo turno).
     pub fn set_limits(&self, id: TaskId, l: super::todos::Limits) -> Result<(), OrchestratorError> {
         self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
-        if let Some(b) = l.max_budget_usd.filter(|b| !(b.is_finite() && *b > 0.0 && *b <= 1000.0)) {
-            return Err(OrchestratorError::InvalidModel(format!("teto de custo {b}")));
+        if let Some(b) = l
+            .max_budget_usd
+            .filter(|b| !(b.is_finite() && *b > 0.0 && *b <= 1000.0))
+        {
+            return Err(OrchestratorError::InvalidModel(format!(
+                "teto de custo {b}"
+            )));
         }
-        let fallback = l.fallback_model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+        let fallback = l
+            .fallback_model
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty());
         if let Some(m) = fallback.as_deref().filter(|m| !valid_model_name(m)) {
             return Err(OrchestratorError::InvalidModel(m.to_string()));
         }
-        let l = super::todos::Limits { max_budget_usd: l.max_budget_usd, fallback_model: fallback };
+        let l = super::todos::Limits {
+            max_budget_usd: l.max_budget_usd,
+            fallback_model: fallback,
+        };
         if let Some(db) = &self.inner.db {
-            let v = if l == Default::default() { None } else { Some(serde_json::to_string(&l).unwrap_or_default()) };
+            let v = if l == Default::default() {
+                None
+            } else {
+                Some(serde_json::to_string(&l).unwrap_or_default())
+            };
             db.set_setting(&super::todos::limits_key(id), v.as_deref())?;
         }
         Ok(())
@@ -1871,15 +2212,20 @@ impl Orchestrator {
     /// Nível de esforço da conversa (None = padrão da CLI).
     pub fn effort(&self, id: TaskId) -> Option<String> {
         let db = self.inner.db.as_ref()?;
-        db.get_setting(&super::todos::effort_key(id)).ok().flatten().filter(|e| super::todos::valid_effort(e))
+        db.get_setting(&super::todos::effort_key(id))
+            .ok()
+            .flatten()
+            .filter(|e| super::todos::valid_effort(e))
     }
 
     /// "Resumir a resposta" está ligado nesta conversa?
     pub fn brief(&self, id: TaskId) -> bool {
-        self.inner
-            .db
-            .as_ref()
-            .is_some_and(|db| db.get_setting(&super::todos::brief_key(id)).ok().flatten().is_some())
+        self.inner.db.as_ref().is_some_and(|db| {
+            db.get_setting(&super::todos::brief_key(id))
+                .ok()
+                .flatten()
+                .is_some()
+        })
     }
 
     /// Liga ou desliga o resumo da resposta final. Vale a partir do próximo
@@ -1907,7 +2253,9 @@ impl Orchestrator {
 
     /// Lista de tarefas do usuário na conversa.
     pub fn todos(&self, id: TaskId) -> Vec<super::todos::Todo> {
-        let Some(db) = self.inner.db.as_ref() else { return Vec::new() };
+        let Some(db) = self.inner.db.as_ref() else {
+            return Vec::new();
+        };
         db.get_setting(&super::todos::todos_key(id))
             .ok()
             .flatten()
@@ -1916,11 +2264,19 @@ impl Orchestrator {
     }
 
     /// Grava a lista (já limpa) e devolve como ficou.
-    pub fn set_todos(&self, id: TaskId, list: Vec<super::todos::Todo>) -> Result<Vec<super::todos::Todo>, OrchestratorError> {
+    pub fn set_todos(
+        &self,
+        id: TaskId,
+        list: Vec<super::todos::Todo>,
+    ) -> Result<Vec<super::todos::Todo>, OrchestratorError> {
         self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
         let list = super::todos::normalize(list);
         if let Some(db) = &self.inner.db {
-            let v = if list.is_empty() { None } else { Some(serde_json::to_string(&list).unwrap_or_default()) };
+            let v = if list.is_empty() {
+                None
+            } else {
+                Some(serde_json::to_string(&list).unwrap_or_default())
+            };
             db.set_setting(&super::todos::todos_key(id), v.as_deref())?;
         }
         Ok(list)
@@ -1929,9 +2285,15 @@ impl Orchestrator {
     /// Pedido com a lista de tarefas na frente (o histórico guarda só o pedido).
     fn with_todos(&self, id: TaskId, prompt: &str) -> String {
         let block = super::todos::prompt_block(&self.todos(id));
-        if block.is_empty() { prompt.to_string() } else { format!("{block}
+        if block.is_empty() {
+            prompt.to_string()
+        } else {
+            format!(
+                "{block}
 
-{prompt}") }
+{prompt}"
+            )
+        }
     }
 
     /// Resumo da conversa para o provedor que assume a tarefa (ver `handoff`).
@@ -1942,13 +2304,28 @@ impl Orchestrator {
             _ => None,
         });
         let from_name = from
-            .and_then(|f| self.inner.providers.get(&f).map(|p| p.display_name().to_string()).or(Some(f)))
+            .and_then(|f| {
+                self.inner
+                    .providers
+                    .get(&f)
+                    .map(|p| p.display_name().to_string())
+                    .or(Some(f))
+            })
             .unwrap_or_else(|| "outro agente".to_string());
         // Arquivos alterados na pasta de trabalho (no worktree, é o que a tarefa mudou).
-        let files = match git(workdir, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).await {
+        let files = match git(
+            workdir,
+            &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        )
+        .await
+        {
             Ok(raw) => {
                 let (untracked, _, modified) = crate::isolation::parse_status(raw.as_bytes());
-                let mut v: Vec<String> = modified.into_iter().chain(untracked).filter(|p| !crate::isolation::is_noise(p)).collect();
+                let mut v: Vec<String> = modified
+                    .into_iter()
+                    .chain(untracked)
+                    .filter(|p| !crate::isolation::is_noise(p))
+                    .collect();
                 v.sort();
                 v
             }
@@ -1959,12 +2336,26 @@ impl Orchestrator {
         if t.fork_of.is_some() {
             return super::handoff::build_fork_context(before, &files, super::handoff::MAX_CHARS);
         }
-        super::handoff::build_context(before, &t.provider, &from_name, t.session_id.is_some(), &files, super::handoff::MAX_CHARS)
+        super::handoff::build_context(
+            before,
+            &t.provider,
+            &from_name,
+            t.session_id.is_some(),
+            &files,
+            super::handoff::MAX_CHARS,
+        )
     }
 
     /// Cancela (mata o processo, ou retira da fila).
     pub fn cancel(&self, id: TaskId) -> Result<(), OrchestratorError> {
-        let n = self.inner.cancels.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::UnknownTask(id))?;
+        let n = self
+            .inner
+            .cancels
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or(OrchestratorError::UnknownTask(id))?;
         // Cancelar também para a conferência da caracterização em voo.
         self.parar_caracterizacao(id);
         // Para a conferência da caracterização em voo (não entra no pai `!`).
@@ -1982,7 +2373,11 @@ impl Orchestrator {
     /// conversa, sem passar pela IA. Entra no chat como um bloco de comando
     /// (`ToolUse` + `ToolResult`), sem `User`: um `User` a mais deslocaria a
     /// numeração dos pontos de retorno, que conta os pedidos.
-    pub async fn shell_do_usuario(&self, id: TaskId, comando: &str) -> Result<bool, OrchestratorError> {
+    pub async fn shell_do_usuario(
+        &self,
+        id: TaskId,
+        comando: &str,
+    ) -> Result<bool, OrchestratorError> {
         use super::shell_usuario;
         let comando = comando.trim();
         let cwd = {
@@ -2011,7 +2406,13 @@ impl Orchestrator {
         };
         self.gravar_avulso(id, usar);
         let saida = shell_usuario::rodar(&cwd, comando, shell_usuario::TEMPO_MAX).await;
-        self.gravar_avulso(id, AgentEvent::ToolResult { ok: saida.ok, output: saida.output });
+        self.gravar_avulso(
+            id,
+            AgentEvent::ToolResult {
+                ok: saida.ok,
+                output: saida.output,
+            },
+        );
         Ok(saida.ok)
     }
 
@@ -2020,11 +2421,18 @@ impl Orchestrator {
         if let Some(db) = &self.inner.db {
             let _ = db.insert_event(id as i64, ev.kind(), &json(&ev));
         }
-        let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+        let _ = self.inner.tx.send(OrchestratorEvent::Agent {
+            task: id,
+            event: ev,
+        });
     }
 
     fn provider(&self, id: &str) -> Result<Arc<dyn AgentProvider>, OrchestratorError> {
-        self.inner.providers.get(id).cloned().ok_or_else(|| OrchestratorError::UnknownProvider(id.into()))
+        self.inner
+            .providers
+            .get(id)
+            .cloned()
+            .ok_or_else(|| OrchestratorError::UnknownProvider(id.into()))
     }
 
     fn new_cancel(&self, id: TaskId) -> Arc<Notify> {
@@ -2047,20 +2455,29 @@ impl Orchestrator {
         // segundo plano, que podem seguir vivas depois deste ponto. Antes do
         // descarte do host, porque é este estado — e não o "interrompido" que
         // o descarte marca — o fim verdadeiro do turno.
-        self.inner.painel.turno_terminou(id, turno_de(&st), crate::mural::agora());
+        self.inner
+            .painel
+            .turno_terminou(id, turno_de(&st), crate::mural::agora());
         // Rotina e sincronização abriram esta conversa e vivem por ela.
         let (fim, motivo) = match &st {
-            TaskState::Completed | TaskState::Applied | TaskState::Discarded => {
-                (super::segundo_plano::BackgroundTaskState::Succeeded, String::new())
-            }
+            TaskState::Completed | TaskState::Applied | TaskState::Discarded => (
+                super::segundo_plano::BackgroundTaskState::Succeeded,
+                String::new(),
+            ),
             TaskState::Failed(e) => (super::segundo_plano::BackgroundTaskState::Failed, e.clone()),
-            TaskState::Cancelled => (super::segundo_plano::BackgroundTaskState::Cancelled, String::new()),
-            TaskState::Queued | TaskState::Running => {
-                (super::segundo_plano::BackgroundTaskState::Running, String::new())
-            }
+            TaskState::Cancelled => (
+                super::segundo_plano::BackgroundTaskState::Cancelled,
+                String::new(),
+            ),
+            TaskState::Queued | TaskState::Running => (
+                super::segundo_plano::BackgroundTaskState::Running,
+                String::new(),
+            ),
         };
         if fim.terminal() {
-            self.inner.painel.conversa_terminou(id, fim, &motivo, crate::mural::agora());
+            self.inner
+                .painel
+                .conversa_terminou(id, fim, &motivo, crate::mural::agora());
         }
         // Só uma conversa que terminou bem — ou cujo cancelamento a CLI confirmou
         // sem encerrar o processo — mantém a CLI viva para o próximo turno.
@@ -2108,7 +2525,9 @@ impl Orchestrator {
     /// uma vez por `finish`: um cancelamento posterior não herda a decisão.
     fn take_keep_on_cancel(&self, id: TaskId) -> bool {
         let hosts = self.inner.hosts.lock().unwrap();
-        let Some(h) = hosts.get(&id) else { return false };
+        let Some(h) = hosts.get(&id) else {
+            return false;
+        };
         let mut guard = h.lock().unwrap_or_else(|e| e.into_inner());
         let keep = guard.keep_on_cancel;
         guard.keep_on_cancel = false;
@@ -2127,24 +2546,45 @@ impl Orchestrator {
         self.inner.acp_keep.lock().unwrap().remove(&id);
         if let Some(pid) = pid {
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move { kill_pid(pid).await; });
+                handle.spawn(async move {
+                    kill_pid(pid).await;
+                });
             }
         }
     }
 
     /// Responde a um pedido de permissão do Claude (control_request), sem criar
     /// novo turno. A resposta vai direto no stdin do host vivo.
-    pub async fn claude_permission_answer(&self, id: TaskId, request: &str, allow: bool) -> Result<(), OrchestratorError> {
-        let host = self.inner.hosts.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::NoSession)?;
+    pub async fn claude_permission_answer(
+        &self,
+        id: TaskId,
+        request: &str,
+        allow: bool,
+    ) -> Result<(), OrchestratorError> {
+        let host = self
+            .inner
+            .hosts
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or(OrchestratorError::NoSession)?;
         let (stdin, input, tool) = {
             let h = host.lock().unwrap_or_else(|e| e.into_inner());
-            let ask = h.permission_asks.get(request).cloned().ok_or_else(|| OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "pedido de permissão não existe mais")))?;
+            let ask = h.permission_asks.get(request).cloned().ok_or_else(|| {
+                OrchestratorError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "pedido de permissão não existe mais",
+                ))
+            })?;
             (h.stdin.clone(), ask.input, ask.tool)
         };
         let line = super::claude::permission_response(request, allow, input, None, None);
         {
             let mut sin = stdin.lock().await;
-            sin.write_all(format!("{line}\n").as_bytes()).await.map_err(OrchestratorError::Io)?;
+            sin.write_all(format!("{line}\n").as_bytes())
+                .await
+                .map_err(OrchestratorError::Io)?;
             let _ = sin.flush().await;
         }
         // ExitPlanMode aprovado: tira a conversa do modo plan (a CLI espera isso para seguir).
@@ -2161,18 +2601,43 @@ impl Orchestrator {
             self.inner.painel.permissao(id, None, false, now);
         }
         if let Some(t) = self.task(id) {
-            self.record(id, &t, 0, AgentEvent::PermissionAnswered { request: request.to_string(), allowed: allow });
+            self.record(
+                id,
+                &t,
+                0,
+                AgentEvent::PermissionAnswered {
+                    request: request.to_string(),
+                    allowed: allow,
+                },
+            );
         }
         Ok(())
     }
 
     /// Responde a um `AskUserQuestion` do Claude (control_request can_use_tool).
     /// Devolve `updatedInput` com `answers` preenchido, como a CLI espera.
-    pub async fn claude_ask_answer(&self, id: TaskId, request: &str, answers: serde_json::Value) -> Result<(), OrchestratorError> {
-        let host = self.inner.hosts.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::NoSession)?;
+    pub async fn claude_ask_answer(
+        &self,
+        id: TaskId,
+        request: &str,
+        answers: serde_json::Value,
+    ) -> Result<(), OrchestratorError> {
+        let host = self
+            .inner
+            .hosts
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or(OrchestratorError::NoSession)?;
         let (stdin, mut input) = {
             let h = host.lock().unwrap_or_else(|e| e.into_inner());
-            let ask = h.permission_asks.get(request).cloned().ok_or_else(|| OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "pedido de permissão não existe mais")))?;
+            let ask = h.permission_asks.get(request).cloned().ok_or_else(|| {
+                OrchestratorError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "pedido de permissão não existe mais",
+                ))
+            })?;
             (h.stdin.clone(), ask.input)
         };
         if let Some(obj) = input.as_object_mut() {
@@ -2183,7 +2648,9 @@ impl Orchestrator {
         let line = super::claude::permission_response(request, true, input, None, None);
         {
             let mut sin = stdin.lock().await;
-            sin.write_all(format!("{line}\n").as_bytes()).await.map_err(OrchestratorError::Io)?;
+            sin.write_all(format!("{line}\n").as_bytes())
+                .await
+                .map_err(OrchestratorError::Io)?;
             let _ = sin.flush().await;
         }
         let now = crate::mural::agora();
@@ -2197,7 +2664,15 @@ impl Orchestrator {
         }
         if let Some(t) = self.task(id) {
             // Reusa PermissionAnswered(allowed=true) para fechar o cartão na UI.
-            self.record(id, &t, 0, AgentEvent::PermissionAnswered { request: request.to_string(), allowed: true });
+            self.record(
+                id,
+                &t,
+                0,
+                AgentEvent::PermissionAnswered {
+                    request: request.to_string(),
+                    allowed: true,
+                },
+            );
         }
         Ok(())
     }
@@ -2207,33 +2682,84 @@ impl Orchestrator {
     /// O resumo vai para o chat como aviso e volta para quem pediu. Sem host
     /// Claude vivo: `NoSession` (a interface abre Configurações › MCP).
     pub async fn claude_mcp_status(&self, id: TaskId) -> Result<String, OrchestratorError> {
-        let host = self.inner.hosts.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::NoSession)?;
+        let host = self
+            .inner
+            .hosts
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or(OrchestratorError::NoSession)?;
         let (prov, stdin, waiters) = {
             let h = host.lock().unwrap_or_else(|e| e.into_inner());
-            (h.key.provider.clone(), h.stdin.clone(), h.control_waiters.clone())
+            (
+                h.key.provider.clone(),
+                h.stdin.clone(),
+                h.control_waiters.clone(),
+            )
         };
         if prov != "claude" {
             return Err(OrchestratorError::NoSession);
         }
         let req_id = format!("argus-mcp-{}", crate::mural::agora());
-        let line = self.provider("claude")?.host_mcp_status_message(&req_id).ok_or(OrchestratorError::NoSession)?;
-        let body = Self::host_control(stdin, waiters, req_id, line, std::time::Duration::from_secs(15))
-            .await
-            .map_err(|e| OrchestratorError::Io(std::io::Error::other(format!("status MCP: {e}"))))?;
+        let line = self
+            .provider("claude")?
+            .host_mcp_status_message(&req_id)
+            .ok_or(OrchestratorError::NoSession)?;
+        let body = Self::host_control(
+            stdin,
+            waiters,
+            req_id,
+            line,
+            std::time::Duration::from_secs(15),
+        )
+        .await
+        .map_err(|e| OrchestratorError::Io(std::io::Error::other(format!("status MCP: {e}"))))?;
         let text = super::claude::mcp_status_summary(&body);
         if let Some(t) = self.task(id) {
-            self.record(id, &t, 0, AgentEvent::Notice { level: "info".into(), text: text.clone() });
+            self.record(
+                id,
+                &t,
+                0,
+                AgentEvent::Notice {
+                    level: "info".into(),
+                    text: text.clone(),
+                },
+            );
         }
         Ok(text)
     }
 
     /// Responde a uma pergunta ACP pendente, sem criar novo turno.
-    pub async fn acp_answer(&self, id: TaskId, request: &str, groups: &[Vec<String>], extras: &[String]) -> Result<(), OrchestratorError> {
-        let host = self.inner.acp_hosts.lock().unwrap().get(&id).cloned().ok_or(OrchestratorError::NoSession)?;
+    pub async fn acp_answer(
+        &self,
+        id: TaskId,
+        request: &str,
+        groups: &[Vec<String>],
+        extras: &[String],
+    ) -> Result<(), OrchestratorError> {
+        let host = self
+            .inner
+            .acp_hosts
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or(OrchestratorError::NoSession)?;
         let line = {
             let mut h = host.lock().await;
-            let ask = h.asks.get(request).cloned().ok_or_else(|| OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "pergunta ACP não existe mais")))?;
-            let line = super::acp::answer_line(&ask, groups, extras).ok_or_else(|| OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "escolha inválida para esta pergunta")))?;
+            let ask = h.asks.get(request).cloned().ok_or_else(|| {
+                OrchestratorError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "pergunta ACP não existe mais",
+                ))
+            })?;
+            let line = super::acp::answer_line(&ask, groups, extras).ok_or_else(|| {
+                OrchestratorError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "escolha inválida para esta pergunta",
+                ))
+            })?;
             h.asks.remove(request);
             line
         };
@@ -2241,7 +2767,11 @@ impl Orchestrator {
         // um resultado falso fecharia o cartão errado quando há duas perguntas.
         // Este evento carrega o id do pedido, então fecha só o cartão dele e
         // sobrevive ao recarregamento da janela.
-        host.lock().await.write_line(&line).await.map_err(OrchestratorError::Io)?;
+        host.lock()
+            .await
+            .write_line(&line)
+            .await
+            .map_err(OrchestratorError::Io)?;
         {
             let mut asks = self.inner.acp_asks.lock().unwrap();
             let empty = asks.get_mut(&id).is_some_and(|v| {
@@ -2252,28 +2782,46 @@ impl Orchestrator {
             // responder uma não destrava o turno.
             if empty {
                 asks.remove(&id);
-                self.inner.painel.permissao(id, None, false, crate::mural::agora());
+                self.inner
+                    .painel
+                    .permissao(id, None, false, crate::mural::agora());
             }
         }
         if let Some(t) = self.task(id) {
-            self.record(id, &t, 0, AgentEvent::AcpAnswered { request: request.to_string() });
+            self.record(
+                id,
+                &t,
+                0,
+                AgentEvent::AcpAnswered {
+                    request: request.to_string(),
+                },
+            );
         }
         Ok(())
     }
 
-    async fn first_turn(&self, task: &Task, prov: Arc<dyn AgentProvider>, cancel: &Notify) -> Result<TaskState, OrchestratorError> {
+    async fn first_turn(
+        &self,
+        task: &Task,
+        prov: Arc<dyn AgentProvider>,
+        cancel: &Notify,
+    ) -> Result<TaskState, OrchestratorError> {
         let id = task.id;
         let workdir = match task.mode {
             WorkMode::Isolated => {
                 let wt = create_worktree(&task.project, id).await?;
                 crate::audit::log(
-                    crate::audit::Event::new(crate::audit::ActorType::System, crate::audit::Origin::Module, "worktree.criou")
-                        .task(id as i64)
-                        .project(task.project.to_string_lossy().into_owned())
-                        .resource("worktree", wt.to_string_lossy().into_owned())
-                        .decision(crate::audit::Decision::NotApplicable)
-                        .result(crate::audit::Outcome::Success)
-                        .detail("branch", branch_name(id)),
+                    crate::audit::Event::new(
+                        crate::audit::ActorType::System,
+                        crate::audit::Origin::Module,
+                        "worktree.criou",
+                    )
+                    .task(id as i64)
+                    .project(task.project.to_string_lossy().into_owned())
+                    .resource("worktree", wt.to_string_lossy().into_owned())
+                    .decision(crate::audit::Decision::NotApplicable)
+                    .result(crate::audit::Outcome::Success)
+                    .detail("branch", branch_name(id)),
                 );
                 wt
             }
@@ -2288,7 +2836,10 @@ impl Orchestrator {
         self.set_state(id, TaskState::Running);
         let opts = self.turn_options(task);
         let prompt = self.with_todos(id, &task.prompt);
-        Ok(self.run_turn(task, prov, &prompt, None, &workdir, &opts, cancel).await?.0)
+        Ok(self
+            .run_turn(task, prov, &prompt, None, &workdir, &opts, cancel)
+            .await?
+            .0)
     }
 
     /// Título da sessão pelo próprio agente, depois do primeiro turno.
@@ -2312,11 +2863,24 @@ impl Orchestrator {
         self.retitle_inner(id, prov, true).await
     }
 
-    async fn retitle_inner(&self, id: TaskId, prov: Arc<dyn AgentProvider>, force: bool) -> Result<(), OrchestratorError> {
+    async fn retitle_inner(
+        &self,
+        id: TaskId,
+        prov: Arc<dyn AgentProvider>,
+        force: bool,
+    ) -> Result<(), OrchestratorError> {
         let Some(model) = prov.cheap_model() else {
-            return if force { Err(OrchestratorError::InvalidModel("este agente não tem modelo barato configurado para titular".into())) } else { Ok(()) };
+            return if force {
+                Err(OrchestratorError::InvalidModel(
+                    "este agente não tem modelo barato configurado para titular".into(),
+                ))
+            } else {
+                Ok(())
+            };
         };
-        let Some(t) = self.task(id) else { return Ok(()); };
+        let Some(t) = self.task(id) else {
+            return Ok(());
+        };
         if !force && t.title.is_some() {
             return Ok(());
         }
@@ -2326,19 +2890,37 @@ impl Orchestrator {
             AgentEvent::Text(t) if !t.trim().is_empty() => Some(t),
             _ => None,
         }) else {
-            return if force { Err(OrchestratorError::NoSession) } else { Ok(()) };
+            return if force {
+                Err(OrchestratorError::NoSession)
+            } else {
+                Ok(())
+            };
         };
         let cwd = t.workdir.clone().unwrap_or_else(|| t.project.clone());
-        let opts = TurnOptions { model: Some(model), ..Default::default() };
+        let opts = TurnOptions {
+            model: Some(model),
+            ..Default::default()
+        };
         let spec = crate::permissions::apply_for(
-            prov.task_command(&super::titler::prompt(&t.prompt, &resposta), &cwd, None, &opts),
+            prov.task_command(
+                &super::titler::prompt(&t.prompt, &resposta),
+                &cwd,
+                None,
+                &opts,
+            ),
             &t.project,
             self.git_levels(&t.project, t.mode),
             crate::permissions::PermissionMode::Restricted,
             crate::permissions::AccessMode::Normal,
         );
         let Some(titulo) = super::titler::run(spec, prov).await else {
-            return if force { Err(OrchestratorError::Io(std::io::Error::other("não foi possível gerar o título"))) } else { Ok(()) };
+            return if force {
+                Err(OrchestratorError::Io(std::io::Error::other(
+                    "não foi possível gerar o título",
+                )))
+            } else {
+                Ok(())
+            };
         };
         // A chamada leva segundos: se o usuário renomeou nesse meio-tempo, o
         // nome dele vale. Só o automático cede o lugar.
@@ -2367,25 +2949,44 @@ impl Orchestrator {
     /// Silencioso como o [`Self::autotitle`]: qualquer falha mantém o nome.
     /// Título posto à mão (antes ou durante a chamada) nunca é trocado.
     pub(crate) async fn reavaliar_titulo(&self, id: TaskId, prov: Arc<dyn AgentProvider>) {
-        let Some(model) = prov.cheap_model() else { return };
+        let Some(model) = prov.cheap_model() else {
+            return;
+        };
         let Some(t) = self.task(id) else { return };
-        let (Some(atual), true) = (t.title.clone(), t.title_auto) else { return };
-        let Some((pedido, resposta)) = ultima_troca(&self.history(id)) else { return };
+        let (Some(atual), true) = (t.title.clone(), t.title_auto) else {
+            return;
+        };
+        let Some((pedido, resposta)) = ultima_troca(&self.history(id)) else {
+            return;
+        };
         let cwd = t.workdir.clone().unwrap_or_else(|| t.project.clone());
-        let opts = TurnOptions { model: Some(model), ..Default::default() };
+        let opts = TurnOptions {
+            model: Some(model),
+            ..Default::default()
+        };
         let spec = crate::permissions::apply_for(
-            prov.task_command(&super::titler::prompt_reavaliar(&atual, &pedido, &resposta), &cwd, None, &opts),
+            prov.task_command(
+                &super::titler::prompt_reavaliar(&atual, &pedido, &resposta),
+                &cwd,
+                None,
+                &opts,
+            ),
             &t.project,
             self.git_levels(&t.project, t.mode),
             crate::permissions::PermissionMode::Restricted,
             crate::permissions::AccessMode::Normal,
         );
-        let Some(novo) = super::titler::run(spec, prov).await else { return };
+        let Some(novo) = super::titler::run(spec, prov).await else {
+            return;
+        };
         if super::titler::mantem(&novo, &atual) {
             return;
         }
         // Renomeado à mão enquanto a chamada rodava, ou título trocado por outro caminho.
-        if !self.task(id).is_some_and(|x| x.title_auto && x.title.as_deref() == Some(atual.as_str())) {
+        if !self
+            .task(id)
+            .is_some_and(|x| x.title_auto && x.title.as_deref() == Some(atual.as_str()))
+        {
             return;
         }
         tracing::info!(task = id, "título reavaliado: o assunto mudou");
@@ -2427,7 +3028,12 @@ impl Orchestrator {
                     let _ = db.set_setting(&super::todos::fork_key(id), None);
                 }
             }
-            AgentEvent::RateLimit { window, utilization, resets_at, status } => {
+            AgentEvent::RateLimit {
+                window,
+                utilization,
+                resets_at,
+                status,
+            } => {
                 // Vale para a conta, não para a conversa: guarda o último de cada janela.
                 // Guarda só o conteúdo, não o invólucro `{"RateLimit": …}`: é
                 // neste formato que a interface lê os limites de volta.
@@ -2442,30 +3048,52 @@ impl Orchestrator {
                     });
                     let _ = db.set_setting(&chave, Some(&info.to_string()));
                 }
-                let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+                let _ = self.inner.tx.send(OrchestratorEvent::Agent {
+                    task: id,
+                    event: ev,
+                });
                 return;
             }
             AgentEvent::ThinkingDelta(_) | AgentEvent::SubagentProgress { .. } => {
-                let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+                let _ = self.inner.tx.send(OrchestratorEvent::Agent {
+                    task: id,
+                    event: ev,
+                });
                 return;
             }
             AgentEvent::TextDelta(_) => {
                 // Texto parcial: só ao vivo, o `Text` completo é que fica no histórico.
-                let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+                let _ = self.inner.tx.send(OrchestratorEvent::Agent {
+                    task: id,
+                    event: ev,
+                });
                 return;
             }
             AgentEvent::Context(c) => {
                 // Só o último valor importa: fica na tarefa (e no banco), não no histórico.
                 let mut c = c.clone();
-                let model = self.inner.tasks.lock().unwrap().get(&id).and_then(|t| t.model.clone()).or_else(|| task.model.clone());
+                let model = self
+                    .inner
+                    .tasks
+                    .lock()
+                    .unwrap()
+                    .get(&id)
+                    .and_then(|t| t.model.clone())
+                    .or_else(|| task.model.clone());
                 crate::agents::context::resolve_window(&mut c, model.as_deref());
                 if let Some(t) = self.inner.tasks.lock().unwrap().get_mut(&id) {
                     t.context = Some(c.clone());
                 }
                 if let Some(db) = &self.inner.db {
-                    let _ = db.set_task_context(id as i64, &serde_json::to_string(&c).unwrap_or_default());
+                    let _ = db.set_task_context(
+                        id as i64,
+                        &serde_json::to_string(&c).unwrap_or_default(),
+                    );
                 }
-                let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: AgentEvent::Context(c) });
+                let _ = self.inner.tx.send(OrchestratorEvent::Agent {
+                    task: id,
+                    event: AgentEvent::Context(c),
+                });
                 return;
             }
             // O agente principal marcou itens da lista do usuário como feitos.
@@ -2484,18 +3112,35 @@ impl Orchestrator {
             AgentEvent::Compacted { post_tokens, .. } if *post_tokens > 0 => {
                 let c = {
                     let mut tasks = self.inner.tasks.lock().unwrap();
-                    tasks.get_mut(&id).and_then(|t| t.context.as_mut()).map(|c| {
-                        *c = crate::agents::context::ContextUsage { input_tokens: *post_tokens, model: c.model.clone(), window: c.window, ..Default::default() };
-                        c.clone()
-                    })
+                    tasks
+                        .get_mut(&id)
+                        .and_then(|t| t.context.as_mut())
+                        .map(|c| {
+                            *c = crate::agents::context::ContextUsage {
+                                input_tokens: *post_tokens,
+                                model: c.model.clone(),
+                                window: c.window,
+                                ..Default::default()
+                            };
+                            c.clone()
+                        })
                 };
                 if let (Some(c), Some(db)) = (c, &self.inner.db) {
-                    let _ = db.set_task_context(id as i64, &serde_json::to_string(&c).unwrap_or_default());
+                    let _ = db.set_task_context(
+                        id as i64,
+                        &serde_json::to_string(&c).unwrap_or_default(),
+                    );
                 }
             }
             AgentEvent::Usage(u) => {
                 if let Some(db) = &self.inner.db {
-                    let _ = db.insert_usage_turn(id as i64, &task.project.to_string_lossy(), &task.provider, u, turn);
+                    let _ = db.insert_usage_turn(
+                        id as i64,
+                        &task.project.to_string_lossy(),
+                        &task.provider,
+                        u,
+                        turn,
+                    );
                 }
             }
             _ => {}
@@ -2503,15 +3148,27 @@ impl Orchestrator {
         if let Some(db) = &self.inner.db {
             let _ = db.insert_event_sub(id as i64, ev.kind(), &json(&ev), ev.subagent_id());
         }
-        let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+        let _ = self.inner.tx.send(OrchestratorEvent::Agent {
+            task: id,
+            event: ev,
+        });
     }
 
     /// Mural: toda ferramenta de arquivo que passa por `record` vira anotação,
     /// sem pedir nada à CLI. É o que alimenta o aviso do próximo turno.
     fn anotar_mural(&self, id: TaskId, ev: &AgentEvent) {
         if let AgentEvent::ToolUse { name, input } = ev.inner() {
-            if let Some((claim, conflicts)) = crate::mural::global().note(id as i64, ev.subagent_id(), name, input, crate::mural::agora()) {
-                let _ = self.inner.tx.send(OrchestratorEvent::Mural { claim, conflicts });
+            if let Some((claim, conflicts)) = crate::mural::global().note(
+                id as i64,
+                ev.subagent_id(),
+                name,
+                input,
+                crate::mural::agora(),
+            ) {
+                let _ = self
+                    .inner
+                    .tx
+                    .send(OrchestratorEvent::Mural { claim, conflicts });
             }
         }
     }
@@ -2559,14 +3216,27 @@ impl Orchestrator {
     fn contar_segundo_plano(&self, id: TaskId, ev: &AgentEvent) -> bool {
         match ev.inner() {
             AgentEvent::BackgroundTasks { live } => {
-                self.inner.bg_live.lock().unwrap().entry(id).or_default().listed = *live;
+                self.inner
+                    .bg_live
+                    .lock()
+                    .unwrap()
+                    .entry(id)
+                    .or_default()
+                    .listed = *live;
                 return false;
             }
             // O fim de um subagente solto só chega pelo `task_notification`, que
             // pode cair num turno seguinte: é exatamente o trabalho que não se
             // pode matar no meio.
             AgentEvent::SubagentDetached { id: sub } => {
-                self.inner.bg_live.lock().unwrap().entry(id).or_default().detached.insert(sub.clone());
+                self.inner
+                    .bg_live
+                    .lock()
+                    .unwrap()
+                    .entry(id)
+                    .or_default()
+                    .detached
+                    .insert(sub.clone());
             }
             AgentEvent::SubagentEnd { id: sub, .. } => {
                 let mut m = self.inner.bg_live.lock().unwrap();
@@ -2584,16 +3254,28 @@ impl Orchestrator {
     /// subiu com o elenco de antes.
     ///
     /// Não é persistido de propósito — ver o comentário em `Task::elenco`.
-    pub fn set_elenco(&self, id: TaskId, papeis: Vec<crate::agents::elenco::Papel>) -> Result<(), OrchestratorError> {
+    pub fn set_elenco(
+        &self,
+        id: TaskId,
+        papeis: Vec<crate::agents::elenco::Papel>,
+    ) -> Result<(), OrchestratorError> {
         let mut tasks = self.inner.tasks.lock().unwrap();
-        let t = tasks.get_mut(&id).ok_or(OrchestratorError::UnknownTask(id))?;
+        let t = tasks
+            .get_mut(&id)
+            .ok_or(OrchestratorError::UnknownTask(id))?;
         t.elenco = papeis;
         Ok(())
     }
 
     /// O elenco da conversa, como está agora.
     pub fn elenco(&self, id: TaskId) -> Vec<crate::agents::elenco::Papel> {
-        self.inner.tasks.lock().unwrap().get(&id).map(|t| t.elenco.clone()).unwrap_or_default()
+        self.inner
+            .tasks
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|t| t.elenco.clone())
+            .unwrap_or_default()
     }
 
     /// Declara e encerra o `Brief` do papel conforme o subagente nasce e morre.
@@ -2615,8 +3297,14 @@ impl Orchestrator {
         let m = crate::mural::global();
         let agora = crate::mural::agora();
         match ev {
-            AgentEvent::SubagentStart { id: sub, subagent_type, .. } => {
-                let Some(papel) = crate::agents::elenco::papel_de(elenco, subagent_type) else { return };
+            AgentEvent::SubagentStart {
+                id: sub,
+                subagent_type,
+                ..
+            } => {
+                let Some(papel) = crate::agents::elenco::papel_de(elenco, subagent_type) else {
+                    return;
+                };
                 if papel.arquivos.is_empty() {
                     return;
                 }
@@ -2637,7 +3325,12 @@ impl Orchestrator {
                         .map(|c| format!("{} invade {} de {}", c.meu, c.dele, c.com.nome()))
                         .collect::<Vec<_>>()
                         .join("; ");
-                    m.postar(quem, vec![crate::mural::Alvo::Todos], &format!("terreno em disputa: {texto}"), agora);
+                    m.postar(
+                        quem,
+                        vec![crate::mural::Alvo::Todos],
+                        &format!("terreno em disputa: {texto}"),
+                        agora,
+                    );
                 }
             }
             // O brief vale até o trabalho sair, não até o turno acabar — mas
@@ -2651,7 +3344,15 @@ impl Orchestrator {
 
     /// Grava um evento do processo do turno: preenche o modelo do uso que veio
     /// sem ele (opencode: vale o da tarefa) e marca se algum modelo foi usado.
-    fn record_turn_event(&self, id: TaskId, task: &Task, turn: i64, mut ev: AgentEvent, model: Option<&str>, used: &std::sync::atomic::AtomicBool) {
+    fn record_turn_event(
+        &self,
+        id: TaskId,
+        task: &Task,
+        turn: i64,
+        mut ev: AgentEvent,
+        model: Option<&str>,
+        used: &std::sync::atomic::AtomicBool,
+    ) {
         if let AgentEvent::Usage(u) = &mut ev {
             if u.model.is_none() {
                 u.model = model.map(str::to_string);
@@ -2670,29 +3371,54 @@ impl Orchestrator {
     }
 
     fn background_live(&self, id: TaskId) -> usize {
-        self.inner.bg_live.lock().unwrap().get(&id).map_or(0, BackgroundWork::total)
+        self.inner
+            .bg_live
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map_or(0, BackgroundWork::total)
     }
 
     /// Quantas chamadas de ferramenta do turno principal estão sem resultado.
     fn tool_in_flight(&self, id: TaskId) -> usize {
-        self.inner.tool_voo.lock().unwrap().get(&id).copied().unwrap_or(0)
+        self.inner
+            .tool_voo
+            .lock()
+            .unwrap()
+            .get(&id)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Zera a contagem da conversa e, se havia trabalho de pé, avisa no chat.
     /// Chamado por todo caminho que mata a árvore da CLI.
     fn warn_background_killed(&self, id: TaskId) {
-        let live = self.inner.bg_live.lock().unwrap().remove(&id).map_or(0, |w| w.total());
+        let live = self
+            .inner
+            .bg_live
+            .lock()
+            .unwrap()
+            .remove(&id)
+            .map_or(0, |w| w.total());
         let voo = self.inner.tool_voo.lock().unwrap().remove(&id).unwrap_or(0);
         if live == 0 && voo == 0 {
             return;
         }
         let mut partes = Vec::new();
         if live > 0 {
-            let plural = if live == 1 { "tarefa encerrada" } else { "tarefas encerradas" };
+            let plural = if live == 1 {
+                "tarefa encerrada"
+            } else {
+                "tarefas encerradas"
+            };
             partes.push(format!("{live} {plural} em segundo plano"));
         }
         if voo > 0 {
-            let plural = if voo == 1 { "chamada de ferramenta cortada" } else { "chamadas de ferramenta cortadas" };
+            let plural = if voo == 1 {
+                "chamada de ferramenta cortada"
+            } else {
+                "chamadas de ferramenta cortadas"
+            };
             partes.push(format!("{voo} {plural} no meio"));
         }
         let ev = AgentEvent::Notice {
@@ -2710,7 +3436,10 @@ impl Orchestrator {
                 self.record(id, &t, turn, ev);
             }
             None => {
-                let _ = self.inner.tx.send(OrchestratorEvent::Agent { task: id, event: ev });
+                let _ = self.inner.tx.send(OrchestratorEvent::Agent {
+                    task: id,
+                    event: ev,
+                });
             }
         }
     }
@@ -2726,13 +3455,21 @@ impl Orchestrator {
         // processo, de o host sair do ar (regra 3 da 4.7). Matar a árvore leva
         // junto o que estava em segundo plano, e `host_caiu` registra isso como
         // desconhecido: nenhum desses trabalhos devolveu resultado.
-        self.inner.painel.host_caiu(id, "host descartado pelo Argus", crate::mural::agora());
+        self.inner
+            .painel
+            .host_caiu(id, "host descartado pelo Argus", crate::mural::agora());
         self.inner.painel.host_encerrado(id);
         self.inner.hosts.lock().unwrap().remove(&id);
         // Mata todo host já aberto nesta conversa, não só o que estava no mapa:
         // um pid que saiu do mapa por outro caminho ficava vivo até o Argus
         // fechar. `taskkill` num pid que já morreu é inofensivo.
-        let pids = self.inner.host_pids.lock().unwrap().remove(&id).unwrap_or_default();
+        let pids = self
+            .inner
+            .host_pids
+            .lock()
+            .unwrap()
+            .remove(&id)
+            .unwrap_or_default();
         if pids.is_empty() {
             return;
         }
@@ -2789,13 +3526,18 @@ impl Orchestrator {
         let (host, host_novo) = match existing {
             Some(h) => {
                 let pid = self.inner.acp_pids.lock().unwrap().get(&id).copied();
-                log.line("meta", &format!("host ACP reaproveitado do turno anterior (pid {pid:?})"));
+                log.line(
+                    "meta",
+                    &format!("host ACP reaproveitado do turno anterior (pid {pid:?})"),
+                );
                 (h, false)
             }
             None => {
                 let t = std::time::Instant::now();
                 log.line("cmd", &format!("{} {}", spec.program, spec.args.join(" ")));
-                let h = self.spawn_acp_host(&spec, id, workdir, session, log).await?;
+                let h = self
+                    .spawn_acp_host(&spec, id, workdir, session, log)
+                    .await?;
                 log.latency("host", t.elapsed().as_millis());
                 (h, true)
             }
@@ -2807,12 +3549,16 @@ impl Orchestrator {
         };
         let Some(mut rx) = rx else {
             self.discard_acp_host(id);
-            return Err(OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "host ACP sem leitor de saída")));
+            return Err(OrchestratorError::Io(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "host ACP sem leitor de saída",
+            )));
         };
         // Num host vivo a sessão já existe: mandar `session/load` de novo faria
         // o ACP repetir o histórico na transcrição. Só abrimos sessão na primeira
         // vez (ou ao retomar um host recém-criado de uma tarefa com sessionId).
-        let dirs = crate::attachments::dirs_for(&crate::attachments::root(), id, &[&task.prompt, prompt]);
+        let dirs =
+            crate::attachments::dirs_for(&crate::attachments::root(), id, &[&task.prompt, prompt]);
         let (mut open_id, had_session) = {
             let mut h = host.lock().await;
             let sid = h.session.clone();
@@ -2842,7 +3588,15 @@ impl Orchestrator {
                 }
             }
         };
-        log.line("meta", &format!("acp sessão {} ({}), prompt {}", open_id.as_deref().unwrap_or("-"), if had_session { "retomada" } else { "nova" }, turn));
+        log.line(
+            "meta",
+            &format!(
+                "acp sessão {} ({}), prompt {}",
+                open_id.as_deref().unwrap_or("-"),
+                if had_session { "retomada" } else { "nova" },
+                turn
+            ),
+        );
         let this = self.clone();
         let t = task.clone();
         let used = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2855,15 +3609,19 @@ impl Orchestrator {
             let sid = { host.lock().await.session.clone().unwrap_or_default() };
             if sid.is_empty() {
                 self.discard_acp_host(id);
-                return Err(OrchestratorError::Io(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "host ACP sem sessão")));
+                return Err(OrchestratorError::Io(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "host ACP sem sessão",
+                )));
             }
-            let (mid, pid) = match Self::acp_send_prompt(&host, &sid, prompt, opts.model.as_deref()).await {
-                Ok(v) => v,
-                Err(e) => {
-                    self.discard_acp_host(id);
-                    return Err(e);
-                }
-            };
+            let (mid, pid) =
+                match Self::acp_send_prompt(&host, &sid, prompt, opts.model.as_deref()).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.discard_acp_host(id);
+                        return Err(e);
+                    }
+                };
             model_id = mid;
             prompt_id = Some(pid);
         }
@@ -2894,12 +3652,23 @@ impl Orchestrator {
 
         loop {
             let wire = if cancelled {
-                let Some(deadline) = cancel_deadline else { break };
+                let Some(deadline) = cancel_deadline else {
+                    break;
+                };
                 let rest = deadline.saturating_duration_since(std::time::Instant::now());
-                if rest.is_zero() { log.line("meta", "cancel ACP sem resposta: host sera descartado"); break; }
+                if rest.is_zero() {
+                    log.line("meta", "cancel ACP sem resposta: host sera descartado");
+                    break;
+                }
                 match tokio::time::timeout(rest, rx.recv()).await {
                     Ok(m) => m,
-                    Err(_) => { log.line("meta", "cancel ACP sem resposta (timeout): host sera descartado"); break; }
+                    Err(_) => {
+                        log.line(
+                            "meta",
+                            "cancel ACP sem resposta (timeout): host sera descartado",
+                        );
+                        break;
+                    }
                 }
             } else {
                 tokio::select! {
@@ -2924,8 +3693,17 @@ impl Orchestrator {
                     }
                 }
             };
-            let Some(wire) = wire else { eof = true; break; };
-            let raw = match wire { Wire::Line(l) => l, Wire::Eof => { eof = true; break; } };
+            let Some(wire) = wire else {
+                eof = true;
+                break;
+            };
+            let raw = match wire {
+                Wire::Line(l) => l,
+                Wire::Eof => {
+                    eof = true;
+                    break;
+                }
+            };
             if !saw_event {
                 saw_event = true;
                 log.latency("first_event", timer.elapsed_ms());
@@ -2936,20 +3714,34 @@ impl Orchestrator {
             let raw_id = serde_json::from_str::<serde_json::Value>(&raw)
                 .ok()
                 .and_then(|v| v.get("id").cloned());
-            let Some(msg) = acp::parse_message(&raw) else { continue };
+            let Some(msg) = acp::parse_message(&raw) else {
+                continue;
+            };
             match msg {
                 acp::Message::Notification { method, params } if method == "session/update" => {
                     let update = params.get("update").unwrap_or(&params);
                     for ev in acp::update_events(update) {
-                        if let AgentEvent::TextDelta(t) = &ev { text.push_str(t); }
+                        if let AgentEvent::TextDelta(t) = &ev {
+                            text.push_str(t);
+                        }
                         this.record_turn_event(id, &t, turn, ev, model_out.as_deref(), &used);
                     }
                 }
-                acp::Message::Request { id: req, method, params } => {
-                    let req_value = raw_id.clone().unwrap_or_else(|| serde_json::Value::String(req.clone()));
+                acp::Message::Request {
+                    id: req,
+                    method,
+                    params,
+                } => {
+                    let req_value = raw_id
+                        .clone()
+                        .unwrap_or_else(|| serde_json::Value::String(req.clone()));
                     let asks = match method.as_str() {
-                        "session/request_permission" => acp::permission_ask(&req_value, &params).into_iter().collect::<Vec<_>>(),
-                        "elicitation/create" => acp::elicitation_ask(&req_value, &params).into_iter().collect::<Vec<_>>(),
+                        "session/request_permission" => acp::permission_ask(&req_value, &params)
+                            .into_iter()
+                            .collect::<Vec<_>>(),
+                        "elicitation/create" => acp::elicitation_ask(&req_value, &params)
+                            .into_iter()
+                            .collect::<Vec<_>>(),
                         _ => Vec::new(),
                     };
                     if asks.is_empty() {
@@ -2962,16 +3754,35 @@ impl Orchestrator {
                             let mut h = host.lock().await;
                             h.asks.insert(req.clone(), ask.clone());
                         }
-                        this.inner.acp_asks.lock().unwrap().entry(id).or_default().push(ask.clone());
+                        this.inner
+                            .acp_asks
+                            .lock()
+                            .unwrap()
+                            .entry(id)
+                            .or_default()
+                            .push(ask.clone());
                         // O turno parou de verdade: a CLI não anda até a
                         // resposta. É o único ponto do Argus em que isso
                         // acontece — o cartão do claude aparece depois do fim
                         // do turno, e ali não há nada esperando.
-                        this.inner.painel.permissao(id, None, true, crate::mural::agora());
-                        this.record_turn_event(id, &t, turn, acp::ask_event(&ask), model_out.as_deref(), &used);
+                        this.inner
+                            .painel
+                            .permissao(id, None, true, crate::mural::agora());
+                        this.record_turn_event(
+                            id,
+                            &t,
+                            turn,
+                            acp::ask_event(&ask),
+                            model_out.as_deref(),
+                            &used,
+                        );
                     }
                 }
-                acp::Message::Response { id: resp, result, error } => {
+                acp::Message::Response {
+                    id: resp,
+                    result,
+                    error,
+                } => {
                     if init_id.as_deref() == Some(resp.as_str()) {
                         if let Some(msg) = error {
                             log.line("err", &format!("initialize falhou: {msg}"));
@@ -2985,7 +3796,10 @@ impl Orchestrator {
                         }
                     } else if open_id.as_deref() == Some(resp.as_str()) {
                         open_waiting = false;
-                        let achou = result.get("sessionId").and_then(serde_json::Value::as_str).map(str::to_string);
+                        let achou = result
+                            .get("sessionId")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string);
                         // A sessão gravada pode não existir mais no opencode (cada
                         // `opencode acp` tem as suas, e o processo anterior morreu).
                         // Abrir uma nova mantém a conversa utilizável: o que já foi
@@ -2993,10 +3807,13 @@ impl Orchestrator {
                         // recomeça. Sem isso a conversa ficava inutilizável.
                         if achou.is_none() && had_session && !tentou_sessao_nova {
                             tentou_sessao_nova = true;
-                            log.line("meta", &format!(
-                                "sessão ACP não retomada ({}): abrindo uma nova",
-                                error.as_deref().unwrap_or("sem sessionId")
-                            ));
+                            log.line(
+                                "meta",
+                                &format!(
+                                    "sessão ACP não retomada ({}): abrindo uma nova",
+                                    error.as_deref().unwrap_or("sem sessionId")
+                                ),
+                            );
                             let novo = { host.lock().await.new_id() };
                             let line = acp::new_session_line(&novo, workdir, &dirs);
                             if let Err(e) = host.lock().await.write_line(&line).await {
@@ -3011,7 +3828,8 @@ impl Orchestrator {
                             // Sem sessionId não há prompt para enviar: sair do loop
                             // evita esperar uma resposta que nunca vai chegar. O
                             // erro é gravado uma vez, no fim do turno.
-                            open_error = Some(error.unwrap_or_else(|| "session/new sem sessionId".into()));
+                            open_error =
+                                Some(error.unwrap_or_else(|| "session/new sem sessionId".into()));
                             break;
                         };
                         log.line("session", &sid);
@@ -3020,14 +3838,24 @@ impl Orchestrator {
                             h.session = Some(sid.clone());
                             h.initialized = true;
                         }
-                        this.record_turn_event(id, &t, turn, AgentEvent::Session(sid.clone()), model_out.as_deref(), &used);
-                        let (mid, pline) = match Self::acp_send_prompt(&host, &sid, prompt, opts.model.as_deref()).await {
-                            Ok(v) => v,
-                            Err(e) => {
-                                this.discard_acp_host(id);
-                                return Err(e);
-                            }
-                        };
+                        this.record_turn_event(
+                            id,
+                            &t,
+                            turn,
+                            AgentEvent::Session(sid.clone()),
+                            model_out.as_deref(),
+                            &used,
+                        );
+                        let (mid, pline) =
+                            match Self::acp_send_prompt(&host, &sid, prompt, opts.model.as_deref())
+                                .await
+                            {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    this.discard_acp_host(id);
+                                    return Err(e);
+                                }
+                            };
                         model_id = mid;
                         prompt_id = Some(pline);
                         if cancelled {
@@ -3035,10 +3863,16 @@ impl Orchestrator {
                             let _ = host.lock().await.write_line(&line).await;
                         }
                     } else if model_id.as_deref() == Some(resp.as_str()) {
-                        if let Some(msg) = error { log.line("err", &format!("set_config_option: {msg}")); }
+                        if let Some(msg) = error {
+                            log.line("err", &format!("set_config_option: {msg}"));
+                        }
                     } else if prompt_id.as_deref() == Some(resp.as_str()) {
-                        stop_cancelled = result.get("stopReason").and_then(serde_json::Value::as_str) == Some("cancelled");
-                        if stop_cancelled { self.inner.acp_keep.lock().unwrap().insert(id); }
+                        stop_cancelled =
+                            result.get("stopReason").and_then(serde_json::Value::as_str)
+                                == Some("cancelled");
+                        if stop_cancelled {
+                            self.inner.acp_keep.lock().unwrap().insert(id);
+                        }
                         let events = acp::prompt_events(&result, &error, last_usage, was_cancelled);
                         let (input, output, _) = acp::prompt_usage(&result);
                         last_usage = Some((input, output));
@@ -3050,7 +3884,14 @@ impl Orchestrator {
                         }
                         self.inner.acp_asks.lock().unwrap().remove(&id);
                         if !text.trim().is_empty() {
-                            this.record_turn_event(id, &t, turn, AgentEvent::Text(text.trim().to_string()), model_out.as_deref(), &used);
+                            this.record_turn_event(
+                                id,
+                                &t,
+                                turn,
+                                AgentEvent::Text(text.trim().to_string()),
+                                model_out.as_deref(),
+                                &used,
+                            );
                         }
                         for ev in events {
                             this.record_turn_event(id, &t, turn, ev, model_out.as_deref(), &used);
@@ -3066,31 +3907,68 @@ impl Orchestrator {
         }
         if let Some(msg) = &open_error {
             log.line("err", msg);
-            this.record_turn_event(id, &t, turn, AgentEvent::Result { ok: false, summary: msg.clone(), cost: None }, model_out.as_deref(), &used);
+            this.record_turn_event(
+                id,
+                &t,
+                turn,
+                AgentEvent::Result {
+                    ok: false,
+                    summary: msg.clone(),
+                    cost: None,
+                },
+                model_out.as_deref(),
+                &used,
+            );
         }
         // Devolve o leitor: o próximo turno do mesmo host continua de onde parou.
         {
             let mut h = host.lock().await;
-            if h.rx.is_none() { h.rx = Some(rx); }
+            if h.rx.is_none() {
+                h.rx = Some(rx);
+            }
         }
         let confirmed_cancel = was_cancelled && stop_cancelled && !eof;
         if ended && !eof && (!was_cancelled || confirmed_cancel) {
-            if !confirmed_cancel { self.inner.acp_keep.lock().unwrap().remove(&id); }
-            log.line("meta", if confirmed_cancel { "cancel ACP confirmado: host preservado" } else { "turno ACP concluído" });
+            if !confirmed_cancel {
+                self.inner.acp_keep.lock().unwrap().remove(&id);
+            }
+            log.line(
+                "meta",
+                if confirmed_cancel {
+                    "cancel ACP confirmado: host preservado"
+                } else {
+                    "turno ACP concluído"
+                },
+            );
         } else {
-            if was_cancelled { log.line("meta", "cancel ACP sem confirmação: host descartado"); }
+            if was_cancelled {
+                log.line("meta", "cancel ACP sem confirmação: host descartado");
+            }
             self.discard_acp_host(id);
         }
         log.latency("result", timer.elapsed_ms());
-        let st = if let Some(msg) = open_error { TaskState::Failed(msg) }
-            else if was_cancelled { TaskState::Cancelled }
-            else if ended {
-                // `Result { ok: false }` do ACP também é falha, mesmo com o
-                // fim da sessão recebido e o host preservado.
-                let falhou = self.inner.fim_turno.lock().unwrap().get(&id).is_some_and(|f| f.ok == Some(false));
-                if falhou { TaskState::Failed("o agente informou falha no turno".into()) } else { TaskState::Completed }
+        let st = if let Some(msg) = open_error {
+            TaskState::Failed(msg)
+        } else if was_cancelled {
+            TaskState::Cancelled
+        } else if ended {
+            // `Result { ok: false }` do ACP também é falha, mesmo com o
+            // fim da sessão recebido e o host preservado.
+            let falhou = self
+                .inner
+                .fim_turno
+                .lock()
+                .unwrap()
+                .get(&id)
+                .is_some_and(|f| f.ok == Some(false));
+            if falhou {
+                TaskState::Failed("o agente informou falha no turno".into())
+            } else {
+                TaskState::Completed
             }
-            else { TaskState::Failed("host ACP encerrou antes do resultado".into()) };
+        } else {
+            TaskState::Failed("host ACP encerrou antes do resultado".into())
+        };
         Ok((st, used.load(Ordering::SeqCst)))
     }
 
@@ -3118,7 +3996,10 @@ impl Orchestrator {
             crate::procs::tracker().track(pid, crate::procs::Owner::Session(id));
         }
         crate::procs::tracker().track_dir(crate::procs::Owner::Session(id), workdir);
-        let stdin = child.stdin.take().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "ACP sem stdin"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "ACP sem stdin"))?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let (tx, rx) = mpsc::unbounded_channel();
@@ -3129,7 +4010,9 @@ impl Orchestrator {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 lp.lock().unwrap_or_else(|e| e.into_inner()).line("out", &l);
-                if tx.send(Wire::Line(l)).is_err() { break; }
+                if tx.send(Wire::Line(l)).is_err() {
+                    break;
+                }
             }
             let _ = tx.send(Wire::Eof);
         });
@@ -3138,11 +4021,17 @@ impl Orchestrator {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 le.lock().unwrap_or_else(|e| e.into_inner()).line("err", &l);
-                if crate::agentlog::is_cli_log(&l) { continue; }
-                if let Some(db) = &this.inner.db {
-                    let _ = db.insert_event(id as i64, "Stderr", &json(&AgentEvent::Raw(l.clone())));
+                if crate::agentlog::is_cli_log(&l) {
+                    continue;
                 }
-                let _ = this.inner.tx.send(OrchestratorEvent::Stderr { task: id, line: l });
+                if let Some(db) = &this.inner.db {
+                    let _ =
+                        db.insert_event(id as i64, "Stderr", &json(&AgentEvent::Raw(l.clone())));
+                }
+                let _ = this
+                    .inner
+                    .tx
+                    .send(OrchestratorEvent::Stderr { task: id, line: l });
             }
         });
         let mut host = AcpHost {
@@ -3168,7 +4057,11 @@ impl Orchestrator {
             self.inner.acp_pids.lock().unwrap().insert(id, pid);
         }
         let host = Arc::new(tokio::sync::Mutex::new(host));
-        self.inner.acp_hosts.lock().unwrap().insert(id, host.clone());
+        self.inner
+            .acp_hosts
+            .lock()
+            .unwrap()
+            .insert(id, host.clone());
         Ok(host)
     }
 
@@ -3200,10 +4093,19 @@ impl Orchestrator {
             .spawn()?;
         if let Some(pid) = child.id() {
             crate::procs::tracker().track(pid, crate::procs::Owner::Session(id));
-            self.inner.host_pids.lock().unwrap().entry(id).or_default().push(pid);
+            self.inner
+                .host_pids
+                .lock()
+                .unwrap()
+                .entry(id)
+                .or_default()
+                .push(pid);
         }
         crate::procs::tracker().track_dir(crate::procs::Owner::Session(id), workdir);
-        let stdin = child.stdin.take().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "host sem stdin"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "host sem stdin"))?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let (tx, rx) = mpsc::unbounded_channel();
@@ -3213,10 +4115,16 @@ impl Orchestrator {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(l)) = lines.next_line().await {
-                log_out.lock().unwrap_or_else(|e| e.into_inner()).line("out", &l);
+                log_out
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .line("out", &l);
                 // Resposta a um pedido de controle do Argus: vai para quem espera.
                 if let Some((rid, body)) = control_response_of(&l) {
-                    let waiter = waiters_out.lock().unwrap_or_else(|e| e.into_inner()).remove(&rid);
+                    let waiter = waiters_out
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&rid);
                     if let Some(w) = waiter {
                         let _ = w.send(body);
                         continue;
@@ -3233,14 +4141,21 @@ impl Orchestrator {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(l)) = lines.next_line().await {
-                log_err.lock().unwrap_or_else(|e| e.into_inner()).line("err", &l);
+                log_err
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .line("err", &l);
                 if crate::agentlog::is_cli_log(&l) {
                     continue;
                 }
                 if let Some(db) = &this.inner.db {
-                    let _ = db.insert_event(id as i64, "Stderr", &json(&AgentEvent::Raw(l.clone())));
+                    let _ =
+                        db.insert_event(id as i64, "Stderr", &json(&AgentEvent::Raw(l.clone())));
                 }
-                let _ = this.inner.tx.send(OrchestratorEvent::Stderr { task: id, line: l });
+                let _ = this
+                    .inner
+                    .tx
+                    .send(OrchestratorEvent::Stderr { task: id, line: l });
             }
         });
         Ok(AgentHost {
@@ -3260,9 +4175,18 @@ impl Orchestrator {
     /// Manda um pedido de controle ao host vivo e espera a resposta dele
     /// (`control_response` com o mesmo `request_id`). Err com a mensagem da
     /// CLI, ou "sem resposta" se ela não respondeu a tempo.
-    async fn host_control(stdin: Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>, waiters: ControlWaiters, req_id: String, line: String, wait: std::time::Duration) -> Result<serde_json::Value, String> {
+    async fn host_control(
+        stdin: Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
+        waiters: ControlWaiters,
+        req_id: String,
+        line: String,
+        wait: std::time::Duration,
+    ) -> Result<serde_json::Value, String> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        waiters.lock().unwrap_or_else(|e| e.into_inner()).insert(req_id.clone(), tx);
+        waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(req_id.clone(), tx);
         let sent = {
             let mut sin = stdin.lock().await;
             sin.write_all(format!("{line}\n").as_bytes()).await.is_ok() && sin.flush().await.is_ok()
@@ -3275,7 +4199,10 @@ impl Orchestrator {
                 _ => Err("a CLI não respondeu a tempo".to_string()),
             }
         };
-        waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(&req_id);
+        waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&req_id);
         out
     }
 
@@ -3291,11 +4218,15 @@ impl Orchestrator {
     ) {
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         let (back_tx, back_rx) = tokio::sync::oneshot::channel();
-        host.lock().unwrap_or_else(|e| e.into_inner()).idle = Some(IdleWatch { stop: stop_tx, back: back_rx });
+        host.lock().unwrap_or_else(|e| e.into_inner()).idle = Some(IdleWatch {
+            stop: stop_tx,
+            back: back_rx,
+        });
         let this = self.clone();
         let host = host.clone();
         tokio::spawn(async move {
-            this.idle_loop(id, host, rx, leftover, prov, stop_rx, back_tx).await;
+            this.idle_loop(id, host, rx, leftover, prov, stop_rx, back_tx)
+                .await;
         });
     }
 
@@ -3404,13 +4335,20 @@ impl Orchestrator {
                 HostLine::Eof => {
                     match bg.take() {
                         Some(b) => {
-                            let st = TaskState::Failed("host da CLI encerrou antes do resultado".into());
+                            let st =
+                                TaskState::Failed("host da CLI encerrou antes do resultado".into());
                             self.end_bg_turn(id, b, TurnEnd::Exited { ok: false }, st);
                         }
                         // A CLI saiu com a conversa parada. Se foi o Argus que
                         // descartou, o host já saiu do mapa e não há o que fazer.
                         None => {
-                            let ainda = self.inner.hosts.lock().unwrap().get(&id).is_some_and(|h| Arc::ptr_eq(h, &host));
+                            let ainda = self
+                                .inner
+                                .hosts
+                                .lock()
+                                .unwrap()
+                                .get(&id)
+                                .is_some_and(|h| Arc::ptr_eq(h, &host));
                             if ainda {
                                 self.discard_host(id);
                             }
@@ -3428,13 +4366,23 @@ impl Orchestrator {
                 if ends {
                     // `result` sem turno aberto aqui: o uso já foi contado (ou é
                     // de um turno que não vimos começar). Não vira evento.
-                    host.lock().unwrap_or_else(|e| e.into_inner()).log.lock().unwrap_or_else(|e| e.into_inner()).line("out_stale_idle", &raw);
+                    host.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .log
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .line("out_stale_idle", &raw);
                     continue;
                 }
                 if !prov.host_turn_started(&raw) {
                     // Linha entre turnos (ex.: aviso de fim de subagente). Vai
                     // para o log do último turno, senão o diagnóstico não a vê.
-                    host.lock().unwrap_or_else(|e| e.into_inner()).log.lock().unwrap_or_else(|e| e.into_inner()).line("out_idle", &raw);
+                    host.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .log
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .line("out_idle", &raw);
                     for ev in prov.parse_line(&raw) {
                         self.record(id, &task, task.turns as i64, ev);
                     }
@@ -3446,14 +4394,34 @@ impl Orchestrator {
             let evs = prov.parse_line(&raw);
             b.tracker.observe(&raw, &evs);
             for ev in b.tracker.transform(evs) {
-                if let AgentEvent::PermissionRequest { request, input, tool, .. } = &ev {
-                    host.lock().unwrap_or_else(|e| e.into_inner()).permission_asks.insert(request.clone(), PendingPermission { input: input.clone(), tool: tool.clone() });
-                    self.inner.painel.permissao(id, None, true, crate::mural::agora());
+                if let AgentEvent::PermissionRequest {
+                    request,
+                    input,
+                    tool,
+                    ..
+                } = &ev
+                {
+                    host.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .permission_asks
+                        .insert(
+                            request.clone(),
+                            PendingPermission {
+                                input: input.clone(),
+                                tool: tool.clone(),
+                            },
+                        );
+                    self.inner
+                        .painel
+                        .permissao(id, None, true, crate::mural::agora());
                 }
                 let repeating = b.guard.observe(&ev);
                 self.record_turn_event(id, &task, b.turn, ev, b.model.as_deref(), &b.used);
                 if let Some(msg) = repeating {
-                    let aviso = AgentEvent::Notice { level: "warn".into(), text: msg };
+                    let aviso = AgentEvent::Notice {
+                        level: "warn".into(),
+                        text: msg,
+                    };
                     self.record_turn_event(id, &task, b.turn, aviso, b.model.as_deref(), &b.used);
                 }
             }
@@ -3462,7 +4430,9 @@ impl Orchestrator {
                 let st = if b.cancel_deadline.is_some() {
                     // A CLI fechou o turno depois do interrupt: o processo
                     // continua bom para a conversa, como no turno comum.
-                    host.lock().unwrap_or_else(|e| e.into_inner()).keep_on_cancel = true;
+                    host.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .keep_on_cancel = true;
                     TaskState::Cancelled
                 } else {
                     TaskState::Completed
@@ -3474,7 +4444,13 @@ impl Orchestrator {
 
     /// Abre o turno que a CLI começou sozinha: log próprio, cancelamento e o
     /// estado "trabalhando" na tela, como num turno pedido pelo usuário.
-    fn begin_bg_turn(&self, id: TaskId, task: &Task, host: &Arc<Mutex<AgentHost>>, prov: &Arc<dyn AgentProvider>) -> BgTurn {
+    fn begin_bg_turn(
+        &self,
+        id: TaskId,
+        task: &Task,
+        host: &Arc<Mutex<AgentHost>>,
+        prov: &Arc<dyn AgentProvider>,
+    ) -> BgTurn {
         let turn = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
@@ -3490,7 +4466,9 @@ impl Orchestrator {
                 task.workdir.as_ref().unwrap_or(&task.project).display()
             ),
         );
-        host.lock().unwrap_or_else(|e| e.into_inner()).set_log(log.clone());
+        host.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_log(log.clone());
         let opts = self.turn_options(task);
         let model = self.turn_model(task, prov, &opts, task.session_id.as_deref());
         let cancel = self.new_cancel(id);
@@ -3519,7 +4497,10 @@ impl Orchestrator {
                 x.turns += 1;
             }
         }
-        b.log.line("meta", &format!("turno de segundo plano terminou: {}", st.to_db()));
+        b.log.line(
+            "meta",
+            &format!("turno de segundo plano terminou: {}", st.to_db()),
+        );
         self.finish(id, &b.cancel, st);
     }
 
@@ -3554,7 +4535,9 @@ impl Orchestrator {
             let hosts = self.inner.hosts.lock().unwrap();
             hosts.get(&id).and_then(|h| {
                 let guard = h.lock().unwrap_or_else(|e| e.into_inner());
-                (!guard.key.matches(&key)).then(|| guard.child.id()).flatten()
+                (!guard.key.matches(&key))
+                    .then(|| guard.child.id())
+                    .flatten()
             })
         };
         if let Some(pid) = stale_pid {
@@ -3568,7 +4551,10 @@ impl Orchestrator {
             let mut hosts = self.inner.hosts.lock().unwrap();
             if let Some(h) = hosts.get(&id) {
                 let pid = h.lock().unwrap_or_else(|e| e.into_inner()).child.id();
-                log.line("meta", &format!("host reaproveitado do turno anterior (pid {pid:?})"));
+                log.line(
+                    "meta",
+                    &format!("host reaproveitado do turno anterior (pid {pid:?})"),
+                );
                 h.clone()
             } else {
                 let t = std::time::Instant::now();
@@ -3585,7 +4571,10 @@ impl Orchestrator {
             (taken, h.idle.take())
         };
         // Reaproveitar host não pode herdar pedidos de permissão do turno anterior.
-        host.lock().unwrap_or_else(|e| e.into_inner()).permission_asks.clear();
+        host.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .permission_asks
+            .clear();
         // Entre turnos o leitor fica com o vigia ocioso: pede de volta, junto
         // com o que ele guardou enquanto este turno se preparava.
         let mut pending: std::collections::VecDeque<HostLine> = std::collections::VecDeque::new();
@@ -3630,7 +4619,7 @@ impl Orchestrator {
             let h = host.lock().unwrap_or_else(|e| e.into_inner());
             h.set_log(log.clone());
         }
-        let message_id = host_message_id(id, turn);
+        let mut message_id = host_message_id(id, turn);
         let line = prov.host_message(prompt, &message_id);
         {
             let mut sin = stdin.lock().await;
@@ -3667,6 +4656,16 @@ impl Orchestrator {
         let mut correlated = false;
         let mut acknowledged = false;
         let mut saw_lifecycle = ack_capable;
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum AutoCompactPhase {
+            UserTurn,
+            Compact,
+            Continue,
+        }
+        let mut auto_compact_phase = AutoCompactPhase::UserTurn;
+        let mut auto_compact_due = false;
+        let mut compact_interrupt_sent = false;
+        let auto_compact_limit = self.autocompact_limit();
 
         loop {
             let msg = if let Some(m) = pending.pop_front() {
@@ -3675,7 +4674,9 @@ impl Orchestrator {
                 // Depois do interrupt, continua lendo só até a CLI confirmar que
                 // parou o comando (ou dar timeout). O host continua vivo se houver
                 // confirmação: encerrar o processo aqui mataria os subagentes.
-                let Some(deadline) = cancel_deadline else { break };
+                let Some(deadline) = cancel_deadline else {
+                    break;
+                };
                 let rest = deadline.saturating_duration_since(std::time::Instant::now());
                 if rest.is_zero() {
                     log_out.line("meta", "cancel sem ack da CLI: host sera descartado");
@@ -3684,7 +4685,10 @@ impl Orchestrator {
                 match tokio::time::timeout(rest, rx.recv()).await {
                     Ok(m) => m,
                     Err(_) => {
-                        log_out.line("meta", "cancel sem ack da CLI (timeout): host sera descartado");
+                        log_out.line(
+                            "meta",
+                            "cancel sem ack da CLI (timeout): host sera descartado",
+                        );
                         break;
                     }
                 }
@@ -3718,10 +4722,16 @@ impl Orchestrator {
                     }
                 }
             };
-            let Some(msg) = msg else { eof = true; break; };
+            let Some(msg) = msg else {
+                eof = true;
+                break;
+            };
             let raw = match msg {
                 HostLine::Line(l) => l,
-                HostLine::Eof => { eof = true; break; }
+                HostLine::Eof => {
+                    eof = true;
+                    break;
+                }
             };
             if !saw_event {
                 saw_event = true;
@@ -3783,20 +4793,148 @@ impl Orchestrator {
                 tr.observe(&raw, &evs);
                 tr.transform(evs)
             };
+            let mut result_ok = None;
             for ev in evs {
-                if let AgentEvent::PermissionRequest { request, input, tool, .. } = &ev {
-                    host.lock().unwrap_or_else(|e| e.into_inner()).permission_asks.insert(request.clone(), PendingPermission { input: input.clone(), tool: tool.clone() });
-                    this.inner.painel.permissao(id, None, true, crate::mural::agora());
+                if let AgentEvent::PermissionRequest {
+                    request,
+                    input,
+                    tool,
+                    ..
+                } = &ev
+                {
+                    host.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .permission_asks
+                        .insert(
+                            request.clone(),
+                            PendingPermission {
+                                input: input.clone(),
+                                tool: tool.clone(),
+                            },
+                        );
+                    this.inner
+                        .painel
+                        .permissao(id, None, true, crate::mural::agora());
+                }
+                if let AgentEvent::Context(ctx) = ev.inner() {
+                    if auto_compact_phase == AutoCompactPhase::UserTurn
+                        && auto_compact_limit > 0
+                        && ctx.total() >= auto_compact_limit
+                    {
+                        auto_compact_due = true;
+                    }
+                }
+                let principal_tool_result = auto_compact_phase == AutoCompactPhase::UserTurn
+                    && ev.subagent_id().is_none()
+                    && matches!(ev.inner(), AgentEvent::ToolResult { .. });
+                if let AgentEvent::Result { ok, .. } = ev.inner() {
+                    result_ok = Some(*ok);
                 }
                 let repeating = guard.observe(&ev);
                 this.record_turn_event(id, &t, turn, ev, model_out.as_deref(), &used);
                 if let Some(msg) = repeating {
-                    this.record_turn_event(id, &t, turn, AgentEvent::Notice { level: "warn".into(), text: msg }, model_out.as_deref(), &used);
+                    this.record_turn_event(
+                        id,
+                        &t,
+                        turn,
+                        AgentEvent::Notice {
+                            level: "warn".into(),
+                            text: msg,
+                        },
+                        model_out.as_deref(),
+                        &used,
+                    );
+                }
+                if principal_tool_result
+                    && auto_compact_due
+                    && !compact_interrupt_sent
+                    && this.tool_in_flight(id) == 0
+                {
+                    let request = format!("argus-autocompact-{}", crate::mural::agora());
+                    let interrupt = prov_out.host_interrupt_message(&request);
+                    if let Some(line) = interrupt {
+                        let mut sin = stdin.lock().await;
+                        if sin.write_all(format!("{line}\n").as_bytes()).await.is_ok()
+                            && sin.flush().await.is_ok()
+                        {
+                            compact_interrupt_sent = true;
+                            log_out.line(
+                                "meta",
+                                "contexto acima do limite: interrupt enviado após a ferramenta",
+                            );
+                        } else {
+                            log_out.line(
+                                "meta",
+                                "falha ao enviar interrupt para compactação automática",
+                            );
+                        }
+                    } else {
+                        log_out.line(
+                            "meta",
+                            "provedor não aceita interrupt para compactação automática",
+                        );
+                    }
                 }
             }
             if ends_turn {
-                ended = true;
-                break;
+                match auto_compact_phase {
+                    AutoCompactPhase::UserTurn if compact_interrupt_sent && correlated => {
+                        this.record_turn_event(
+                            id,
+                            &t,
+                            turn,
+                            AgentEvent::Compacting {
+                                reason: "size".into(),
+                            },
+                            model_out.as_deref(),
+                            &used,
+                        );
+                        auto_compact_phase = AutoCompactPhase::Compact;
+                        auto_compact_due = false;
+                        message_id = host_message_id(id, turn);
+                        correlated = false;
+                        acknowledged = false;
+                        let line = prov_out.host_message("/compact", &message_id);
+                        let mut sin = stdin.lock().await;
+                        if sin.write_all(format!("{line}\n").as_bytes()).await.is_err()
+                            || sin.flush().await.is_err()
+                        {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::BrokenPipe,
+                                "não foi possível iniciar a compactação automática",
+                            )
+                            .into());
+                        }
+                        log_out.line("meta", "compactação automática no meio do turno");
+                        continue;
+                    }
+                    AutoCompactPhase::Compact if correlated && result_ok == Some(true) => {
+                        auto_compact_phase = AutoCompactPhase::Continue;
+                        message_id = host_message_id(id, turn);
+                        correlated = false;
+                        acknowledged = false;
+                        let line = prov_out.host_message(
+                            "Continue de onde parou, concluindo o pedido original. Não repita o que já foi feito.",
+                            &message_id,
+                        );
+                        let mut sin = stdin.lock().await;
+                        if sin.write_all(format!("{line}\n").as_bytes()).await.is_err()
+                            || sin.flush().await.is_err()
+                        {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::BrokenPipe,
+                                "não foi possível retomar após a compactação",
+                            )
+                            .into());
+                        }
+                        log_out.line("meta", "turno retomado após compactação automática");
+                        continue;
+                    }
+                    _ => {
+                        ended = true;
+                        break;
+                    }
+                }
             }
             if cancelled && cancel_acknowledged {
                 break;
@@ -3813,10 +4951,14 @@ impl Orchestrator {
                     log_out.line("out_extra", &l);
                     leftover.push(HostLine::Line(l));
                 }
-                HostLine::Eof => { eof = true; break; }
+                HostLine::Eof => {
+                    eof = true;
+                    break;
+                }
             }
         }
-        let cancel_confirmed = cancelled && host_survives_cancel(cancel_acknowledged, ended, correlated, eof);
+        let cancel_confirmed =
+            cancelled && host_survives_cancel(cancel_acknowledged, ended, correlated, eof);
         if cancelled && !cancel_confirmed {
             log.line("meta", "cancel sem confirmacao: host descartado");
         }
@@ -3844,7 +4986,10 @@ impl Orchestrator {
         } else {
             TurnEnd::Exited { ok: false }
         };
-        let tail = tracker.lock().unwrap_or_else(|e| e.into_inner()).finish(end);
+        let tail = tracker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish(end);
         for ev in tail {
             self.record_turn_event(id, task, turn, ev, turn_model.as_deref(), &used_model);
         }
@@ -3854,8 +4999,18 @@ impl Orchestrator {
             // O `result` ter chegado não basta: a CLI pode informar falha nele
             // (modelo inexistente, por exemplo) e manter o host vivo. A mesma
             // regra do turno por processo vale aqui.
-            let falhou = self.inner.fim_turno.lock().unwrap().get(&id).is_some_and(|f| f.ok == Some(false));
-            if falhou { TaskState::Failed("o agente informou falha no turno".into()) } else { TaskState::Completed }
+            let falhou = self
+                .inner
+                .fim_turno
+                .lock()
+                .unwrap()
+                .get(&id)
+                .is_some_and(|f| f.ok == Some(false));
+            if falhou {
+                TaskState::Failed("o agente informou falha no turno".into())
+            } else {
+                TaskState::Completed
+            }
         } else {
             TaskState::Failed("host da CLI encerrou antes do resultado".into())
         };
@@ -3897,25 +5052,54 @@ impl Orchestrator {
                 opts.access,
             );
             log.latency("prepare", timer.elapsed_ms());
-            log.line("meta", &format!("provider={} task={} turn={} cwd={}", task.provider, id, turn, workdir.display()));
+            log.line(
+                "meta",
+                &format!(
+                    "provider={} task={} turn={} cwd={}",
+                    task.provider,
+                    id,
+                    turn,
+                    workdir.display()
+                ),
+            );
             // A linha `cmd` sai dentro do `acp_turn`, só quando há spawn de
             // verdade: aqui ela registrava processo que o turno não abriu
             // sempre que o host do turno anterior foi reaproveitado.
-            return self.acp_turn(task, spec, prompt, session, workdir, opts, cancel, &timer, &log, turn).await;
+            return self
+                .acp_turn(
+                    task, spec, prompt, session, workdir, opts, cancel, &timer, &log, turn,
+                )
+                .await;
         }
         // Ponto de retorno: a pasta como estava antes deste pedido.
         let t_snapshot = std::time::Instant::now();
         let n = self.user_count(id);
         let wd = workdir.to_path_buf();
-        let retrato = tokio::task::spawn_blocking(move || crate::checkpoints::snapshot(&wd, id, n)).await.ok().flatten();
+        let retrato = tokio::task::spawn_blocking(move || crate::checkpoints::snapshot(&wd, id, n))
+            .await
+            .ok()
+            .flatten();
         log.latency("snapshot", t_snapshot.elapsed().as_millis());
         if let Some(r) = retrato.filter(|r| r.pulados.arquivos > 0) {
             let p = &r.pulados;
             log.line(
                 "meta",
-                &format!("retrato parcial: {} arquivos novos fora ({} bytes) em {}", p.arquivos, p.bytes, p.prefixos.iter().cloned().collect::<Vec<_>>().join(", ")),
+                &format!(
+                    "retrato parcial: {} arquivos novos fora ({} bytes) em {}",
+                    p.arquivos,
+                    p.bytes,
+                    p.prefixos.iter().cloned().collect::<Vec<_>>().join(", ")
+                ),
             );
-            self.record(id, task, turn, AgentEvent::Notice { level: "warn".into(), text: aviso_retrato_parcial(p) });
+            self.record(
+                id,
+                task,
+                turn,
+                AgentEvent::Notice {
+                    level: "warn".into(),
+                    text: aviso_retrato_parcial(p),
+                },
+            );
         }
         prov.begin_turn(session);
         // Recado do mural antes do pedido: é por aqui que um agente fica sabendo
@@ -3952,13 +5136,19 @@ impl Orchestrator {
         // de git do projeto neste modo e a lista "Comandos permitidos" do projeto.
         let levels = self.git_levels(&task.project, task.mode);
         let mode = self.permission_mode(&task.project);
-        let mut spec = crate::permissions::apply_for(spec, &task.project, levels, mode, opts.access);
+        let mut spec =
+            crate::permissions::apply_for(spec, &task.project, levels, mode, opts.access);
         // O opencode roda no serviço compartilhado: as regras vão na sessão, não
         // numa config que o serviço já iniciado não leria. A sessão nova é criada
         // aqui para que o `--session` vá no comando; a CLI oficial cuida do token.
         // Sem regras o turno não começa: rodar seria fail open.
         if !using_host && super::opencode_session::applies(&spec) {
-            let rules = crate::permissions::opencode_session_rules(&task.project, levels, mode, opts.access);
+            let rules = crate::permissions::opencode_session_rules(
+                &task.project,
+                levels,
+                mode,
+                opts.access,
+            );
             let t_session = std::time::Instant::now();
             match super::opencode_session::ensure_session(session, workdir, &rules) {
                 Ok(sid) => {
@@ -3976,15 +5166,22 @@ impl Orchestrator {
             }
         }
         // Os anexos do chat ficam fora da pasta de trabalho: libera a leitura deles.
-        let mut dirs = crate::attachments::dirs_for(&crate::attachments::root(), id, &[&task.prompt, prompt]);
+        let mut dirs =
+            crate::attachments::dirs_for(&crate::attachments::root(), id, &[&task.prompt, prompt]);
         // Preferências, memória e notas de projeto: o aviso de sistema aponta
         // `<raiz>/_Argus` e `<raiz>/<Projeto>.md`. A raiz inteira fica legível
         // (decisão do usuário), para a nota do projeto e as outras do vault.
         // Codex e gemini liberam com escrita: para eles, só a pasta `_Argus`.
         if crate::memory::for_project(&task.project).is_some() {
             if let Some(root) = crate::memory::root() {
-                let claude = Path::new(&spec.program).file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("claude"));
-                dirs.push(if claude { root } else { crate::memory::dir(&root) });
+                let claude = Path::new(&spec.program)
+                    .file_stem()
+                    .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("claude"));
+                dirs.push(if claude {
+                    root
+                } else {
+                    crate::memory::dir(&root)
+                });
             }
         }
         // Chat geral: a raiz do disco fica legível (o turno é sempre Planejar).
@@ -3999,13 +5196,24 @@ impl Orchestrator {
         let spec = crate::devices::apply_agent_mcp(spec, workdir);
         log.latency("mcp", t_mcp.elapsed().as_millis());
         log.latency("prepare", timer.elapsed_ms());
-        log.line("meta", &format!("provider={} task={} turn={} cwd={}", task.provider, id, turn, workdir.display()));
+        log.line(
+            "meta",
+            &format!(
+                "provider={} task={} turn={} cwd={}",
+                task.provider,
+                id,
+                turn,
+                workdir.display()
+            ),
+        );
         // No caminho do host a linha `cmd` sai em `host_turn`, e só quando um
         // processo é mesmo criado: registrar aqui sugeria um spawn que não houve
         // quando o host do turno anterior foi reaproveitado.
         if using_host {
             return self
-                .host_turn(task, prov, spec, prompt, session, workdir, opts, cancel, &timer, &log, turn)
+                .host_turn(
+                    task, prov, spec, prompt, session, workdir, opts, cancel, &timer, &log, turn,
+                )
                 .await;
         }
         log.line("cmd", &format!("{} {}", spec.program, spec.args.join(" ")));
@@ -4016,7 +5224,11 @@ impl Orchestrator {
         let mut child = cmd
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .stdin(if spec.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdin(if spec.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .kill_on_drop(true)
             .spawn()?;
         log.latency("spawn", t_spawn.elapsed().as_millis());
@@ -4094,7 +5306,17 @@ impl Orchestrator {
                     let repeating = guard.observe(&ev);
                     this.record_turn_event(id, &t, turn, ev, model_out.as_deref(), &used);
                     if let Some(msg) = repeating {
-                        this.record_turn_event(id, &t, turn, AgentEvent::Notice { level: "warn".into(), text: msg }, model_out.as_deref(), &used);
+                        this.record_turn_event(
+                            id,
+                            &t,
+                            turn,
+                            AgentEvent::Notice {
+                                level: "warn".into(),
+                                text: msg,
+                            },
+                            model_out.as_deref(),
+                            &used,
+                        );
                     }
                 }
             }
@@ -4110,16 +5332,23 @@ impl Orchestrator {
                     continue;
                 }
                 if let Some(db) = &this.inner.db {
-                    let _ = db.insert_event(id as i64, "Stderr", &json(&AgentEvent::Raw(l.clone())));
+                    let _ =
+                        db.insert_event(id as i64, "Stderr", &json(&AgentEvent::Raw(l.clone())));
                 }
-                let _ = this.inner.tx.send(OrchestratorEvent::Stderr { task: id, line: l });
+                let _ = this
+                    .inner
+                    .tx
+                    .send(OrchestratorEvent::Stderr { task: id, line: l });
             }
         });
 
         /// Espera o leitor terminar de drenar a saída, com prazo: um processo
         /// que herdou o cano e não é mais deste turno não segura a conversa.
         async fn drenar(mut t: tokio::task::JoinHandle<()>) {
-            if tokio::time::timeout(std::time::Duration::from_secs(1), &mut t).await.is_err() {
+            if tokio::time::timeout(std::time::Duration::from_secs(1), &mut t)
+                .await
+                .is_err()
+            {
                 t.abort();
             }
         }
@@ -4163,15 +5392,28 @@ impl Orchestrator {
             }
         };
         log.latency("result", timer.elapsed_ms());
-        let tail = tracker.lock().unwrap_or_else(|e| e.into_inner()).finish(end);
+        let tail = tracker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish(end);
         for ev in tail {
             self.record_turn_event(id, task, turn, ev, turn_model.as_deref(), &used_model);
         }
         let st = result.unwrap_or_else(|| {
             // Saída 0 não basta: o próprio agente pode mandar `Result { ok: false }`
             // (modelo inexistente, por exemplo) e pedir falha com código 0.
-            let falhou = self.inner.fim_turno.lock().unwrap().get(&id).is_some_and(|f| f.ok == Some(false));
-            if falhou { TaskState::Failed("o agente informou falha no turno".into()) } else { TaskState::Completed }
+            let falhou = self
+                .inner
+                .fim_turno
+                .lock()
+                .unwrap()
+                .get(&id)
+                .is_some_and(|f| f.ok == Some(false));
+            if falhou {
+                TaskState::Failed("o agente informou falha no turno".into())
+            } else {
+                TaskState::Completed
+            }
         });
         Ok((st, used_model.load(Ordering::SeqCst)))
     }
@@ -4192,14 +5434,21 @@ impl Orchestrator {
     /// Pasta onde a tarefa altera arquivos: o worktree (isolado) ou o projeto (direto).
     fn change_dir(&self, id: TaskId) -> Result<(Task, PathBuf), OrchestratorError> {
         let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
-        let dir = if t.mode == WorkMode::Direct { t.project.clone() } else { self.worktree_of(id)? };
+        let dir = if t.mode == WorkMode::Direct {
+            t.project.clone()
+        } else {
+            self.worktree_of(id)?
+        };
         Ok((t, dir))
     }
 
     /// Quantos pedidos do usuário a conversa tem (o do turno que começa incluso).
     fn user_count(&self, id: TaskId) -> u32 {
         match &self.inner.db {
-            Some(db) => db.list_events(id as i64).map(|v| v.iter().filter(|e| e.kind == "User").count() as u32).unwrap_or(0),
+            Some(db) => db
+                .list_events(id as i64)
+                .map(|v| v.iter().filter(|e| e.kind == "User").count() as u32)
+                .unwrap_or(0),
             None => self.task(id).map(|t| t.turns).unwrap_or(0),
         }
     }
@@ -4207,7 +5456,12 @@ impl Orchestrator {
     /// Pedidos da tarefa com ponto de retorno (1 = o primeiro pedido).
     pub fn checkpoints(&self, id: TaskId) -> Vec<u32> {
         match self.change_dir(id) {
-            Ok((t, dir)) if !matches!(t.state, TaskState::Applied | TaskState::Discarded) && dir.exists() => crate::checkpoints::list(&dir, id),
+            Ok((t, dir))
+                if !matches!(t.state, TaskState::Applied | TaskState::Discarded)
+                    && dir.exists() =>
+            {
+                crate::checkpoints::list(&dir, id)
+            }
             _ => Vec::new(),
         }
     }
@@ -4239,7 +5493,12 @@ impl Orchestrator {
     }
 
     /// Rejeita um trecho do diff de um arquivo (`hunk` = a linha `@@ -a,b +c,d @@`).
-    pub async fn revert_hunk(&self, id: TaskId, path: &str, hunk: &str) -> Result<(), OrchestratorError> {
+    pub async fn revert_hunk(
+        &self,
+        id: TaskId,
+        path: &str,
+        hunk: &str,
+    ) -> Result<(), OrchestratorError> {
         let (t, dir) = self.change_dir(id)?;
         if t.state.is_active() {
             return Err(OrchestratorError::Busy);
@@ -4259,7 +5518,12 @@ impl Orchestrator {
         if wt.exists() {
             git(&wt, &["add", "-A"]).await?;
         }
-        if wt.exists() && !git(&wt, &["status", "--porcelain"]).await?.trim().is_empty() {
+        if wt.exists()
+            && !git(&wt, &["status", "--porcelain"])
+                .await?
+                .trim()
+                .is_empty()
+        {
             let msg = format!("argus: tarefa {id}");
             git(&wt, &["commit", "-m", &msg]).await?;
         }
@@ -4314,7 +5578,11 @@ impl Orchestrator {
         if t.mode == WorkMode::Isolated && !closed {
             if let Some(wt) = t.workdir.as_deref() {
                 if wt.exists() {
-                    remove_worktree(&t.project, wt, &branch_name(id), id).await?;
+                    if t.project.is_dir() {
+                        remove_worktree(&t.project, wt, &branch_name(id), id).await?;
+                    } else {
+                        tracing::warn!(task = id, path = %wt.display(), "projeto removido; worktree isolado preservado fora da pasta do projeto");
+                    }
                 } else if t.project.is_dir() {
                     // Pasta já removida: só sobra (talvez) a branch.
                     let _ = git(&t.project, &["worktree", "prune"]).await;
@@ -4339,7 +5607,10 @@ impl Orchestrator {
         let ids: Vec<TaskId> = self
             .tasks()
             .into_iter()
-            .filter(|t| matches!(t.state, TaskState::Applied | TaskState::Discarded) && mode_key(Some(&t.project)) == key)
+            .filter(|t| {
+                matches!(t.state, TaskState::Applied | TaskState::Discarded)
+                    && mode_key(Some(&t.project)) == key
+            })
             .map(|t| t.id)
             .collect();
         for id in &ids {
@@ -4362,31 +5633,58 @@ impl Orchestrator {
             let mut tasks = self.inner.tasks.lock().unwrap();
             let ctx = tasks.get_mut(&id).map(|t| {
                 t.state = st.clone();
-                (t.project.to_string_lossy().into_owned(), t.provider.clone(), t.session_id.clone())
+                (
+                    t.project.to_string_lossy().into_owned(),
+                    t.provider.clone(),
+                    t.session_id.clone(),
+                )
             });
-            let pastas = tasks.get(&id).map(|t| (t.project.clone(), t.workdir.clone().unwrap_or_else(|| t.project.clone())));
-            let vizinhas = if st == TaskState::Running { diretas_na_mesma_pasta(&tasks, id) } else { Vec::new() };
+            let pastas = tasks.get(&id).map(|t| {
+                (
+                    t.project.clone(),
+                    t.workdir.clone().unwrap_or_else(|| t.project.clone()),
+                )
+            });
+            let vizinhas = if st == TaskState::Running {
+                diretas_na_mesma_pasta(&tasks, id)
+            } else {
+                Vec::new()
+            };
             (ctx, vizinhas, pastas)
         };
         // Duas conversas no modo Direto da mesma pasta editam os mesmos
         // arquivos sem saber uma da outra (tarefas 165 e 166 da auditoria de
         // 09/12/2026). Não impede: avisa no chat e deixa na trilha.
         if !vizinhas.is_empty() {
-            let lista = vizinhas.iter().map(|v| format!("#{v}")).collect::<Vec<_>>().join(", ");
+            let lista = vizinhas
+                .iter()
+                .map(|v| format!("#{v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
             let texto = format!(
                 "Outra conversa ({lista}) está rodando no modo Direto nesta mesma pasta. As duas podem editar os mesmos arquivos ao mesmo tempo; para trabalhar em paralelo, use o modo Isolado."
             );
-            self.gravar_avulso(id, AgentEvent::Notice { level: "warn".into(), text: texto });
+            self.gravar_avulso(
+                id,
+                AgentEvent::Notice {
+                    level: "warn".into(),
+                    text: texto,
+                },
+            );
             let (project, provider, _) = ctx.clone().unwrap_or_default();
             crate::audit::log(
-                crate::audit::Event::new(crate::audit::ActorType::System, crate::audit::Origin::Module, "tarefa.concorrente")
-                    .actor(ATOR_ORQUESTRADOR)
-                    .task(id as i64)
-                    .resource("tarefa", id.to_string())
-                    .project(project)
-                    .result(crate::audit::Outcome::Partial)
-                    .detail("provedor", provider)
-                    .detail("outras", lista),
+                crate::audit::Event::new(
+                    crate::audit::ActorType::System,
+                    crate::audit::Origin::Module,
+                    "tarefa.concorrente",
+                )
+                .actor(ATOR_ORQUESTRADOR)
+                .task(id as i64)
+                .resource("tarefa", id.to_string())
+                .project(project)
+                .result(crate::audit::Outcome::Partial)
+                .detail("provedor", provider)
+                .detail("outras", lista),
             );
         }
         if let Some(db) = &self.inner.db {
@@ -4404,25 +5702,48 @@ impl Orchestrator {
         let fim = match st {
             TaskState::Queued => None,
             TaskState::Running => {
-                let marca = pastas.as_ref().and_then(|(_, w)| crate::caracterizacao::marca_do_esperado(w));
-                self.inner.fim_turno.lock().unwrap().insert(id, FimTurno { marca_esperado: marca, ..Default::default() });
+                let marca = pastas
+                    .as_ref()
+                    .and_then(|(_, w)| crate::caracterizacao::marca_do_esperado(w));
+                self.inner.fim_turno.lock().unwrap().insert(
+                    id,
+                    FimTurno {
+                        marca_esperado: marca,
+                        ..Default::default()
+                    },
+                );
                 None
             }
             _ => self.inner.fim_turno.lock().unwrap().remove(&id),
         };
-        let pendente = matches!(st, TaskState::Completed) && self.inner.carac_pendente.lock().unwrap().remove(&id);
-        let conferir = matches!(st, TaskState::Completed) && (pendente || fim.as_ref().is_some_and(|f| f.mexeu));
+        let pendente = matches!(st, TaskState::Completed)
+            && self.inner.carac_pendente.lock().unwrap().remove(&id);
+        let conferir = matches!(st, TaskState::Completed)
+            && (pendente || fim.as_ref().is_some_and(|f| f.mexeu));
         // Os quatro provedores fecham o turno com `Result`. Processo que saiu
         // bem sem ele (resposta cortada, stream interrompido) virava um
         // "Concluída" igual aos outros; agora o chat diz.
         if matches!(st, TaskState::Completed) && fim.as_ref().is_some_and(|f| f.ok.is_none()) {
-            self.gravar_avulso(id, AgentEvent::Notice { level: "warn".into(), text: AVISO_SEM_RESULTADO.into() });
+            self.gravar_avulso(
+                id,
+                AgentEvent::Notice {
+                    level: "warn".into(),
+                    text: AVISO_SEM_RESULTADO.into(),
+                },
+            );
         }
         self.audit_state(id, &st, ctx, fim.as_ref());
         self.emit_state(id, st);
         if conferir {
             if let Some((projeto, workdir)) = pastas {
-                self.conferir_caracterizacao(id, projeto, workdir, fim.and_then(|f| f.marca_esperado), false, pendente);
+                self.conferir_caracterizacao(
+                    id,
+                    projeto,
+                    workdir,
+                    fim.and_then(|f| f.marca_esperado),
+                    false,
+                    pendente,
+                );
             }
         }
     }
@@ -4432,7 +5753,15 @@ impl Orchestrator {
     /// resultado entra no chat e, se há algo a corrigir, vai com o próximo
     /// pedido. Uma por conversa de cada vez. `pedida_pelo_usuario` (botões do
     /// cartão): o pedido de ativar aparece mesmo que já tenha sido mostrado.
-    fn conferir_caracterizacao(&self, id: TaskId, projeto: PathBuf, workdir: PathBuf, marca: Option<String>, pedida_pelo_usuario: bool, forcar: bool) {
+    fn conferir_caracterizacao(
+        &self,
+        id: TaskId,
+        projeto: PathBuf,
+        workdir: PathBuf,
+        marca: Option<String>,
+        pedida_pelo_usuario: bool,
+        forcar: bool,
+    ) {
         // Sem registro, nada a fazer (e nada de tarefa assíncrona à toa).
         if !workdir.join(crate::caracterizacao::CONFIG).is_file() {
             return;
@@ -4441,13 +5770,24 @@ impl Orchestrator {
         // turno pesa e o resultado se repete. O botão do cartão e a conferência
         // que ficou pendente de um turno interrompido passam por cima.
         if !pedida_pelo_usuario && !forcar {
-            let ultima = self.inner.carac_ultima.lock().unwrap().get(&workdir).copied();
-            if ultima.is_some_and(|t| crate::mural::agora().saturating_sub(t) < CARAC_MIN_INTERVALO_S) {
+            let ultima = self
+                .inner
+                .carac_ultima
+                .lock()
+                .unwrap()
+                .get(&workdir)
+                .copied();
+            if ultima
+                .is_some_and(|t| crate::mural::agora().saturating_sub(t) < CARAC_MIN_INTERVALO_S)
+            {
                 return;
             }
         }
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
-            tracing::warn!(task = id, "caracterização: sem runtime tokio, conferência não iniciada");
+            tracing::warn!(
+                task = id,
+                "caracterização: sem runtime tokio, conferência não iniciada"
+            );
             return;
         };
         let mut voo = self.inner.carac_voo.lock().unwrap();
@@ -4471,7 +5811,11 @@ impl Orchestrator {
                 voo.remove(&id);
                 // Conferência que valeu conta para o intervalo das automáticas
                 // (uma interrompida não conta: ela roda de novo no turno seguinte).
-                this.inner.carac_ultima.lock().unwrap().insert(workdir.clone(), crate::mural::agora());
+                this.inner
+                    .carac_ultima
+                    .lock()
+                    .unwrap()
+                    .insert(workdir.clone(), crate::mural::agora());
                 let Some(r) = r else { return };
                 if r.estado == "aprovar" {
                     let mut pedida = this.inner.carac_pedida.lock().unwrap();
@@ -4527,7 +5871,9 @@ impl Orchestrator {
 
     /// Botão "Ativar" do cartão: aprova o comando registrado e já confere.
     pub fn aprovar_caracterizacao(&self, id: TaskId, digital: &str) -> Result<(), String> {
-        let t = self.task(id).ok_or_else(|| format!("conversa {id} não existe"))?;
+        let t = self
+            .task(id)
+            .ok_or_else(|| format!("conversa {id} não existe"))?;
         if t.state.is_active() || self.inner.carac_voo.lock().unwrap().contains_key(&id) {
             return Err("A conversa está ocupada (turno ou conferência rodando). Tente de novo quando terminar.".into());
         }
@@ -4555,12 +5901,21 @@ impl Orchestrator {
     /// é só o instante antes de `Running`, e registrá-lo dobraria a trilha sem
     /// dizer nada. O que vai é começo, fim, falha, cancelamento e o destino do
     /// worktree (aplicado/descartado), que é o 3º item do 7.2.
-    fn audit_state(&self, id: TaskId, st: &TaskState, ctx: Option<(String, String, Option<String>)>, fim: Option<&FimTurno>) {
+    fn audit_state(
+        &self,
+        id: TaskId,
+        st: &TaskState,
+        ctx: Option<(String, String, Option<String>)>,
+        fim: Option<&FimTurno>,
+    ) {
         use crate::audit::{ActorType, Decision, Event, Origin, Outcome};
         let (action, result) = match st {
             TaskState::Queued => return,
             TaskState::Running => ("tarefa.iniciou", Outcome::Success),
-            TaskState::Completed => ("tarefa.terminou", fim.map_or(Outcome::Success, FimTurno::resultado)),
+            TaskState::Completed => (
+                "tarefa.terminou",
+                fim.map_or(Outcome::Success, FimTurno::resultado),
+            ),
             TaskState::Cancelled => ("tarefa.cancelou", Outcome::Partial),
             TaskState::Failed(_) => ("tarefa.falhou", Outcome::Failure),
             TaskState::Applied => ("worktree.aplicou", Outcome::Success),
@@ -4586,7 +5941,9 @@ impl Orchestrator {
             e = e.detail("motivo", msg.clone());
         }
         if let (TaskState::Completed, Some(f)) = (st, fim) {
-            e = e.detail("fim", f.fim()).detail("negacoes", f.negacoes as i64);
+            e = e
+                .detail("fim", f.fim())
+                .detail("negacoes", f.negacoes as i64);
             if f.hooks_com_erro > 0 {
                 e = e.detail("hooks_com_erro", f.hooks_com_erro as i64);
             }
@@ -4595,7 +5952,10 @@ impl Orchestrator {
     }
 
     fn emit_state(&self, id: TaskId, st: TaskState) {
-        let _ = self.inner.tx.send(OrchestratorEvent::StateChanged { task: id, state: st });
+        let _ = self.inner.tx.send(OrchestratorEvent::StateChanged {
+            task: id,
+            state: st,
+        });
     }
 }
 
@@ -4609,7 +5969,14 @@ impl Orchestrator {
 fn roda_comando(tool: &str) -> bool {
     matches!(
         tool.to_ascii_lowercase().as_str(),
-        "bash" | "powershell" | "shell" | "run_command" | "execute" | "exec" | "terminal" | "run_terminal_cmd"
+        "bash"
+            | "powershell"
+            | "shell"
+            | "run_command"
+            | "execute"
+            | "exec"
+            | "terminal"
+            | "run_terminal_cmd"
     )
 }
 
@@ -4630,10 +5997,17 @@ fn comando_de(input: &serde_json::Value) -> Option<String> {
 /// (que também precisa estar no Direto). Isolado tem worktree próprio e fica
 /// de fora.
 fn diretas_na_mesma_pasta(tasks: &HashMap<TaskId, Task>, id: TaskId) -> Vec<TaskId> {
-    let Some(t) = tasks.get(&id).filter(|t| t.mode == WorkMode::Direct) else { return Vec::new() };
+    let Some(t) = tasks.get(&id).filter(|t| t.mode == WorkMode::Direct) else {
+        return Vec::new();
+    };
     let mut v: Vec<TaskId> = tasks
         .values()
-        .filter(|o| o.id != id && o.mode == WorkMode::Direct && o.state == TaskState::Running && o.project == t.project)
+        .filter(|o| {
+            o.id != id
+                && o.mode == WorkMode::Direct
+                && o.state == TaskState::Running
+                && o.project == t.project
+        })
         .map(|o| o.id)
         .collect();
     v.sort_unstable();
@@ -4722,7 +6096,16 @@ fn mexe_em_arquivo(tool: &str) -> bool {
     roda_comando(tool)
         || matches!(
             tool.to_ascii_lowercase().as_str(),
-            "edit" | "write" | "multiedit" | "notebookedit" | "apply_patch" | "patch" | "write_file" | "replace" | "edit_file" | "create_file"
+            "edit"
+                | "write"
+                | "multiedit"
+                | "notebookedit"
+                | "apply_patch"
+                | "patch"
+                | "write_file"
+                | "replace"
+                | "edit_file"
+                | "create_file"
         )
 }
 
@@ -4737,9 +6120,18 @@ impl FimTurno {
             AgentEvent::SubagentEnd { id, .. } | AgentEvent::SubagentDetached { id } => {
                 self.subagentes.remove(id);
             }
-            AgentEvent::Hook { event, outcome, code, .. } if hook_com_erro(outcome, *code) => {
+            AgentEvent::Hook {
+                event,
+                outcome,
+                code,
+                ..
+            } if hook_com_erro(outcome, *code) => {
                 let do_subagente = event.starts_with("Subagent")
-                    || (!self.subagentes.is_empty() && matches!(event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure"));
+                    || (!self.subagentes.is_empty()
+                        && matches!(
+                            event.as_str(),
+                            "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+                        ));
                 if !do_subagente {
                     self.hooks_com_erro += 1
                 }
@@ -4771,7 +6163,10 @@ impl FimTurno {
 /// Ação da trilha para uma negação: `comando.bloqueado` quando o comando casa
 /// com a lista de `harmful.rs` (devolve também a regra), senão `ferramenta.negada`.
 fn acao_da_negacao(command: &str) -> (&'static str, Option<&'static str>) {
-    match (!command.is_empty()).then(|| crate::harmful::is_harmful(command)).flatten() {
+    match (!command.is_empty())
+        .then(|| crate::harmful::is_harmful(command))
+        .flatten()
+    {
         Some(r) => ("comando.bloqueado", Some(r)),
         None => ("ferramenta.negada", None),
     }
@@ -4802,13 +6197,24 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
         e
     };
     match ev.inner() {
-        AgentEvent::Denied { tool, command, reason } => {
+        AgentEvent::Denied {
+            tool,
+            command,
+            reason,
+        } => {
             // Quem barra é a CLI, mas com a lista de `harmful.rs` que o Argus
             // passa a ela no modo Auto. Quando o comando casa com a lista, a
             // trilha diz que foi a regra de comando nocivo, e qual.
             let (acao, regra) = acao_da_negacao(command);
             let mut e = base(acao)
-                .resource("ferramenta", if tool.is_empty() { "(sem nome)".into() } else { tool.clone() })
+                .resource(
+                    "ferramenta",
+                    if tool.is_empty() {
+                        "(sem nome)".into()
+                    } else {
+                        tool.clone()
+                    },
+                )
                 .decision(Decision::Denied)
                 .result(Outcome::Failure);
             if !command.is_empty() {
@@ -4821,11 +6227,19 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
             // conversa: no modo sem terminal a CLI não tem a quem perguntar e
             // nega o que não está liberado (no claude, `decision_reason_type`
             // "rule" ou nenhum `permission_denied`; no codex, `declined`).
-            let motivo = reason.clone().unwrap_or_else(|| MOTIVO_SEM_REGRA.to_string());
+            let motivo = reason
+                .clone()
+                .unwrap_or_else(|| MOTIVO_SEM_REGRA.to_string());
             e = e.detail("motivo", motivo);
             crate::audit::log(e);
         }
-        AgentEvent::Hook { name, event, outcome, code, .. } => {
+        AgentEvent::Hook {
+            name,
+            event,
+            outcome,
+            code,
+            ..
+        } => {
             // Hook na trilha sem a saída: ela é do script do projeto e pode
             // trazer qualquer coisa. Ficam o evento, o nome, o resultado e o
             // código, que bastam para contar quem rodou e quem falhou.
@@ -4835,7 +6249,14 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
                 _ => Outcome::Failure,
             };
             let mut e = base("hook.executou")
-                .resource("hook", if name.is_empty() { event.clone() } else { name.clone() })
+                .resource(
+                    "hook",
+                    if name.is_empty() {
+                        event.clone()
+                    } else {
+                        name.clone()
+                    },
+                )
                 .decision(Decision::NotApplicable)
                 .result(res)
                 .detail("evento", event.clone())
@@ -4862,7 +6283,9 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
             // de leituras dentro do projeto afogariam a trilha, e edição fica
             // com a transcrição e o diff. Entra a leitura de arquivo com cara
             // de credencial ou fora da pasta da conversa.
-            if let Some((caminho, motivo)) = leitura_que_importa(name, input, &task.project, task.workdir.as_deref()) {
+            if let Some((caminho, motivo)) =
+                leitura_que_importa(name, input, &task.project, task.workdir.as_deref())
+            {
                 crate::audit::log(
                     base("arquivo.lido")
                         .resource("arquivo", caminho)
@@ -4883,8 +6306,16 @@ fn audit_agent_event(id: TaskId, task: &Task, ev: &AgentEvent) {
 /// do gemini). O motivo é "credencial" para nome que costuma guardar segredo
 /// (`.env`, chave, `credentials`, `.ssh`…) e "fora do projeto" para caminho
 /// absoluto fora da pasta da conversa e do worktree. O conteúdo nunca vai.
-fn leitura_que_importa(name: &str, input: &serde_json::Value, project: &Path, workdir: Option<&Path>) -> Option<(String, &'static str)> {
-    if !matches!(name.to_ascii_lowercase().as_str(), "read" | "read_file" | "readfile" | "view") {
+fn leitura_que_importa(
+    name: &str,
+    input: &serde_json::Value,
+    project: &Path,
+    workdir: Option<&Path>,
+) -> Option<(String, &'static str)> {
+    if !matches!(
+        name.to_ascii_lowercase().as_str(),
+        "read" | "read_file" | "readfile" | "view"
+    ) {
         return None;
     }
     let caminho = ["file_path", "filePath", "path", "absolute_path"]
@@ -4935,7 +6366,10 @@ pub fn branch_name(id: TaskId) -> String {
 
 /// `<proj>/../.argus-worktrees/<proj>-<id>`
 pub fn worktree_path(project: &Path, id: TaskId) -> PathBuf {
-    let name = project.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "proj".into());
+    let name = project
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "proj".into());
     project
         .parent()
         .unwrap_or(project)
@@ -4957,9 +6391,13 @@ async fn create_worktree(project: &Path, id: TaskId) -> Result<PathBuf, Orchestr
 /// rodam dentro dele; ver `procs::worktree_pids`). Devolve quantos.
 async fn release_worktree(id: TaskId, wt: &Path) -> usize {
     let wt = wt.to_path_buf();
-    tokio::task::spawn_blocking(move || crate::procs::tracker().kill_in_dir(crate::procs::Owner::Session(id), &wt).len())
-        .await
-        .unwrap_or(0)
+    tokio::task::spawn_blocking(move || {
+        crate::procs::tracker()
+            .kill_in_dir(crate::procs::Owner::Session(id), &wt)
+            .len()
+    })
+    .await
+    .unwrap_or(0)
 }
 
 /// Remove o worktree e, só se ele saiu, a branch. Um processo da sessão (o
@@ -4967,7 +6405,12 @@ async fn release_worktree(id: TaskId, wt: &Path) -> usize {
 /// aberta: encerra esses processos e tenta de novo algumas vezes; por fim,
 /// `--force --force` + `prune`. Se ainda assim a pasta ficar, devolve erro e
 /// mantém a branch, para que a operação possa ser repetida.
-async fn remove_worktree(project: &Path, wt: &Path, branch: &str, id: TaskId) -> Result<(), OrchestratorError> {
+async fn remove_worktree(
+    project: &Path,
+    wt: &Path,
+    branch: &str,
+    id: TaskId,
+) -> Result<(), OrchestratorError> {
     const TRIES: u32 = 4;
     let wt_s = wt.to_string_lossy().into_owned();
     let mut last = String::new();
@@ -4991,7 +6434,12 @@ async fn remove_worktree(project: &Path, wt: &Path, branch: &str, id: TaskId) ->
     }
     if !last.is_empty() {
         // Último recurso: força dupla (também para worktree travado) e limpeza do registro.
-        if let Err(e) = git(project, &["worktree", "remove", "--force", "--force", &wt_s]).await {
+        if let Err(e) = git(
+            project,
+            &["worktree", "remove", "--force", "--force", &wt_s],
+        )
+        .await
+        {
             last = e.to_string();
             if wt.exists() {
                 let _ = tokio::fs::remove_dir_all(wt).await;
@@ -5014,13 +6462,24 @@ async fn remove_worktree(project: &Path, wt: &Path, branch: &str, id: TaskId) ->
 /// (não versionados e não ignorados) no fim. Só lê: não usa `git add -N`.
 async fn direct_diff(project: &Path) -> Result<String, OrchestratorError> {
     if !crate::isolation::is_git_repo(project) {
-        return Err(OrchestratorError::Git("a pasta do projeto não é um repositório git: não há commit para comparar".into()));
+        return Err(OrchestratorError::Git(
+            "a pasta do projeto não é um repositório git: não há commit para comparar".into(),
+        ));
     }
     // Repositório sem nenhum commit: não há HEAD; ficam só os arquivos novos.
     let mut out = git(project, &["diff", "HEAD"]).await.unwrap_or_default();
-    let new_files = git(project, &["ls-files", "--others", "--exclude-standard", "-z"]).await.unwrap_or_default();
+    let new_files = git(
+        project,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    .await
+    .unwrap_or_default();
     const MAX_NEW: usize = 60;
-    for file in new_files.split('\0').filter(|f| !f.is_empty() && !crate::isolation::is_noise(f)).take(MAX_NEW) {
+    for file in new_files
+        .split('\0')
+        .filter(|f| !f.is_empty() && !crate::isolation::is_noise(f))
+        .take(MAX_NEW)
+    {
         // `--no-index` sai com código 1 quando há diferença: a saída vale mesmo assim.
         let raw = build_command(&CommandSpec::new("git"), Some(project))
             .args(["diff", "--no-index", "--", "/dev/null", file])
@@ -5050,12 +6509,18 @@ fn safe_rel(path: &str) -> Result<String, OrchestratorError> {
 /// do índice, onde o `add -N` o pôs). No direto o índice do usuário não é tocado.
 async fn revert_file_in(dir: &Path, path: &str, isolated: bool) -> Result<(), OrchestratorError> {
     let rel = safe_rel(path)?;
-    let tracked = git(dir, &["cat-file", "-e", &format!("HEAD:{rel}")]).await.is_ok();
+    let tracked = git(dir, &["cat-file", "-e", &format!("HEAD:{rel}")])
+        .await
+        .is_ok();
     if tracked {
         git(dir, &["restore", "--source=HEAD", "--worktree", "--", &rel]).await?;
     } else {
         if isolated {
-            git(dir, &["rm", "--cached", "-q", "--ignore-unmatch", "--", &rel]).await?;
+            git(
+                dir,
+                &["rm", "--cached", "-q", "--ignore-unmatch", "--", &rel],
+            )
+            .await?;
         }
         let f = dir.join(&rel);
         if f.is_file() {
@@ -5078,7 +6543,11 @@ pub fn hunk_patch(diff: &str, hunk: &str) -> Option<String> {
     let first = lines.iter().position(|l| l.starts_with("@@"))?;
     let mut out: String = lines[..first].concat();
     let start = lines.iter().position(|l| l.starts_with(want))?;
-    let end = lines[start + 1..].iter().position(|l| l.starts_with("@@") || l.starts_with("diff --git")).map(|i| start + 1 + i).unwrap_or(lines.len());
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| l.starts_with("@@") || l.starts_with("diff --git"))
+        .map(|i| start + 1 + i)
+        .unwrap_or(lines.len());
     out.extend(lines[start..end].iter().copied());
     if !out.ends_with('\n') {
         out.push('\n');
@@ -5088,16 +6557,27 @@ pub fn hunk_patch(diff: &str, hunk: &str) -> Option<String> {
 
 /// Desfaz um trecho com `git apply -R` (só nos arquivos, sem índice). Arquivo novo
 /// ou apagado tem um trecho só: volta o arquivo inteiro.
-async fn revert_hunk_in(dir: &Path, path: &str, hunk: &str, isolated: bool) -> Result<(), OrchestratorError> {
+async fn revert_hunk_in(
+    dir: &Path,
+    path: &str,
+    hunk: &str,
+    isolated: bool,
+) -> Result<(), OrchestratorError> {
     let rel = safe_rel(path)?;
     if isolated {
         git(dir, &["add", "-A", "-N"]).await?;
     }
     let diff = git(dir, &["diff", "HEAD", "--", &rel]).await?;
-    if diff.trim().is_empty() || diff.lines().any(|l| l.starts_with("new file mode") || l.starts_with("deleted file mode")) {
+    if diff.trim().is_empty()
+        || diff
+            .lines()
+            .any(|l| l.starts_with("new file mode") || l.starts_with("deleted file mode"))
+    {
         return revert_file_in(dir, &rel, isolated).await;
     }
-    let patch = hunk_patch(&diff, hunk).ok_or_else(|| OrchestratorError::Git("o trecho não está mais no diff: recarregue as alterações".into()))?;
+    let patch = hunk_patch(&diff, hunk).ok_or_else(|| {
+        OrchestratorError::Git("o trecho não está mais no diff: recarregue as alterações".into())
+    })?;
     let mut child = build_command(&CommandSpec::new("git"), Some(dir))
         .args(["apply", "-R", "--whitespace=nowarn", "-"])
         .stdin(Stdio::piped())
@@ -5110,13 +6590,20 @@ async fn revert_hunk_in(dir: &Path, path: &str, hunk: &str, isolated: bool) -> R
     }
     let out = child.wait_with_output().await?;
     if !out.status.success() {
-        return Err(OrchestratorError::Git(format!("git apply -R: {}", String::from_utf8_lossy(&out.stderr).trim())));
+        return Err(OrchestratorError::Git(format!(
+            "git apply -R: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
     }
     Ok(())
 }
 
 async fn git(dir: &Path, args: &[&str]) -> Result<String, OrchestratorError> {
-    let out = build_command(&CommandSpec::new("git"), Some(dir)).args(args).stdin(Stdio::null()).output().await?;
+    let out = build_command(&CommandSpec::new("git"), Some(dir))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .await?;
     if !out.status.success() {
         return Err(OrchestratorError::Git(format!(
             "git {}: {}",
@@ -5135,11 +6622,13 @@ async fn git_index_safe(dir: &Path, args: &[&str]) -> Result<String, Orchestrato
         match git(dir, args).await {
             Ok(out) => return Ok(out),
             Err(e) => {
-                let transient = e.to_string().contains("index.lock") && e.to_string().contains("File exists");
+                let transient =
+                    e.to_string().contains("index.lock") && e.to_string().contains("File exists");
                 if !transient || attempt == 3 {
                     return Err(e);
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(120 * (attempt as u64 + 1))).await;
+                tokio::time::sleep(std::time::Duration::from_millis(120 * (attempt as u64 + 1)))
+                    .await;
             }
         }
     }
@@ -5153,7 +6642,12 @@ fn json(ev: &AgentEvent) -> String {
 /// O cancelamento só preserva o host com prova de que a CLI parou o comando:
 /// lifecycle `cancelled` do mesmo `command_uuid`, ou `result` correlacionado.
 /// Processo que saiu (EOF) nunca é reaproveitado.
-fn host_survives_cancel(cancel_acknowledged: bool, ended: bool, correlated: bool, eof: bool) -> bool {
+fn host_survives_cancel(
+    cancel_acknowledged: bool,
+    ended: bool,
+    correlated: bool,
+    eof: bool,
+) -> bool {
     !eof && (cancel_acknowledged || (ended && correlated))
 }
 
@@ -5212,7 +6706,9 @@ async fn kill_pid(pid: u32) {
 async fn interrupt_host(pid: u32) -> bool {
     #[cfg(windows)]
     {
-        use windows::Win32::System::Console::{AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+        use windows::Win32::System::Console::{
+            AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT,
+        };
         unsafe {
             // O Argus é GUI: não tem console próprio. Sem anexar ao console do
             // host, o CTRL_BREAK_EVENT não alcança o grupo da CLI e a espera
@@ -5282,7 +6778,9 @@ fn deve_reavaliar_titulo(turns: u32) -> bool {
 /// O pedido mais recente do usuário e a última fala do agente depois dele.
 /// `None` se o turno não produziu texto.
 fn ultima_troca(hist: &[AgentEvent]) -> Option<(String, String)> {
-    let i = hist.iter().rposition(|e| matches!(e, AgentEvent::User(_) | AgentEvent::AskAnswered { .. }))?;
+    let i = hist
+        .iter()
+        .rposition(|e| matches!(e, AgentEvent::User(_) | AgentEvent::AskAnswered { .. }))?;
     let pedido = match &hist[i] {
         AgentEvent::User(m) => m.clone(),
         AgentEvent::AskAnswered { text, .. } => text.clone(),
@@ -5310,12 +6808,21 @@ mod tests {
         let erro = r#"{"type":"control_response","response":{"subtype":"error","request_id":"bad","error":"Model 'x' not found","error_code":"not_found","model":"claude-haiku-5-5"}}"#;
         let (id, body) = super::control_response_of(ok).unwrap();
         assert_eq!(id, "argus-set-model-1");
-        assert_eq!(super::control_outcome(&body).unwrap()["model"], "claude-sonnet-5-5");
+        assert_eq!(
+            super::control_outcome(&body).unwrap()["model"],
+            "claude-sonnet-5-5"
+        );
         let (id, body) = super::control_response_of(erro).unwrap();
         assert_eq!(id, "bad");
-        assert_eq!(super::control_outcome(&body).unwrap_err(), "Model 'x' not found");
+        assert_eq!(
+            super::control_outcome(&body).unwrap_err(),
+            "Model 'x' not found"
+        );
         assert!(super::control_response_of(r#"{"type":"result","subtype":"success"}"#).is_none());
-        assert!(super::control_response_of(r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool"}}"#).is_none());
+        assert!(super::control_response_of(
+            r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool"}}"#
+        )
+        .is_none());
     }
 
     /// Trocar o acesso com o host vivo manda o mesmo modo que o spawn usaria:
@@ -5327,11 +6834,26 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         let accept = s(&["--permission-mode", "acceptEdits"]);
         let auto = s(&["--allowedTools", "Edit", "--permission-mode", "auto"]);
-        assert_eq!(super::live_permission_mode(AccessMode::Normal, &accept), "acceptEdits");
-        assert_eq!(super::live_permission_mode(AccessMode::Normal, &auto), "auto");
-        assert_eq!(super::live_permission_mode(AccessMode::Normal, &[]), "acceptEdits");
-        assert_eq!(super::live_permission_mode(AccessMode::Plan, &auto), "default");
-        assert_eq!(super::live_permission_mode(AccessMode::Bypass, &accept), "bypassPermissions");
+        assert_eq!(
+            super::live_permission_mode(AccessMode::Normal, &accept),
+            "acceptEdits"
+        );
+        assert_eq!(
+            super::live_permission_mode(AccessMode::Normal, &auto),
+            "auto"
+        );
+        assert_eq!(
+            super::live_permission_mode(AccessMode::Normal, &[]),
+            "acceptEdits"
+        );
+        assert_eq!(
+            super::live_permission_mode(AccessMode::Plan, &auto),
+            "default"
+        );
+        assert_eq!(
+            super::live_permission_mode(AccessMode::Bypass, &accept),
+            "bypassPermissions"
+        );
     }
 
     /// `/x/Proj` sem preferência própria não herda a de `/x/proj` quando as
@@ -5362,11 +6884,17 @@ mod tests {
         assert_eq!(super::ler_pref(&db, &k_maius, Some(&maius)), None);
         super::gravar_pref(&db, &k_maius, Some(&maius), Some("isolated")).unwrap();
         super::gravar_pref(&db, &k_maius, Some(&maius), None).unwrap();
-        assert_eq!(super::ler_pref(&db, &k_minus, Some(&minus)).as_deref(), Some("direct"));
+        assert_eq!(
+            super::ler_pref(&db, &k_minus, Some(&minus)).as_deref(),
+            Some("direct")
+        );
 
         // Sem a pasta em minúsculas, a chave antiga é desta pasta: migra uma vez.
         std::fs::remove_dir(&minus).unwrap();
-        assert_eq!(super::ler_pref(&db, &k_maius, Some(&maius)).as_deref(), Some("direct"));
+        assert_eq!(
+            super::ler_pref(&db, &k_maius, Some(&maius)).as_deref(),
+            Some("direct")
+        );
         assert_eq!(db.get_setting(&k_minus).unwrap(), None);
     }
 
@@ -5388,10 +6916,20 @@ mod tests {
         f.anotar(&hook("Stop", "error", None));
         assert_eq!(f.hooks_com_erro, 2);
         f.anotar(&hook("SubagentStop", "error", Some(1)));
-        f.anotar(&AgentEvent::SubagentStart { id: "t1".into(), parent: None, description: String::new(), subagent_type: String::new(), prompt: String::new() });
+        f.anotar(&AgentEvent::SubagentStart {
+            id: "t1".into(),
+            parent: None,
+            description: String::new(),
+            subagent_type: String::new(),
+            prompt: String::new(),
+        });
         f.anotar(&hook("PostToolUse", "error", Some(1)));
         assert_eq!(f.hooks_com_erro, 2);
-        f.anotar(&AgentEvent::SubagentEnd { id: "t1".into(), ok: true, result: String::new() });
+        f.anotar(&AgentEvent::SubagentEnd {
+            id: "t1".into(),
+            ok: true,
+            result: String::new(),
+        });
         f.anotar(&hook("PostToolUse", "error", Some(1)));
         assert_eq!(f.hooks_com_erro, 3);
     }
@@ -5401,7 +6939,10 @@ mod tests {
         let (acao, regra) = super::acao_da_negacao("git push --force origin main");
         assert_eq!(acao, "comando.bloqueado");
         assert!(regra.is_some());
-        assert_eq!(super::acao_da_negacao("git status"), ("ferramenta.negada", None));
+        assert_eq!(
+            super::acao_da_negacao("git status"),
+            ("ferramenta.negada", None)
+        );
         assert_eq!(super::acao_da_negacao(""), ("ferramenta.negada", None));
     }
 
@@ -5449,16 +6990,30 @@ mod tests {
     #[test]
     fn fim_do_turno_distingue_erro_negacao_e_sucesso() {
         use crate::audit::Outcome;
-        let res = |ok| AgentEvent::Result { ok, summary: String::new(), cost: None };
-        let neg = AgentEvent::Denied { tool: "Bash".into(), command: "x".into(), reason: None };
+        let res = |ok| AgentEvent::Result {
+            ok,
+            summary: String::new(),
+            cost: None,
+        };
+        let neg = AgentEvent::Denied {
+            tool: "Bash".into(),
+            command: "x".into(),
+            reason: None,
+        };
         let mut f = super::FimTurno::default();
         assert_eq!(f.fim(), "sem_resultado");
         f.anotar(&res(true));
         assert_eq!((f.fim(), f.resultado()), ("concluiu", Outcome::Success));
         f.anotar(&neg);
-        assert_eq!((f.fim(), f.resultado()), ("concluiu_com_negacoes", Outcome::Partial));
+        assert_eq!(
+            (f.fim(), f.resultado()),
+            ("concluiu_com_negacoes", Outcome::Partial)
+        );
         f.anotar(&res(false));
-        assert_eq!((f.fim(), f.resultado()), ("erro_do_agente", Outcome::Failure));
+        assert_eq!(
+            (f.fim(), f.resultado()),
+            ("erro_do_agente", Outcome::Failure)
+        );
         let hook = |outcome: &str| AgentEvent::Hook {
             name: "PreToolUse:Bash".into(),
             event: "PreToolUse".into(),
@@ -5479,19 +7034,30 @@ mod tests {
     #[test]
     fn leitura_que_importa_so_credencial_ou_fora_da_raiz() {
         let proj = PathBuf::from("/raiz/proj");
-        let r = |p: &str| leitura_que_importa("Read", &serde_json::json!({ "file_path": p }), &proj, None).map(|x| x.1);
+        let r = |p: &str| {
+            leitura_que_importa("Read", &serde_json::json!({ "file_path": p }), &proj, None)
+                .map(|x| x.1)
+        };
         assert_eq!(r("/raiz/proj/src/main.rs"), None);
         assert_eq!(r("/raiz/_Argus/Memoria.md"), None);
         assert_eq!(r("/raiz/proj/.env"), Some("credencial"));
         assert_eq!(r("/home/u/.ssh/config"), Some("credencial"));
         // Fora do projeto: um caminho absoluto de verdade neste sistema
         // ("/etc/fstab" não é absoluto no Windows, que exige unidade).
-        let fora = std::env::temp_dir().join("argus-fora-do-projeto").join("x.txt");
+        let fora = std::env::temp_dir()
+            .join("argus-fora-do-projeto")
+            .join("x.txt");
         assert_eq!(r(&fora.to_string_lossy()), Some("fora do projeto"));
         #[cfg(unix)]
         assert_eq!(r("/etc/fstab"), Some("fora do projeto"));
         assert_eq!(r("src/lib.rs"), None);
-        assert!(leitura_que_importa("Edit", &serde_json::json!({ "file_path": "/etc/fstab" }), &proj, None).is_none());
+        assert!(leitura_que_importa(
+            "Edit",
+            &serde_json::json!({ "file_path": "/etc/fstab" }),
+            &proj,
+            None
+        )
+        .is_none());
     }
     use crate::agents::provider::LoginStatus;
     use std::time::Duration;
@@ -5516,9 +7082,21 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, p: &str, cwd: &Path, session: Option<&str>, _o: &TurnOptions) -> CommandSpec {
-            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd).stdin(p);
-            c.args = if session.is_some() { stdin_echo_args() } else { self.0.clone() };
+        fn task_command(
+            &self,
+            p: &str,
+            cwd: &Path,
+            session: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
+            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" })
+                .cwd(cwd)
+                .stdin(p);
+            c.args = if session.is_some() {
+                stdin_echo_args()
+            } else {
+                self.0.clone()
+            };
             c
         }
         fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
@@ -5534,7 +7112,11 @@ mod tests {
                     ..Default::default()
                 })];
             }
-            if l.is_empty() { vec![] } else { vec![AgentEvent::Text(l.to_string())] }
+            if l.is_empty() {
+                vec![]
+            } else {
+                vec![AgentEvent::Text(l.to_string())]
+            }
         }
     }
 
@@ -5560,13 +7142,22 @@ mod tests {
         fn cheap_model(&self) -> Option<String> {
             Some("barato".into())
         }
-        fn task_command(&self, p: &str, cwd: &Path, _s: Option<&str>, o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            p: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            o: &TurnOptions,
+        ) -> CommandSpec {
             // A chamada de título é a que pede o modelo barato e leva a pergunta
             // do `titler` no stdin; a da conversa não.
-            let titulando = o.model.as_deref() == Some("barato") && p.contains("PEDIDO DO USUÁRIO:");
+            let titulando =
+                o.model.as_deref() == Some("barato") && p.contains("PEDIDO DO USUÁRIO:");
             // Reavaliação: troca de nome só quando o pedido recente fala do celular.
             let reavaliando = o.model.as_deref() == Some("barato") && p.contains("NOME ATUAL:");
-            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd).stdin(p);
+            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" })
+                .cwd(cwd)
+                .stdin(p);
             // Sem aspas no texto: o `echo` do cmd as escapa e o fixture viraria
             // o assunto do teste. A limpeza de aspas tem teste próprio no `titler`.
             c.args = echo_args(if titulando {
@@ -5582,7 +7173,11 @@ mod tests {
         }
         fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
             let l = l.trim();
-            if l.is_empty() { vec![] } else { vec![AgentEvent::Text(l.to_string())] }
+            if l.is_empty() {
+                vec![]
+            } else {
+                vec![AgentEvent::Text(l.to_string())]
+            }
         }
     }
 
@@ -5593,7 +7188,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dbp = dir.path().join("t.db");
         let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
-        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        let id = o
+            .submit(dir.path(), "fake-titler", "a nf 45677 nao sai")
+            .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         // O título chega depois do estado final: é de propósito (ver `autotitle`).
         let mut titulo = None;
@@ -5607,7 +7204,16 @@ mod tests {
         // Veio da chamada de título (o modelo barato), não da resposta da conversa.
         assert_eq!(titulo.as_deref(), Some("Nota fiscal travando no envio"));
         // E fica gravado, não só em memória.
-        assert_eq!(Db::open(&dbp).unwrap().get_task(id as i64).unwrap().unwrap().title.as_deref(), Some("Nota fiscal travando no envio"));
+        assert_eq!(
+            Db::open(&dbp)
+                .unwrap()
+                .get_task(id as i64)
+                .unwrap()
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("Nota fiscal travando no envio")
+        );
     }
 
     /// A conferência do título roda no 4º, 8º, 16º… turno.
@@ -5634,9 +7240,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dbp = dir.path().join("t.db");
         let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
-        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        let id = o
+            .submit(dir.path(), "fake-titler", "a nf 45677 nao sai")
+            .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        assert_eq!(espera_titulo(&o, id).await.as_deref(), Some("Nota fiscal travando no envio"));
+        assert_eq!(
+            espera_titulo(&o, id).await.as_deref(),
+            Some("Nota fiscal travando no envio")
+        );
         assert!(o.task(id).unwrap().title_auto);
 
         // Mesmo assunto: o modelo responde MANTER e nada muda.
@@ -5644,29 +7255,57 @@ mod tests {
         o.record(id, &t, 0, AgentEvent::User("e a nf 45678?".into()));
         o.record(id, &t, 0, AgentEvent::Text("também travou".into()));
         o.reavaliar_titulo(id, Arc::new(FakeTitler)).await;
-        assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Nota fiscal travando no envio"));
+        assert_eq!(
+            o.task(id).unwrap().title.as_deref(),
+            Some("Nota fiscal travando no envio")
+        );
 
         // Assunto novo: o título troca e continua automático, também no banco.
-        o.record(id, &t, 0, AgentEvent::User("agora o login do celular".into()));
+        o.record(
+            id,
+            &t,
+            0,
+            AgentEvent::User("agora o login do celular".into()),
+        );
         o.record(id, &t, 0, AgentEvent::Text("o token expira cedo".into()));
         o.reavaliar_titulo(id, Arc::new(FakeTitler)).await;
-        assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Login do app celular"));
-        let rec = Db::open(&dbp).unwrap().get_task(id as i64).unwrap().unwrap();
-        assert_eq!((rec.title.as_deref(), rec.title_auto), (Some("Login do app celular"), true));
+        assert_eq!(
+            o.task(id).unwrap().title.as_deref(),
+            Some("Login do app celular")
+        );
+        let rec = Db::open(&dbp)
+            .unwrap()
+            .get_task(id as i64)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (rec.title.as_deref(), rec.title_auto),
+            (Some("Login do app celular"), true)
+        );
     }
 
     /// A reavaliação nunca toca no título posto à mão.
     #[tokio::test]
     async fn reavaliacao_respeita_titulo_manual() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
-        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeTitler)],
+            Some(Db::open(dir.path().join("t.db")).unwrap()),
+        );
+        let id = o
+            .submit(dir.path(), "fake-titler", "a nf 45677 nao sai")
+            .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         espera_titulo(&o, id).await;
         o.set_title(id, Some("Meu nome")).unwrap();
         assert!(!o.task(id).unwrap().title_auto);
         let t = o.task(id).unwrap();
-        o.record(id, &t, 0, AgentEvent::User("agora o login do celular".into()));
+        o.record(
+            id,
+            &t,
+            0,
+            AgentEvent::User("agora o login do celular".into()),
+        );
         o.record(id, &t, 0, AgentEvent::Text("o token expira cedo".into()));
         o.reavaliar_titulo(id, Arc::new(FakeTitler)).await;
         assert_eq!(o.task(id).unwrap().title.as_deref(), Some("Meu nome"));
@@ -5679,24 +7318,38 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dbp = dir.path().join("t.db");
         let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
-        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        let id = o
+            .submit(dir.path(), "fake-titler", "a nf 45677 nao sai")
+            .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let automatico = espera_titulo(&o, id).await.expect("titler não deu nome");
         assert!(o.task(id).unwrap().title_auto);
         o.set_title(id, Some("Meu nome")).unwrap();
-        assert_eq!(o.task(id).unwrap().titulo_automatico.as_deref(), Some(automatico.as_str()));
+        assert_eq!(
+            o.task(id).unwrap().titulo_automatico.as_deref(),
+            Some(automatico.as_str())
+        );
         drop(o);
         let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(&dbp).unwrap()));
         assert!(o.voltar_titulo_automatico(id).unwrap());
         let t = o.task(id).unwrap();
-        assert_eq!((t.title.as_deref(), t.title_auto), (Some(automatico.as_str()), true));
+        assert_eq!(
+            (t.title.as_deref(), t.title_auto),
+            (Some(automatico.as_str()), true)
+        );
 
         // Conversa que nunca teve nome do titler: fica sem título e avisa.
         let id2 = o.submit(dir.path(), "fake-titler", "outra").unwrap();
         assert_eq!(wait_final(&o, id2).await, TaskState::Completed);
         tokio::time::sleep(Duration::from_millis(600)).await;
         o.set_title(id2, Some("Só à mão")).unwrap();
-        o.inner.tasks.lock().unwrap().get_mut(&id2).unwrap().titulo_automatico = None;
+        o.inner
+            .tasks
+            .lock()
+            .unwrap()
+            .get_mut(&id2)
+            .unwrap()
+            .titulo_automatico = None;
         assert!(!o.voltar_titulo_automatico(id2).unwrap());
         assert_eq!(o.task(id2).unwrap().title, None);
     }
@@ -5705,8 +7358,13 @@ mod tests {
     #[tokio::test]
     async fn titulo_manual_vence_o_automatico() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
-        let id = o.submit(dir.path(), "fake-titler", "a nf 45677 nao sai").unwrap();
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeTitler)],
+            Some(Db::open(dir.path().join("t.db")).unwrap()),
+        );
+        let id = o
+            .submit(dir.path(), "fake-titler", "a nf 45677 nao sai")
+            .unwrap();
         o.set_title(id, Some("  Meu nome  ")).unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         tokio::time::sleep(Duration::from_millis(600)).await;
@@ -5726,11 +7384,23 @@ mod tests {
         let proj = dir.path().join("p");
         std::fs::create_dir_all(proj.join(".argus")).unwrap();
         // Projeto não aprovado: a conferência só pede para ativar, sem rodar nada.
-        std::fs::write(proj.join(crate::caracterizacao::CONFIG), r#"{"comando":"true","esperado":"e.txt"}"#).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        std::fs::write(
+            proj.join(crate::caracterizacao::CONFIG),
+            r#"{"comando":"true","esperado":"e.txt"}"#,
+        )
+        .unwrap();
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeTitler)],
+            Some(Db::open(dir.path().join("t.db")).unwrap()),
+        );
         let id = o.submit(&proj, "fake-titler", "oi").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        let cartoes = |o: &Orchestrator| o.history(id).iter().filter(|e| matches!(e, AgentEvent::Caracterizacao(_))).count();
+        let cartoes = |o: &Orchestrator| {
+            o.history(id)
+                .iter()
+                .filter(|e| matches!(e, AgentEvent::Caracterizacao(_)))
+                .count()
+        };
         async fn pousa(o: &Orchestrator, id: TaskId) {
             for _ in 0..200 {
                 if !o.inner.carac_voo.lock().unwrap().contains_key(&id) {
@@ -5756,7 +7426,11 @@ mod tests {
         assert_eq!(cartoes(&o), base + 1, "pedido de ativar repetiu sozinho");
         o.conferir_caracterizacao_agora(id).unwrap();
         pousa(&o, id).await;
-        assert_eq!(cartoes(&o), base + 2, "\"Conferir de novo\" não mostrou o pedido");
+        assert_eq!(
+            cartoes(&o),
+            base + 2,
+            "\"Conferir de novo\" não mostrou o pedido"
+        );
     }
 
     /// A conferência automática respeita o intervalo entre uma e outra na mesma
@@ -5766,8 +7440,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let proj = dir.path().join("p");
         std::fs::create_dir_all(proj.join(".argus")).unwrap();
-        std::fs::write(proj.join(crate::caracterizacao::CONFIG), r#"{"comando":"true","esperado":"e.txt"}"#).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeTitler)], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        std::fs::write(
+            proj.join(crate::caracterizacao::CONFIG),
+            r#"{"comando":"true","esperado":"e.txt"}"#,
+        )
+        .unwrap();
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeTitler)],
+            Some(Db::open(dir.path().join("t.db")).unwrap()),
+        );
         let id = o.submit(&proj, "fake-titler", "oi").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         async fn pousa(o: &Orchestrator, id: TaskId) {
@@ -5784,10 +7465,16 @@ mod tests {
         pousa(&o, id).await;
         // Segunda logo depois: dentro do intervalo, não roda.
         o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, false);
-        assert!(!o.inner.carac_voo.lock().unwrap().contains_key(&id), "automática rodou dentro do intervalo");
+        assert!(
+            !o.inner.carac_voo.lock().unwrap().contains_key(&id),
+            "automática rodou dentro do intervalo"
+        );
         // Forçada (botão ou pendente): roda sempre.
         o.conferir_caracterizacao(id, proj.clone(), proj.clone(), None, false, true);
-        assert!(o.inner.carac_voo.lock().unwrap().contains_key(&id), "conferência forçada não rodou");
+        assert!(
+            o.inner.carac_voo.lock().unwrap().contains_key(&id),
+            "conferência forçada não rodou"
+        );
     }
 
     /// Provedor falso que informa falha no `Result` e sai com código 0, como a
@@ -5810,16 +7497,36 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, p: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
-            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd).stdin(p);
+        fn task_command(
+            &self,
+            p: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
+            let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" })
+                .cwd(cwd)
+                .stdin(p);
             let script = self.0.to_string_lossy().into_owned();
-            c.args = if cfg!(windows) { vec!["/c".into(), script] } else { vec![script] };
+            c.args = if cfg!(windows) {
+                vec!["/c".into(), script]
+            } else {
+                vec![script]
+            };
             c
         }
         fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
             match l.trim() {
-                "RESULT_OK" => vec![AgentEvent::Result { ok: true, summary: String::new(), cost: None }],
-                "RESULT_ERRO" => vec![AgentEvent::Result { ok: false, summary: "modelo inexistente".into(), cost: None }],
+                "RESULT_OK" => vec![AgentEvent::Result {
+                    ok: true,
+                    summary: String::new(),
+                    cost: None,
+                }],
+                "RESULT_ERRO" => vec![AgentEvent::Result {
+                    ok: false,
+                    summary: "modelo inexistente".into(),
+                    cost: None,
+                }],
                 _ => Vec::new(),
             }
         }
@@ -5830,19 +7537,29 @@ mod tests {
     #[tokio::test]
     async fn resultado_com_erro_e_saida_zero_e_falha() {
         let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join(if cfg!(windows) { "res.cmd" } else { "res.sh" });
+        let script = dir
+            .path()
+            .join(if cfg!(windows) { "res.cmd" } else { "res.sh" });
         std::fs::write(&script, "echo RESULT_ERRO\n").unwrap();
         let dbp = dir.path().join("f.db");
-        let o = Orchestrator::with_db(vec![Arc::new(FakeResult(script))], Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeResult(script))],
+            Some(Db::open(&dbp).unwrap()),
+        );
         let id = o.submit(dir.path(), "fake-result", "oi").unwrap();
         match wait_final(&o, id).await {
             TaskState::Failed(msg) => assert!(msg.contains("agente informou falha"), "{msg}"),
             other => panic!("esperado Failed, veio {other:?}"),
         }
-        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+        assert!(o
+            .history(id)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
 
         // O caminho de sucesso continua igual: saída 0 com `Result { ok: true }`.
-        let script = dir.path().join(if cfg!(windows) { "res2.cmd" } else { "res2.sh" });
+        let script = dir
+            .path()
+            .join(if cfg!(windows) { "res2.cmd" } else { "res2.sh" });
         std::fs::write(&script, "echo RESULT_OK\n").unwrap();
         let o = Orchestrator::new(vec![Arc::new(FakeResult(script))]);
         let id = o.submit(dir.path(), "fake-result", "oi").unwrap();
@@ -5868,10 +7585,20 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" })
         }
-        fn task_command(&self, _p: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            _p: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
             let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd);
             let script = self.0.to_string_lossy().into_owned();
-            c.args = if cfg!(windows) { vec!["/c".into(), script] } else { vec![script] };
+            c.args = if cfg!(windows) {
+                vec!["/c".into(), script]
+            } else {
+                vec![script]
+            };
             c
         }
         fn acp(&self) -> bool {
@@ -5925,10 +7652,21 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            prompt: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
             CommandSpec::new("cmd").stdin(prompt).cwd(cwd)
         }
-        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+        fn host_command(
+            &self,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> Option<CommandSpec> {
             let script = self.0.to_string_lossy().into_owned();
             let c = if cfg!(windows) {
                 CommandSpec::new("cmd").arg("/c").arg(script)
@@ -5946,7 +7684,11 @@ mod tests {
                 return vec![AgentEvent::Session(s.to_string())];
             }
             if l.contains("\"result\"") {
-                vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+                vec![AgentEvent::Result {
+                    ok: true,
+                    summary: "ok".into(),
+                    cost: None,
+                }]
             } else {
                 vec![]
             }
@@ -5962,7 +7704,11 @@ mod tests {
     struct HostResult(PathBuf);
     impl HostResult {
         fn new(dir: &Path, erro: bool) -> Self {
-            let script = dir.join(if cfg!(windows) { "result.cmd" } else { "result.sh" });
+            let script = dir.join(if cfg!(windows) {
+                "result.cmd"
+            } else {
+                "result.sh"
+            });
             let is_error = if erro { "true" } else { "false" };
             let body = if cfg!(windows) {
                 format!(
@@ -5993,10 +7739,23 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
-            CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).stdin(prompt).cwd(cwd)
+        fn task_command(
+            &self,
+            prompt: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
+            CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" })
+                .stdin(prompt)
+                .cwd(cwd)
         }
-        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+        fn host_command(
+            &self,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> Option<CommandSpec> {
             let script = self.0.to_string_lossy().into_owned();
             let c = if cfg!(windows) {
                 CommandSpec::new("cmd").arg("/c").arg(script)
@@ -6014,7 +7773,11 @@ mod tests {
             }
             if l.contains("\"result\"") {
                 let erro = l.contains("\"is_error\":true");
-                vec![AgentEvent::Result { ok: !erro, summary: String::new(), cost: None }]
+                vec![AgentEvent::Result {
+                    ok: !erro,
+                    summary: String::new(),
+                    cost: None,
+                }]
             } else {
                 vec![]
             }
@@ -6075,10 +7838,23 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
-            CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).stdin(prompt).cwd(cwd)
+        fn task_command(
+            &self,
+            prompt: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
+            CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" })
+                .stdin(prompt)
+                .cwd(cwd)
         }
-        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+        fn host_command(
+            &self,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> Option<CommandSpec> {
             let script = self.0.to_string_lossy().into_owned();
             let c = if cfg!(windows) {
                 CommandSpec::new("cmd").arg("/c").arg(script)
@@ -6096,7 +7872,11 @@ mod tests {
                 return vec![AgentEvent::Session(s.to_string())];
             }
             if l.contains("\"result\"") {
-                vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+                vec![AgentEvent::Result {
+                    ok: true,
+                    summary: "ok".into(),
+                    cost: None,
+                }]
             } else {
                 vec![]
             }
@@ -6125,10 +7905,23 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
-            CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).stdin(prompt).cwd(cwd)
+        fn task_command(
+            &self,
+            prompt: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
+            CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" })
+                .stdin(prompt)
+                .cwd(cwd)
         }
-        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+        fn host_command(
+            &self,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> Option<CommandSpec> {
             let script = self.0.to_string_lossy().into_owned();
             let c = if cfg!(windows) {
                 CommandSpec::new("cmd").arg("/c").arg(script)
@@ -6145,7 +7938,11 @@ mod tests {
                 return vec![AgentEvent::Session(s.to_string())];
             }
             if l.contains("\"result\"") {
-                vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+                vec![AgentEvent::Result {
+                    ok: true,
+                    summary: "ok".into(),
+                    cost: None,
+                }]
             } else {
                 vec![]
             }
@@ -6173,10 +7970,19 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, _p: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            _p: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
             let f = self.0.to_string_lossy().into_owned();
             let c = if cfg!(windows) {
-                CommandSpec::new("cmd").arg("/c").arg("type").arg(f.replace('/', "\\"))
+                CommandSpec::new("cmd")
+                    .arg("/c")
+                    .arg("type")
+                    .arg(f.replace('/', "\\"))
             } else {
                 CommandSpec::new("cat").arg(f)
             };
@@ -6195,10 +8001,15 @@ mod tests {
         use crate::agents::elenco::Papel;
         const SUB: &str = "toolu_01CsNFNQqgKLL88nwZezfZRE";
         let dir = tempfile::tempdir().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("claude_subagent.jsonl");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("claude_subagent.jsonl");
         let prov: Arc<dyn AgentProvider> = Arc::new(Replay(fixture, Default::default()));
         let o = Orchestrator::new(vec![prov]);
-        let id = o.submit(dir.path(), "replay", "liste com um subagente").unwrap();
+        let id = o
+            .submit(dir.path(), "replay", "liste com um subagente")
+            .unwrap();
         o.set_elenco(
             id,
             vec![Papel {
@@ -6218,7 +8029,10 @@ mod tests {
             crate::mural::global().briefs().iter().all(|b| b.de != quem),
             "brief de subagente encerrado não pode segurar terreno"
         );
-        assert_ne!(crate::mural::global().dono("src/varredura/a.rs"), Some(quem));
+        assert_ne!(
+            crate::mural::global().dono("src/varredura/a.rs"),
+            Some(quem)
+        );
     }
 
     /// Conversa sem elenco não muda de comportamento: nenhum brief aparece.
@@ -6226,28 +8040,43 @@ mod tests {
     async fn conversa_sem_elenco_nao_declara_nada() {
         let antes = crate::mural::global().briefs().len();
         let dir = tempfile::tempdir().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("claude_subagent.jsonl");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("claude_subagent.jsonl");
         let prov: Arc<dyn AgentProvider> = Arc::new(Replay(fixture, Default::default()));
         let o = Orchestrator::new(vec![prov]);
-        let id = o.submit(dir.path(), "replay", "liste com um subagente").unwrap();
+        let id = o
+            .submit(dir.path(), "replay", "liste com um subagente")
+            .unwrap();
         assert!(o.elenco(id).is_empty());
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        assert_eq!(crate::mural::global().briefs().len(), antes, "sem elenco, nada é declarado");
+        assert_eq!(
+            crate::mural::global().briefs().len(),
+            antes,
+            "sem elenco, nada é declarado"
+        );
     }
 
     #[tokio::test]
     async fn subagent_events_are_persisted_and_read_back() {
         const SUB: &str = "toolu_01CsNFNQqgKLL88nwZezfZRE";
         let dir = tempfile::tempdir().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("claude_subagent.jsonl");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("claude_subagent.jsonl");
         let dbp = dir.path().join("h.db");
         let mk = || {
-            let prov: Arc<dyn AgentProvider> = Arc::new(Replay(fixture.clone(), Default::default()));
+            let prov: Arc<dyn AgentProvider> =
+                Arc::new(Replay(fixture.clone(), Default::default()));
             Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()))
         };
         let o = mk();
         let mut rx = o.subscribe();
-        let id = o.submit(dir.path(), "replay", "liste com um subagente").unwrap();
+        let id = o
+            .submit(dir.path(), "replay", "liste com um subagente")
+            .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
 
         // Ao vivo: início, evento interno marcado e fim chegam pelo broadcast.
@@ -6257,9 +8086,18 @@ mod tests {
                 live.push(event);
             }
         }
-        assert!(live.iter().any(|e| matches!(e, AgentEvent::SubagentStart { id, parent: None, .. } if id == SUB)), "{live:?}");
-        assert!(live.iter().any(|e| matches!(e, AgentEvent::Scoped { subagent, .. } if subagent == SUB)));
-        assert!(live.iter().any(|e| matches!(e, AgentEvent::SubagentEnd { id, ok: true, .. } if id == SUB)));
+        assert!(
+            live.iter().any(
+                |e| matches!(e, AgentEvent::SubagentStart { id, parent: None, .. } if id == SUB)
+            ),
+            "{live:?}"
+        );
+        assert!(live
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Scoped { subagent, .. } if subagent == SUB)));
+        assert!(live
+            .iter()
+            .any(|e| matches!(e, AgentEvent::SubagentEnd { id, ok: true, .. } if id == SUB)));
 
         // A ocupação de contexto foi ao vivo, mas não para o histórico.
         assert!(live.iter().any(|e| matches!(e, AgentEvent::Context(_))));
@@ -6272,10 +8110,27 @@ mod tests {
         let c = o.task(id).unwrap().context.expect("contexto salvo");
         assert_eq!((c.total(), c.window), (40538, Some(1_000_000)));
         // Os hooks da fixture também vão ao histórico; aqui interessa o resto.
-        let kinds: Vec<&str> = o.history(id).iter().map(|e| e.kind()).filter(|k| *k != "Hook").collect();
+        let kinds: Vec<&str> = o
+            .history(id)
+            .iter()
+            .map(|e| e.kind())
+            .filter(|k| *k != "Hook")
+            .collect();
         assert_eq!(
             kinds,
-            ["User", "Session", "ToolUse", "SubagentStart", "ToolUse", "ToolResult", "SubagentStats", "SubagentEnd", "Text", "Usage", "Result"]
+            [
+                "User",
+                "Session",
+                "ToolUse",
+                "SubagentStart",
+                "ToolUse",
+                "ToolResult",
+                "SubagentStats",
+                "SubagentEnd",
+                "Text",
+                "Usage",
+                "Result"
+            ]
         );
         let subs = o.subagents(id);
         assert_eq!(subs.len(), 1);
@@ -6287,13 +8142,29 @@ mod tests {
         assert!(matches!(&h[0], AgentEvent::SubagentStart { .. }));
         assert!(matches!(&h[1], AgentEvent::ToolUse { name, .. } if name == "Glob"));
         assert!(matches!(&h[2], AgentEvent::ToolResult { ok: true, .. }));
-        assert!(matches!(&h[3], AgentEvent::SubagentStats { tokens: Some(29039), .. }));
+        assert!(matches!(
+            &h[3],
+            AgentEvent::SubagentStats {
+                tokens: Some(29039),
+                ..
+            }
+        ));
         assert!(matches!(&h[4], AgentEvent::SubagentEnd { ok: true, .. }));
         assert!(o.subagent_history(id, "nao-existe").is_empty());
         // A coluna do banco separa principal e subagente.
         let recs = o.db().unwrap().list_events(id as i64).unwrap();
-        assert_eq!(recs.iter().filter(|r| r.subagent.as_deref() == Some(SUB)).count(), 5);
-        assert_eq!(recs.iter().filter(|r| r.subagent.is_none() && r.kind != "Hook").count(), 6);
+        assert_eq!(
+            recs.iter()
+                .filter(|r| r.subagent.as_deref() == Some(SUB))
+                .count(),
+            5
+        );
+        assert_eq!(
+            recs.iter()
+                .filter(|r| r.subagent.is_none() && r.kind != "Hook")
+                .count(),
+            6
+        );
     }
 
     fn stdin_echo_args() -> Vec<String> {
@@ -6306,9 +8177,23 @@ mod tests {
 
     fn script_args(lines: &[&str]) -> Vec<String> {
         if cfg!(windows) {
-            vec!["/c".into(), lines.iter().map(|l| format!("echo {l}")).collect::<Vec<_>>().join("& ")]
+            vec![
+                "/c".into(),
+                lines
+                    .iter()
+                    .map(|l| format!("echo {l}"))
+                    .collect::<Vec<_>>()
+                    .join("& "),
+            ]
         } else {
-            vec!["-c".into(), lines.iter().map(|l| format!("echo {l}")).collect::<Vec<_>>().join("; ")]
+            vec![
+                "-c".into(),
+                lines
+                    .iter()
+                    .map(|l| format!("echo {l}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ]
         }
     }
 
@@ -6340,7 +8225,11 @@ mod tests {
 
     async fn wait_host_turns(count: &Path, n: usize) {
         for _ in 0..200 {
-            if std::fs::read_to_string(count).map(|s| s.matches("turno ").count()).unwrap_or(0) >= n {
+            if std::fs::read_to_string(count)
+                .map(|s| s.matches("turno ").count())
+                .unwrap_or(0)
+                >= n
+            {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -6365,7 +8254,10 @@ mod tests {
         assert_eq!(hosts.len(), 1, "um host por conversa: {raw}");
         assert_eq!(turns.len(), 2, "dois turnos no mesmo host: {raw}");
         let hid = hosts[0].trim_start_matches("host ");
-        assert!(turns.iter().all(|t| t.trim_start_matches("turno ") == hid), "{raw}");
+        assert!(
+            turns.iter().all(|t| t.trim_start_matches("turno ") == hid),
+            "{raw}"
+        );
         o.discard_host(id);
     }
 
@@ -6376,17 +8268,26 @@ mod tests {
     async fn host_result_com_erro_e_saida_zero_e_falha() {
         let dir = tempfile::tempdir().unwrap();
         let dbp = dir.path().join("f.db");
-        let o = Orchestrator::with_db(vec![Arc::new(HostResult::new(dir.path(), true))], Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(HostResult::new(dir.path(), true))],
+            Some(Db::open(&dbp).unwrap()),
+        );
         let id = o.submit(dir.path(), "hostresult", "oi").unwrap();
         match wait_final(&o, id).await {
             TaskState::Failed(msg) => assert!(msg.contains("agente informou falha"), "{msg}"),
             other => panic!("esperado Failed, veio {other:?}"),
         }
-        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+        assert!(o
+            .history(id)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
         o.discard_host(id);
 
         let dbp = dir.path().join("ok.db");
-        let o = Orchestrator::with_db(vec![Arc::new(HostResult::new(dir.path(), false))], Some(Db::open(&dbp).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(HostResult::new(dir.path(), false))],
+            Some(Db::open(&dbp).unwrap()),
+        );
         let id = o.submit(dir.path(), "hostresult", "oi").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.discard_host(id);
@@ -6417,11 +8318,26 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("sh")
         }
-        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            prompt: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
             CommandSpec::new("sh").stdin(prompt).cwd(cwd)
         }
-        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
-            Some(CommandSpec::new("sh").arg(self.0.to_string_lossy().into_owned()).cwd(cwd))
+        fn host_command(
+            &self,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> Option<CommandSpec> {
+            Some(
+                CommandSpec::new("sh")
+                    .arg(self.0.to_string_lossy().into_owned())
+                    .cwd(cwd),
+            )
         }
         fn host_message(&self, prompt: &str, id: &str) -> String {
             format!("{id}|{prompt}")
@@ -6437,7 +8353,11 @@ mod tests {
                 return vec![AgentEvent::Text(t.to_string())];
             }
             if l.contains("\"result\"") {
-                vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+                vec![AgentEvent::Result {
+                    ok: true,
+                    summary: "ok".into(),
+                    cost: None,
+                }]
             } else {
                 vec![]
             }
@@ -6459,7 +8379,10 @@ mod tests {
              while read l; do :; done\n",
         )
         .unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(HostSteer(script))], Some(Db::open(dir.path().join("t.db")).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(HostSteer(script))],
+            Some(Db::open(dir.path().join("t.db")).unwrap()),
+        );
         let id = o.submit(dir.path(), "hoststeer", "um").unwrap();
         let mut entregue = false;
         for _ in 0..100 {
@@ -6472,8 +8395,16 @@ mod tests {
         assert!(entregue, "o turno em andamento não aceitou a mensagem");
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let h = o.history(id);
-        assert!(h.iter().any(|e| matches!(e.inner(), AgentEvent::User(t) if t == "mudança de planos")), "{h:?}");
-        assert!(h.iter().any(|e| matches!(e.inner(), AgentEvent::Text(t) if t == "mudança de planos")), "{h:?}");
+        assert!(
+            h.iter()
+                .any(|e| matches!(e.inner(), AgentEvent::User(t) if t == "mudança de planos")),
+            "{h:?}"
+        );
+        assert!(
+            h.iter()
+                .any(|e| matches!(e.inner(), AgentEvent::Text(t) if t == "mudança de planos")),
+            "{h:?}"
+        );
         // Turno encerrado: não há o que guiar, quem chama põe na fila.
         assert!(!o.steer(id, "depois").await.unwrap());
         o.discard_host(id);
@@ -6510,11 +8441,26 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("sh")
         }
-        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            prompt: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
             CommandSpec::new("sh").stdin(prompt).cwd(cwd)
         }
-        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
-            Some(CommandSpec::new("sh").arg(self.0.to_string_lossy().into_owned()).cwd(cwd))
+        fn host_command(
+            &self,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> Option<CommandSpec> {
+            Some(
+                CommandSpec::new("sh")
+                    .arg(self.0.to_string_lossy().into_owned())
+                    .cwd(cwd),
+            )
         }
         fn host_message(&self, _prompt: &str, id: &str) -> String {
             id.to_string()
@@ -6527,7 +8473,11 @@ mod tests {
                 return vec![AgentEvent::Text(t.to_string())];
             }
             if l.contains("\"result\"") {
-                vec![AgentEvent::Result { ok: true, summary: "ok".into(), cost: None }]
+                vec![AgentEvent::Result {
+                    ok: true,
+                    summary: "ok".into(),
+                    cost: None,
+                }]
             } else {
                 vec![]
             }
@@ -6564,14 +8514,26 @@ mod tests {
                 .expect("o turno de segundo plano não apareceu sem um novo pedido")
                 .unwrap();
             match ev {
-                OrchestratorEvent::Agent { task, event: AgentEvent::Text(t) } if task == id && t == "acordei sozinho" => {
-                    assert!(viu_running, "o texto chegou sem a conversa estar trabalhando");
+                OrchestratorEvent::Agent {
+                    task,
+                    event: AgentEvent::Text(t),
+                } if task == id && t == "acordei sozinho" => {
+                    assert!(
+                        viu_running,
+                        "o texto chegou sem a conversa estar trabalhando"
+                    );
                     viu_texto = true;
                 }
-                OrchestratorEvent::StateChanged { task, state: TaskState::Running } if task == id && !viu_texto => {
+                OrchestratorEvent::StateChanged {
+                    task,
+                    state: TaskState::Running,
+                } if task == id && !viu_texto => {
                     viu_running = true;
                 }
-                OrchestratorEvent::StateChanged { task, state: TaskState::Completed } if task == id && viu_texto => {
+                OrchestratorEvent::StateChanged {
+                    task,
+                    state: TaskState::Completed,
+                } if task == id && viu_texto => {
                     fechou = true;
                 }
                 _ => {}
@@ -6624,7 +8586,11 @@ mod tests {
         let c = o.painel_da(id).unwrap();
         assert_eq!(c.host, SessionHostState::Stopped);
         assert_eq!(c.tarefa("tA").unwrap().status, BackgroundTaskState::Unknown);
-        assert_eq!(c.turno, TurnState::Completed, "o turno já tinha terminado bem");
+        assert_eq!(
+            c.turno,
+            TurnState::Completed,
+            "o turno já tinha terminado bem"
+        );
     }
 
     /// Reiniciar o Argus não transforma tarefa concluída em tarefa em execução,
@@ -6649,7 +8615,11 @@ mod tests {
                     subagent_type: "general-purpose".into(),
                     prompt: "p".into(),
                 },
-                AgentEvent::SubagentEnd { id: "feito".into(), ok: true, result: "r".into() },
+                AgentEvent::SubagentEnd {
+                    id: "feito".into(),
+                    ok: true,
+                    result: "r".into(),
+                },
                 AgentEvent::SubagentStart {
                     id: "solto".into(),
                     parent: None,
@@ -6669,12 +8639,23 @@ mod tests {
         // App fechado e reaberto sobre o mesmo banco.
         let o = Orchestrator::with_db(vec![], Some(Db::open(&dbp).unwrap()));
         let c = o.painel_da(id).expect("o painel volta do banco");
-        assert_eq!(c.tarefa("feito").unwrap().status, S::Succeeded, "o que terminou continua terminado");
+        assert_eq!(
+            c.tarefa("feito").unwrap().status,
+            S::Succeeded,
+            "o que terminou continua terminado"
+        );
         assert_eq!(c.tarefa("feito").unwrap().summary, "terminou");
         let solto = c.tarefa("solto").unwrap();
-        assert_eq!(solto.status, S::Unknown, "o que estava vivo não volta vivo nem vira sucesso");
+        assert_eq!(
+            solto.status,
+            S::Unknown,
+            "o que estava vivo não volta vivo nem vira sucesso"
+        );
         assert!(!solto.motivo.is_empty(), "e a causa fica registrada");
-        assert!(c.ativas().is_empty(), "nada volta como trabalho em andamento");
+        assert!(
+            c.ativas().is_empty(),
+            "nada volta como trabalho em andamento"
+        );
     }
 
     /// A contagem do trabalho em segundo plano soma a lista corrente da CLI e os
@@ -6689,13 +8670,36 @@ mod tests {
         let t = o.task(id).unwrap();
 
         o.record(id, &t, 1, AgentEvent::BackgroundTasks { live: 2 });
-        o.record(id, &t, 1, AgentEvent::SubagentDetached { id: "solto".into() });
+        o.record(
+            id,
+            &t,
+            1,
+            AgentEvent::SubagentDetached { id: "solto".into() },
+        );
         assert_eq!(o.background_live(id), 3);
 
         // Subagente comum terminando: não mexe no solto.
-        o.record(id, &t, 1, AgentEvent::SubagentEnd { id: "outro".into(), ok: true, result: String::new() });
+        o.record(
+            id,
+            &t,
+            1,
+            AgentEvent::SubagentEnd {
+                id: "outro".into(),
+                ok: true,
+                result: String::new(),
+            },
+        );
         assert_eq!(o.background_live(id), 3);
-        o.record(id, &t, 1, AgentEvent::SubagentEnd { id: "solto".into(), ok: true, result: String::new() });
+        o.record(
+            id,
+            &t,
+            1,
+            AgentEvent::SubagentEnd {
+                id: "solto".into(),
+                ok: true,
+                result: String::new(),
+            },
+        );
         assert_eq!(o.background_live(id), 2);
 
         // A lista é o valor corrente, não um acumulado.
@@ -6706,19 +8710,31 @@ mod tests {
         o.discard_host(id);
         let aviso = loop {
             match rx.try_recv() {
-                Ok(OrchestratorEvent::Agent { event: AgentEvent::Notice { text, .. }, .. }) => break Some(text),
+                Ok(OrchestratorEvent::Agent {
+                    event: AgentEvent::Notice { text, .. },
+                    ..
+                }) => break Some(text),
                 Ok(_) => continue,
                 Err(_) => break None,
             }
         };
-        assert_eq!(aviso.as_deref(), Some("1 tarefa encerrada em segundo plano junto com o processo do agente"));
+        assert_eq!(
+            aviso.as_deref(),
+            Some("1 tarefa encerrada em segundo plano junto com o processo do agente")
+        );
         assert_eq!(o.background_live(id), 0, "o descarte zera a contagem");
 
         // Sem trabalho de pé, o descarte é mudo: aviso só quando morreu algo.
         let mut rx = o.subscribe();
         o.discard_host(id);
         assert!(
-            !matches!(rx.try_recv(), Ok(OrchestratorEvent::Agent { event: AgentEvent::Notice { .. }, .. })),
+            !matches!(
+                rx.try_recv(),
+                Ok(OrchestratorEvent::Agent {
+                    event: AgentEvent::Notice { .. },
+                    ..
+                })
+            ),
             "descarte sem trabalho vivo não avisa nada"
         );
     }
@@ -6745,7 +8761,13 @@ mod tests {
     }
 
     fn pids_do_host(o: &Orchestrator, id: TaskId) -> Vec<u32> {
-        o.inner.host_pids.lock().unwrap().get(&id).cloned().unwrap_or_default()
+        o.inner
+            .host_pids
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// O turno que responde não pode encerrar a CLI: o mesmo processo atende o
@@ -6761,23 +8783,49 @@ mod tests {
                 dir.path(),
                 "claude",
                 "Responda apenas: um",
-                SubmitOptions { model: Some("claude-haiku-4-5-20251001".into()), ..Default::default() },
+                SubmitOptions {
+                    model: Some("claude-haiku-4-5-20251001".into()),
+                    ..Default::default()
+                },
             )
             .unwrap();
-        assert_eq!(wait_final_real(&o, id).await, TaskState::Completed, "turno 1 nao completou");
+        assert_eq!(
+            wait_final_real(&o, id).await,
+            TaskState::Completed,
+            "turno 1 nao completou"
+        );
         let pids = pids_do_host(&o, id);
         assert_eq!(pids.len(), 1, "turno 1 devia abrir um host: {pids:?}");
-        assert!(pid_vivo(pids[0]), "a CLI morreu depois de responder o turno 1 (pid {})", pids[0]);
+        assert!(
+            pid_vivo(pids[0]),
+            "a CLI morreu depois de responder o turno 1 (pid {})",
+            pids[0]
+        );
 
         o.reply(id, "Responda apenas: dois").unwrap();
-        assert_eq!(wait_final_real(&o, id).await, TaskState::Completed, "turno 2 nao completou");
+        assert_eq!(
+            wait_final_real(&o, id).await,
+            TaskState::Completed,
+            "turno 2 nao completou"
+        );
         let depois = pids_do_host(&o, id);
-        assert_eq!(depois, pids, "turno 2 abriu outra CLI em vez de reaproveitar: {depois:?}");
-        assert!(pid_vivo(depois[0]), "a CLI morreu depois do turno 2 (pid {})", depois[0]);
+        assert_eq!(
+            depois, pids,
+            "turno 2 abriu outra CLI em vez de reaproveitar: {depois:?}"
+        );
+        assert!(
+            pid_vivo(depois[0]),
+            "a CLI morreu depois do turno 2 (pid {})",
+            depois[0]
+        );
 
         o.discard_host(id);
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert!(!pid_vivo(depois[0]), "o host ficou vivo depois do descarte (pid {})", depois[0]);
+        assert!(
+            !pid_vivo(depois[0]),
+            "o host ficou vivo depois do descarte (pid {})",
+            depois[0]
+        );
     }
 
     #[tokio::test]
@@ -6805,7 +8853,11 @@ mod tests {
     async fn stale_result_does_not_end_turn() {
         let dir = tempfile::tempdir().unwrap();
         let count = dir.path().join("contagem.txt");
-        let script = dir.path().join(if cfg!(windows) { "stale.cmd" } else { "stale.sh" });
+        let script = dir.path().join(if cfg!(windows) {
+            "stale.cmd"
+        } else {
+            "stale.sh"
+        });
         let c = count.to_string_lossy().replace('\\', "/");
         let body = if cfg!(windows) {
             format!(
@@ -6826,8 +8878,16 @@ mod tests {
         o.reply(id, "dois").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let raw = std::fs::read_to_string(&count).unwrap();
-        assert_eq!(raw.lines().filter(|l| l.starts_with("host ")).count(), 1, "{raw}");
-        assert_eq!(raw.lines().filter(|l| l.starts_with("turno ")).count(), 2, "{raw}");
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("host ")).count(),
+            1,
+            "{raw}"
+        );
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("turno ")).count(),
+            2,
+            "{raw}"
+        );
         o.discard_host(id);
     }
 
@@ -6837,7 +8897,11 @@ mod tests {
     async fn host_without_correlation_is_discarded() {
         let dir = tempfile::tempdir().unwrap();
         let count = dir.path().join("contagem.txt");
-        let script = dir.path().join(if cfg!(windows) { "sem correlacao.cmd" } else { "sem-correlacao.sh" });
+        let script = dir.path().join(if cfg!(windows) {
+            "sem correlacao.cmd"
+        } else {
+            "sem-correlacao.sh"
+        });
         let c = count.to_string_lossy().replace('\\', "/");
         let body = if cfg!(windows) {
             format!(
@@ -6858,8 +8922,16 @@ mod tests {
         o.reply(id, "dois").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let raw = std::fs::read_to_string(&count).unwrap();
-        assert_eq!(raw.lines().filter(|l| l.starts_with("host ")).count(), 2, "{raw}");
-        assert_eq!(raw.lines().filter(|l| l.starts_with("turno ")).count(), 2, "{raw}");
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("host ")).count(),
+            2,
+            "{raw}"
+        );
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("turno ")).count(),
+            2,
+            "{raw}"
+        );
         o.discard_host(id);
     }
 
@@ -6876,8 +8948,16 @@ mod tests {
         o.reply(id, "dois").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let raw = std::fs::read_to_string(&count).unwrap();
-        assert_eq!(raw.lines().filter(|l| l.starts_with("host ")).count(), 1, "um host por conversa: {raw}");
-        assert_eq!(raw.lines().filter(|l| l.starts_with("turno ")).count(), 2, "dois turnos no mesmo host: {raw}");
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("host ")).count(),
+            1,
+            "um host por conversa: {raw}"
+        );
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("turno ")).count(),
+            2,
+            "dois turnos no mesmo host: {raw}"
+        );
         o.discard_host(id);
     }
 
@@ -6894,8 +8974,16 @@ mod tests {
         o.reply(id, "dois").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let raw = std::fs::read_to_string(&count).unwrap();
-        assert_eq!(raw.lines().filter(|l| l.starts_with("host ")).count(), 1, "{raw}");
-        assert_eq!(raw.lines().filter(|l| l.starts_with("turno ")).count(), 2, "{raw}");
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("host ")).count(),
+            1,
+            "{raw}"
+        );
+        assert_eq!(
+            raw.lines().filter(|l| l.starts_with("turno ")).count(),
+            2,
+            "{raw}"
+        );
         o.discard_host(id);
     }
 
@@ -6908,7 +8996,11 @@ mod tests {
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let mut got = false;
         while let Ok(ev) = rx.try_recv() {
-            if let OrchestratorEvent::Agent { event: AgentEvent::Text(t), .. } = ev {
+            if let OrchestratorEvent::Agent {
+                event: AgentEvent::Text(t),
+                ..
+            } = ev
+            {
                 got |= t == "ola";
             }
         }
@@ -6931,7 +9023,10 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert!(matches!(o.reply(id, "y"), Err(OrchestratorError::Busy)));
-        assert!(matches!(o.shell_do_usuario(id, "echo b").await, Err(OrchestratorError::Busy)));
+        assert!(matches!(
+            o.shell_do_usuario(id, "echo b").await,
+            Err(OrchestratorError::Busy)
+        ));
         assert!(longo.await.unwrap().unwrap());
         assert!(o.shell_do_usuario(id, "echo b").await.unwrap());
         let r = o.reply(id, "y");
@@ -6955,12 +9050,19 @@ mod tests {
 
     #[test]
     fn aviso_de_retrato_parcial_em_pt_br() {
-        let mut p = crate::checkpoints::Pulados { arquivos: 12345, bytes: 2_254_857_830, ..Default::default() };
+        let mut p = crate::checkpoints::Pulados {
+            arquivos: 12345,
+            bytes: 2_254_857_830,
+            ..Default::default()
+        };
         for d in ["a/b/", "c/d/", "e/f/", "g/h/"] {
             p.prefixos.insert(d.to_string());
         }
         let t = aviso_retrato_parcial(&p);
-        assert!(t.contains("12.345 arquivos novos ficaram de fora (2150,4 MB)"), "{t}");
+        assert!(
+            t.contains("12.345 arquivos novos ficaram de fora (2150,4 MB)"),
+            "{t}"
+        );
         assert!(t.contains("em a/b/, c/d/, e/f/ e mais 1"), "{t}");
         assert_eq!(int_pt(999), "999");
         assert_eq!(int_pt(1000), "1.000");
@@ -6971,12 +9073,28 @@ mod tests {
     #[test]
     fn comando_liberado_troca_o_host_mas_resume_e_add_dir_nao() {
         let linha = |extra: &[&str]| -> Vec<String> {
-            let mut v: Vec<String> = ["-p", "--input-format", "stream-json", "--allowedTools", "Bash(git status:*)", "Edit"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
+            let mut v: Vec<String> = [
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--allowedTools",
+                "Bash(git status:*)",
+                "Edit",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
             v.extend(extra.iter().map(|s| s.to_string()));
-            v.extend(["--disallowedTools", "Bash(git push --force:*)", "--permission-mode", "auto"].iter().map(|s| s.to_string()));
+            v.extend(
+                [
+                    "--disallowedTools",
+                    "Bash(git push --force:*)",
+                    "--permission-mode",
+                    "auto",
+                ]
+                .iter()
+                .map(|s| s.to_string()),
+            );
             v
         };
         let chave = |args: Vec<String>, session: Option<&str>| HostKey {
@@ -6988,12 +9106,24 @@ mod tests {
         };
         assert_eq!(
             permission_args(&linha(&[])),
-            ["--allowedTools", "Bash(git status:*)", "Edit", "--disallowedTools", "Bash(git push --force:*)", "--permission-mode", "auto"]
+            [
+                "--allowedTools",
+                "Bash(git status:*)",
+                "Edit",
+                "--disallowedTools",
+                "Bash(git push --force:*)",
+                "--permission-mode",
+                "auto"
+            ]
         );
         let aberto = chave(linha(&[]), None);
         // Turno seguinte: `--resume` e um anexo novo não trocam o processo.
         let mut seguinte = linha(&[]);
-        seguinte.extend(["--resume", "s1", "--add-dir", "/anexos/64"].iter().map(|s| s.to_string()));
+        seguinte.extend(
+            ["--resume", "s1", "--add-dir", "/anexos/64"]
+                .iter()
+                .map(|s| s.to_string()),
+        );
         assert!(aberto.matches(&chave(seguinte, Some("s1"))));
         // Um comando liberado entra no meio da lista: o processo é trocado.
         assert!(!aberto.matches(&chave(linha(&["Bash(pacman -Q:*)"]), Some("s1"))));
@@ -7041,12 +9171,29 @@ mod tests {
         for a in [
             vec!["init", "-q"],
             vec!["-c", "user.email=t@t", "-c", "user.name=t", "add", "."],
-            vec!["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"],
+            vec![
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
         ] {
             git(&proj, &a).await.unwrap();
         }
-        let write = if cfg!(windows) { "echo novo> b.txt" } else { "echo novo > b.txt" };
-        let args = if cfg!(windows) { vec!["/c".into(), write.into()] } else { vec!["-c".into(), write.into()] };
+        let write = if cfg!(windows) {
+            "echo novo> b.txt"
+        } else {
+            "echo novo > b.txt"
+        };
+        let args = if cfg!(windows) {
+            vec!["/c".into(), write.into()]
+        } else {
+            vec!["-c".into(), write.into()]
+        };
         let o = Orchestrator::new(vec![Arc::new(Fake(args))]);
         let id = o.submit(&proj, "fake", "x").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
@@ -7073,7 +9220,9 @@ mod tests {
         std::fs::create_dir(&proj).unwrap();
         git_repo(&proj).await;
         let dbp = root.path().join("h.db");
-        let mk = |args: Vec<String>| Orchestrator::with_db(vec![Arc::new(Fake(args))], Some(Db::open(&dbp).unwrap()));
+        let mk = |args: Vec<String>| {
+            Orchestrator::with_db(vec![Arc::new(Fake(args))], Some(Db::open(&dbp).unwrap()))
+        };
 
         let o = mk(script_args(&["SESSION:s1", "USAGE"]));
         let mut rx = o.subscribe();
@@ -7085,7 +9234,16 @@ mod tests {
         std::fs::write(wt.join("nao-aplicado.txt"), "x").unwrap();
         // Direto: a pasta do projeto fica como está.
         let direct = o
-            .submit_with(&proj, "fake", "direto", SubmitOptions { model: None, mode: Some(WorkMode::Direct), ..Default::default() })
+            .submit_with(
+                &proj,
+                "fake",
+                "direto",
+                SubmitOptions {
+                    model: None,
+                    mode: Some(WorkMode::Direct),
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(wait_final(&o, direct).await, TaskState::Completed);
         std::fs::write(proj.join("local.txt"), "meu").unwrap();
@@ -7093,11 +9251,19 @@ mod tests {
         o.delete(iso).await.unwrap();
         assert!(o.task(iso).is_none());
         assert!(!wt.exists(), "o worktree sai");
-        let branches = git(&proj, &["branch", "--list", &branch_name(iso)]).await.unwrap();
+        let branches = git(&proj, &["branch", "--list", &branch_name(iso)])
+            .await
+            .unwrap();
         assert!(branches.trim().is_empty(), "a branch sai: {branches}");
         o.delete(direct).await.unwrap();
-        assert!(proj.join("local.txt").exists() && proj.join("a.txt").exists(), "modo direto não toca na pasta");
-        assert!(matches!(o.delete(direct).await, Err(OrchestratorError::UnknownTask(_))));
+        assert!(
+            proj.join("local.txt").exists() && proj.join("a.txt").exists(),
+            "modo direto não toca na pasta"
+        );
+        assert!(matches!(
+            o.delete(direct).await,
+            Err(OrchestratorError::UnknownTask(_))
+        ));
         let mut removed = Vec::new();
         while let Ok(ev) = rx.try_recv() {
             if let OrchestratorEvent::Removed { task } = ev {
@@ -7108,7 +9274,11 @@ mod tests {
         let db = o.db().unwrap();
         assert!(db.list_tasks().unwrap().is_empty());
         assert!(db.list_events(iso as i64).unwrap().is_empty());
-        assert_eq!(db.usage_rows(crate::db::TimeRange::all()).unwrap().len(), 2, "o consumo continua nas métricas");
+        assert_eq!(
+            db.usage_rows(crate::db::TimeRange::all()).unwrap().len(),
+            2,
+            "o consumo continua nas métricas"
+        );
         drop(o);
 
         // Recarregada do disco: nada volta e o id não é reaproveitado.
@@ -7116,7 +9286,16 @@ mod tests {
         assert!(o.tasks().is_empty());
         // Turno rodando: é cancelado antes da exclusão.
         let busy = o
-            .submit_with(&proj, "fake", "longo", SubmitOptions { model: None, mode: Some(WorkMode::Direct), ..Default::default() })
+            .submit_with(
+                &proj,
+                "fake",
+                "longo",
+                SubmitOptions {
+                    model: None,
+                    mode: Some(WorkMode::Direct),
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert!(busy > direct);
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -7160,12 +9339,19 @@ mod tests {
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let mut got = Vec::new();
         while let Ok(ev) = rx.try_recv() {
-            if let OrchestratorEvent::Agent { event: AgentEvent::Text(t), .. } = ev {
+            if let OrchestratorEvent::Agent {
+                event: AgentEvent::Text(t),
+                ..
+            } = ev
+            {
                 got.push(t);
             }
         }
         assert!(got.iter().any(|t| t == prompt), "{got:?}");
-        assert!(o.inner.cancels.lock().unwrap().is_empty(), "mapa de cancelamento não foi limpo");
+        assert!(
+            o.inner.cancels.lock().unwrap().is_empty(),
+            "mapa de cancelamento não foi limpo"
+        );
     }
 
     /// Resposta vinda de um cartão: o agente recebe o mesmo texto de um `reply`
@@ -7182,23 +9368,40 @@ mod tests {
         let id = o.submit(dir.path(), "fake", "primeiro").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
 
-        o.reply_answering(id, "Escopo: Publicar", vec![vec!["Publicar".into()]], vec![String::new()]).unwrap();
+        o.reply_answering(
+            id,
+            "Escopo: Publicar",
+            vec![vec!["Publicar".into()]],
+            vec![String::new()],
+        )
+        .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
 
         let hist = o.history(id);
         // Só o pedido inicial é fala do usuário; a resposta do cartão não.
-        let falas: Vec<&str> = hist.iter().filter_map(|e| match e {
-            AgentEvent::User(t) => Some(t.as_str()),
-            _ => None,
-        }).collect();
+        let falas: Vec<&str> = hist
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::User(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
         assert_eq!(falas, ["primeiro"], "{hist:#?}");
         let resposta = hist.iter().find_map(|e| match e {
-            AgentEvent::AskAnswered { text, picked, extra } => Some((text.clone(), picked.clone(), extra.clone())),
+            AgentEvent::AskAnswered {
+                text,
+                picked,
+                extra,
+            } => Some((text.clone(), picked.clone(), extra.clone())),
             _ => None,
         });
         assert_eq!(
             resposta,
-            Some(("Escopo: Publicar".into(), vec![vec!["Publicar".to_string()]], vec![String::new()]))
+            Some((
+                "Escopo: Publicar".into(),
+                vec![vec!["Publicar".to_string()]],
+                vec![String::new()]
+            ))
         );
     }
 
@@ -7206,11 +9409,21 @@ mod tests {
     async fn reply_resumes_session_and_persists() {
         let dir = tempfile::tempdir().unwrap();
         let mk = |db| {
-            Orchestrator::with_db(vec![Arc::new(Fake(script_args(&["SESSION:abc", "ola", "USAGE"])))], db)
+            Orchestrator::with_db(
+                vec![Arc::new(Fake(script_args(&[
+                    "SESSION:abc",
+                    "ola",
+                    "USAGE",
+                ])))],
+                db,
+            )
         };
         let dbp = dir.path().join("h.db");
         let o = mk(Some(Db::open(&dbp).unwrap()));
-        assert!(matches!(o.reply(99, "x"), Err(OrchestratorError::UnknownTask(99))));
+        assert!(matches!(
+            o.reply(99, "x"),
+            Err(OrchestratorError::UnknownTask(99))
+        ));
         let id = o.submit(dir.path(), "fake", "primeiro").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         assert_eq!(o.task(id).unwrap().session_id.as_deref(), Some("abc"));
@@ -7221,24 +9434,45 @@ mod tests {
         // A resposta veio sem consumo (como um comando de barra que a própria CLI
         // resolve): não conta como turno nem grava linha de uso.
         assert_eq!(o.task(id).unwrap().turns, 1);
-        assert_eq!(o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap().len(), 1);
+        assert_eq!(
+            o.db()
+                .unwrap()
+                .usage_rows(crate::db::TimeRange::all())
+                .unwrap()
+                .len(),
+            1
+        );
         // Com consumo, conta: o provedor falso ecoa "USAGE", que vira um evento de uso.
         o.reply(id, "USAGE").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         assert_eq!(o.task(id).unwrap().turns, 2);
-        let rows = o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap();
+        let rows = o
+            .db()
+            .unwrap()
+            .usage_rows(crate::db::TimeRange::all())
+            .unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| r.turn.is_some()));
         assert_ne!(rows[0].turn, rows[1].turn);
-        assert_eq!(crate::metrics::by_project(&rows, &crate::metrics::Pricing::default())[0].turns, 2);
+        assert_eq!(
+            crate::metrics::by_project(&rows, &crate::metrics::Pricing::default())[0].turns,
+            2
+        );
 
         let h = o.history(id);
         assert_eq!(h.first(), Some(&AgentEvent::User("primeiro".into())));
         assert!(h.contains(&AgentEvent::Session("abc".into())));
         assert!(h.contains(&AgentEvent::User("segunda mensagem".into())));
         // Segundo turno ecoa o prompt (stdin) no mesmo diretório.
-        assert!(h.contains(&AgentEvent::Text("segunda mensagem".into())), "{h:?}");
-        let usage = o.db().unwrap().usage_by_project(crate::db::TimeRange::all()).unwrap();
+        assert!(
+            h.contains(&AgentEvent::Text("segunda mensagem".into())),
+            "{h:?}"
+        );
+        let usage = o
+            .db()
+            .unwrap()
+            .usage_by_project(crate::db::TimeRange::all())
+            .unwrap();
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].input_tokens, 20);
         drop(o);
@@ -7256,8 +9490,14 @@ mod tests {
     #[tokio::test]
     async fn fork_outside_claude_is_created_by_argus() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(Fake(script_args(&["SESSION:abc", "ola"])))], Some(Db::open(dir.path().join("f.db")).unwrap()));
-        assert!(matches!(o.fork(42), Err(OrchestratorError::UnknownTask(42))));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(Fake(script_args(&["SESSION:abc", "ola"])))],
+            Some(Db::open(dir.path().join("f.db")).unwrap()),
+        );
+        assert!(matches!(
+            o.fork(42),
+            Err(OrchestratorError::UnknownTask(42))
+        ));
         let id = o.submit(dir.path(), "fake", "primeiro").unwrap();
         wait_final(&o, id).await;
         let fork_id = o.fork(id).unwrap();
@@ -7267,11 +9507,19 @@ mod tests {
         assert_eq!(fork.session_id, None);
         assert!(fork.handoff);
         assert!(fork.prompt.contains(&format!("ramo de #{id}")));
-        assert!(o.history(fork_id).contains(&AgentEvent::User("primeiro".into())));
+        assert!(o
+            .history(fork_id)
+            .contains(&AgentEvent::User("primeiro".into())));
         let db = o.db().unwrap();
-        assert!(db.get_setting(&crate::agents::todos::fork_key(fork_id)).unwrap().is_none());
+        assert!(db
+            .get_setting(&crate::agents::todos::fork_key(fork_id))
+            .unwrap()
+            .is_none());
         assert!(db.get_task(fork_id as i64).unwrap().unwrap().handoff);
-        let reloaded = Orchestrator::with_db(vec![Arc::new(Fake(echo_args("ola")))], Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let reloaded = Orchestrator::with_db(
+            vec![Arc::new(Fake(echo_args("ola")))],
+            Some(Db::open(dir.path().join("f.db")).unwrap()),
+        );
         let t = reloaded.task(fork_id).unwrap();
         assert_eq!(t.fork_of, Some(id));
         assert!(t.handoff);
@@ -7291,9 +9539,14 @@ mod tests {
         } else {
             format!("#!/bin/sh\nread ini\nread abertura\necho '{init}'\necho '{err}'\nsleep 1\n")
         };
-        let path = dir.path().join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
+        let path = dir
+            .path()
+            .join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
         std::fs::write(&path, script).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeAcp(path))],
+            Some(Db::open(dir.path().join("f.db")).unwrap()),
+        );
         let id = o.submit(dir.path(), "fake-acp", "oi").unwrap();
         let st = wait_final(&o, id).await;
         match st {
@@ -7305,7 +9558,12 @@ mod tests {
             .iter()
             .filter(|e| matches!(e, AgentEvent::Result { ok: false, .. }))
             .count();
-        assert_eq!(erros, 1, "o erro da abertura não pode virar dois resultados: {:?}", o.history(id));
+        assert_eq!(
+            erros,
+            1,
+            "o erro da abertura não pode virar dois resultados: {:?}",
+            o.history(id)
+        );
     }
 
     /// Conversa ACP cujo processo morreu (app reiniciado, por exemplo). O turno
@@ -7336,9 +9594,14 @@ mod tests {
                 "#!/bin/sh\nif [ -f \"{m}\" ]; then\n echo '{init}'\n echo '{perdida}'\n echo '{s2}'\n echo '{p2}'\nelse\n touch \"{m}\"\n echo '{init}'\n echo '{s1}'\n echo '{p1}'\nfi\nsleep 5\n"
             )
         };
-        let path = dir.path().join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
+        let path = dir
+            .path()
+            .join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
         std::fs::write(&path, script).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeAcp(path))],
+            Some(Db::open(dir.path().join("f.db")).unwrap()),
+        );
         let id = o.submit(dir.path(), "fake-acp", "um").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         assert_eq!(o.task(id).unwrap().session_id.as_deref(), Some("ses_1"));
@@ -7347,11 +9610,20 @@ mod tests {
         // fechar e reabrir o Argus.
         o.discard_acp_host(id);
         o.reply(id, "dois").unwrap();
-        assert_eq!(wait_final(&o, id).await, TaskState::Completed, "a sessão perdida nao pode derrubar o turno");
-        assert_eq!(o.task(id).unwrap().session_id.as_deref(), Some("ses_2"), "a conversa segue na sessão nova");
+        assert_eq!(
+            wait_final(&o, id).await,
+            TaskState::Completed,
+            "a sessão perdida nao pode derrubar o turno"
+        );
+        assert_eq!(
+            o.task(id).unwrap().session_id.as_deref(),
+            Some("ses_2"),
+            "a conversa segue na sessão nova"
+        );
         let h = o.history(id);
         assert!(
-            !h.iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })),
+            !h.iter()
+                .any(|e| matches!(e, AgentEvent::Result { ok: false, .. })),
             "retomar numa sessão nova não é falha: {h:?}"
         );
         o.discard_acp_host(id);
@@ -7370,8 +9642,14 @@ mod tests {
             vec![Arc::new(super::super::acp::AcpProvider::new())],
             Some(Db::open(dir.path().join("f.db")).unwrap()),
         );
-        let id = o.submit(dir.path(), "opencode-acp", "Responda apenas: um").unwrap();
-        assert_eq!(wait_final_real(&o, id).await, TaskState::Completed, "turno 1 nao completou");
+        let id = o
+            .submit(dir.path(), "opencode-acp", "Responda apenas: um")
+            .unwrap();
+        assert_eq!(
+            wait_final_real(&o, id).await,
+            TaskState::Completed,
+            "turno 1 nao completou"
+        );
         let primeira = o.task(id).unwrap().session_id;
         assert!(primeira.is_some(), "turno 1 nao abriu sessao");
 
@@ -7388,7 +9666,8 @@ mod tests {
         );
         let h = o.history(id);
         assert!(
-            !h.iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })),
+            !h.iter()
+                .any(|e| matches!(e, AgentEvent::Result { ok: false, .. })),
             "o turno de recuperacao nao pode virar erro na conversa: {h:?}"
         );
         o.discard_acp_host(id);
@@ -7405,13 +9684,21 @@ mod tests {
         } else {
             format!("#!/bin/sh\necho '{init}'\necho '{session}'\nsleep 2\necho '{stop}'\n")
         };
-        let path = dir.path().join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
+        let path = dir
+            .path()
+            .join(if cfg!(windows) { "acp.cmd" } else { "acp.sh" });
         std::fs::write(&path, script).unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join("f.db")).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(FakeAcp(path))],
+            Some(Db::open(dir.path().join("f.db")).unwrap()),
+        );
         let id = o.submit(dir.path(), "fake-acp", "oi").unwrap();
         // Cancela depois da sessão aberta, antes da resposta com stopReason.
         for _ in 0..200 {
-            if o.history(id).iter().any(|e| matches!(e, AgentEvent::Session(_))) {
+            if o.history(id)
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Session(_)))
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -7419,7 +9706,11 @@ mod tests {
         o.cancel(id).unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Cancelled);
         let h = o.history(id);
-        assert!(!h.iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })), "cancelamento confirmado não é falha: {h:?}");
+        assert!(
+            !h.iter()
+                .any(|e| matches!(e, AgentEvent::Result { ok: false, .. })),
+            "cancelamento confirmado não é falha: {h:?}"
+        );
     }
 
     /// ACP também pode fechar a sessão com `stopReason: cancelled` sem o
@@ -7431,15 +9722,23 @@ mod tests {
         let run = |stop: &str, db: &str| {
             let init = r#"{"jsonrpc":"2.0","id":"argus-acp-1","result":{}}"#;
             let session = r#"{"jsonrpc":"2.0","id":"argus-acp-2","result":{"sessionId":"ses_1"}}"#;
-            let prompt = format!(r#"{{"jsonrpc":"2.0","id":"argus-acp-3","result":{{"stopReason":"{stop}","usage":{{}}}}}}"#);
+            let prompt = format!(
+                r#"{{"jsonrpc":"2.0","id":"argus-acp-3","result":{{"stopReason":"{stop}","usage":{{}}}}}}"#
+            );
             let script = if cfg!(windows) {
                 format!("@echo off\r\nset /p ini=\r\necho {init}\r\nset /p abertura=\r\necho {session}\r\nset /p pedido=\r\necho {prompt}\r\nping -n 2 127.0.0.1 >NUL\r\n")
             } else {
                 format!("#!/bin/sh\nread ini\necho '{init}'\nread abertura\necho '{session}'\nread pedido\necho '{prompt}'\nsleep 1\n")
             };
-            let path = dir.path().join(format!("acp-{db}.{}", if cfg!(windows) { "cmd" } else { "sh" }));
+            let path = dir.path().join(format!(
+                "acp-{db}.{}",
+                if cfg!(windows) { "cmd" } else { "sh" }
+            ));
             std::fs::write(&path, script).unwrap();
-            let o = Orchestrator::with_db(vec![Arc::new(FakeAcp(path))], Some(Db::open(dir.path().join(db)).unwrap()));
+            let o = Orchestrator::with_db(
+                vec![Arc::new(FakeAcp(path))],
+                Some(Db::open(dir.path().join(db)).unwrap()),
+            );
             let id = o.submit(dir.path(), "fake-acp", "oi").unwrap();
             (o, id)
         };
@@ -7449,12 +9748,18 @@ mod tests {
             TaskState::Failed(msg) => assert!(msg.contains("agente informou falha"), "{msg}"),
             other => panic!("esperado Failed, veio {other:?}"),
         }
-        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+        assert!(o
+            .history(id)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
         o.discard_acp_host(id);
 
         let (o, id) = run("end_turn", "ok.db");
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        assert!(!o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
+        assert!(!o
+            .history(id)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Result { ok: false, .. })));
         o.discard_acp_host(id);
     }
 
@@ -7464,7 +9769,10 @@ mod tests {
         let o = Orchestrator::new(vec![Arc::new(Fake(echo_args("ola")))]);
         let id = o.submit(dir.path(), "fake", "x").unwrap();
         wait_final(&o, id).await;
-        assert!(matches!(o.reply(id, "y"), Err(OrchestratorError::NoSession)));
+        assert!(matches!(
+            o.reply(id, "y"),
+            Err(OrchestratorError::NoSession)
+        ));
     }
 
     /// Provedor que registra o comando de cada turno (modelo, aviso de ambiente,
@@ -7487,7 +9795,11 @@ mod tests {
             self.id
         }
         fn display_name(&self) -> &str {
-            if self.id == "um" { "Agente Um" } else { "Agente Dois" }
+            if self.id == "um" {
+                "Agente Um"
+            } else {
+                "Agente Dois"
+            }
         }
         fn detect(&self) -> Option<PathBuf> {
             None
@@ -7501,7 +9813,13 @@ mod tests {
         fn default_model(&self) -> Option<String> {
             self.default_model.map(str::to_string)
         }
-        fn task_command(&self, p: &str, cwd: &Path, session: Option<&str>, o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            p: &str,
+            cwd: &Path,
+            session: Option<&str>,
+            o: &TurnOptions,
+        ) -> CommandSpec {
             self.seen.lock().unwrap().push(Seen {
                 provider: self.id,
                 prompt: p.to_string(),
@@ -7510,7 +9828,11 @@ mod tests {
                 opts: o.clone(),
             });
             let mut c = CommandSpec::new(if cfg!(windows) { "cmd" } else { "sh" }).cwd(cwd);
-            c.args = script_args(&[&format!("SESSION:ses-{}", self.id), &format!("resposta do {}", self.id), "USAGE"]);
+            c.args = script_args(&[
+                &format!("SESSION:ses-{}", self.id),
+                &format!("resposta do {}", self.id),
+                "USAGE",
+            ]);
             c
         }
         fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
@@ -7520,16 +9842,31 @@ mod tests {
             }
             if l == "USAGE" {
                 // Sem modelo, como o opencode: o orquestrador preenche com o da tarefa.
-                return vec![AgentEvent::Usage(crate::agents::provider::TokenUsage { input_tokens: 10, ..Default::default() })];
+                return vec![AgentEvent::Usage(crate::agents::provider::TokenUsage {
+                    input_tokens: 10,
+                    ..Default::default()
+                })];
             }
-            if l.is_empty() { vec![] } else { vec![AgentEvent::Text(l.to_string())] }
+            if l.is_empty() {
+                vec![]
+            } else {
+                vec![AgentEvent::Text(l.to_string())]
+            }
         }
     }
 
     fn spies() -> (Vec<Arc<dyn AgentProvider>>, Arc<Mutex<Vec<Seen>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let a: Arc<dyn AgentProvider> = Arc::new(Spy { id: "um", default_model: None, seen: seen.clone() });
-        let b: Arc<dyn AgentProvider> = Arc::new(Spy { id: "dois", default_model: Some("x/padrao"), seen: seen.clone() });
+        let a: Arc<dyn AgentProvider> = Arc::new(Spy {
+            id: "um",
+            default_model: None,
+            seen: seen.clone(),
+        });
+        let b: Arc<dyn AgentProvider> = Arc::new(Spy {
+            id: "dois",
+            default_model: Some("x/padrao"),
+            seen: seen.clone(),
+        });
         (vec![a, b], seen)
     }
 
@@ -7538,7 +9875,16 @@ mod tests {
         for a in [
             vec!["init", "-q"],
             vec!["-c", "user.email=t@t", "-c", "user.name=t", "add", "."],
-            vec!["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"],
+            vec![
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
         ] {
             git(dir, &a).await.unwrap();
         }
@@ -7553,10 +9899,31 @@ mod tests {
             git_repo(dir).await;
             let base: String = (1..=30).map(|i| format!("l{i}\n")).collect();
             std::fs::write(dir.join("b.txt"), &base).unwrap();
-            git(dir, &["-c", "user.email=t@t", "-c", "user.name=t", "add", "."]).await.unwrap();
-            git(dir, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "b"]).await.unwrap();
+            git(
+                dir,
+                &["-c", "user.email=t@t", "-c", "user.name=t", "add", "."],
+            )
+            .await
+            .unwrap();
+            git(
+                dir,
+                &[
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "user.name=t",
+                    "commit",
+                    "-q",
+                    "-m",
+                    "b",
+                ],
+            )
+            .await
+            .unwrap();
             // Dois trechos longe um do outro em b.txt, a.txt alterado e um arquivo novo.
-            let changed = base.replace("l2\n", "l2 mudou\n").replace("l28\n", "l28 mudou\n");
+            let changed = base
+                .replace("l2\n", "l2 mudou\n")
+                .replace("l28\n", "l28 mudou\n");
             std::fs::write(dir.join("b.txt"), &changed).unwrap();
             std::fs::write(dir.join("a.txt"), "outro\n").unwrap();
             std::fs::write(dir.join("novo.txt"), "n\n").unwrap();
@@ -7567,18 +9934,35 @@ mod tests {
             let hunks: Vec<&str> = diff.lines().filter(|l| l.starts_with("@@")).collect();
             assert_eq!(hunks.len(), 2, "{diff}");
             // Só o segundo trecho volta; o primeiro continua.
-            revert_hunk_in(dir, "b.txt", hunks[1], isolated).await.unwrap();
+            revert_hunk_in(dir, "b.txt", hunks[1], isolated)
+                .await
+                .unwrap();
             let now = std::fs::read_to_string(dir.join("b.txt")).unwrap();
-            assert!(now.contains("l2 mudou") && !now.contains("l28 mudou"), "{now}");
-            assert!(matches!(revert_hunk_in(dir, "b.txt", "@@ -90,1 +90,1 @@", isolated).await, Err(OrchestratorError::Git(_))));
+            assert!(
+                now.contains("l2 mudou") && !now.contains("l28 mudou"),
+                "{now}"
+            );
+            assert!(matches!(
+                revert_hunk_in(dir, "b.txt", "@@ -90,1 +90,1 @@", isolated).await,
+                Err(OrchestratorError::Git(_))
+            ));
             revert_file_in(dir, "a.txt", isolated).await.unwrap();
-            assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap().replace('\r', ""), "a\n");
+            assert_eq!(
+                std::fs::read_to_string(dir.join("a.txt"))
+                    .unwrap()
+                    .replace('\r', ""),
+                "a\n"
+            );
             revert_file_in(dir, "novo.txt", isolated).await.unwrap();
             assert!(!dir.join("novo.txt").exists());
             // `diff` compara o conteúdo (o `status` pode acusar só a data do arquivo).
             let st = git(dir, &["diff", "HEAD", "--name-only"]).await.unwrap();
             assert_eq!(st.trim(), "b.txt", "isolado={isolated}");
-            assert!(git(dir, &["ls-files", "--others", "--exclude-standard"]).await.unwrap().trim().is_empty());
+            assert!(git(dir, &["ls-files", "--others", "--exclude-standard"])
+                .await
+                .unwrap()
+                .trim()
+                .is_empty());
             for bad in ["../x", "/etc/passwd", "C:/x", "-x", "a//b", ""] {
                 assert!(revert_file_in(dir, bad, isolated).await.is_err(), "{bad}");
             }
@@ -7589,7 +9973,10 @@ mod tests {
     fn hunk_patch_keeps_header_and_one_hunk() {
         let d = "diff --git a/f b/f\r\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@ fn x\n-a\n+b\n c\n@@ -9,1 +9,1 @@\n-y\n+z\n";
         let p = hunk_patch(d, "@@ -9,1 +9,1 @@").unwrap();
-        assert_eq!(p, "diff --git a/f b/f\r\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -9,1 +9,1 @@\n-y\n+z\n");
+        assert_eq!(
+            p,
+            "diff --git a/f b/f\r\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -9,1 +9,1 @@\n-y\n+z\n"
+        );
         let p = hunk_patch(d, "@@ -1,2 +1,2 @@ fn x").unwrap();
         assert!(p.ends_with("@@ -1,2 +1,2 @@ fn x\n-a\n+b\n c\n"));
         assert_eq!(hunk_patch(d, "@@ -5,1 +5,1 @@"), None);
@@ -7608,22 +9995,65 @@ mod tests {
         let (provs, seen) = spies();
         let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
         assert!(matches!(
-            o.submit_with(dir.path(), "um", "x", SubmitOptions { model: Some("--perigo".into()), mode: None, ..Default::default() }),
+            o.submit_with(
+                dir.path(),
+                "um",
+                "x",
+                SubmitOptions {
+                    model: Some("--perigo".into()),
+                    mode: None,
+                    ..Default::default()
+                }
+            ),
             Err(OrchestratorError::InvalidModel(_))
         ));
-        let id = o.submit_with(dir.path(), "um", "primeiro", SubmitOptions { model: Some("rapido".into()), mode: None, ..Default::default() }).unwrap();
+        let id = o
+            .submit_with(
+                dir.path(),
+                "um",
+                "primeiro",
+                SubmitOptions {
+                    model: Some("rapido".into()),
+                    mode: None,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        assert!(matches!(o.set_model(id, Some("a b")), Err(OrchestratorError::InvalidModel(_))));
+        assert!(matches!(
+            o.set_model(id, Some("a b")),
+            Err(OrchestratorError::InvalidModel(_))
+        ));
         o.set_model(id, Some("forte[1m]")).unwrap();
         o.reply(id, "segundo").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         o.set_model(id, None).unwrap();
         o.reply(id, "terceiro").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        let models: Vec<Option<String>> = seen.lock().unwrap().iter().map(|s| s.opts.model.clone()).collect();
-        assert_eq!(models, [Some("rapido".to_string()), Some("forte[1m]".to_string()), None]);
-        assert_eq!(seen.lock().unwrap()[1].session.as_deref(), Some("ses-um"), "o modelo novo acompanha a retomada da sessão");
-        let rows = o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap();
+        let models: Vec<Option<String>> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.opts.model.clone())
+            .collect();
+        assert_eq!(
+            models,
+            [
+                Some("rapido".to_string()),
+                Some("forte[1m]".to_string()),
+                None
+            ]
+        );
+        assert_eq!(
+            seen.lock().unwrap()[1].session.as_deref(),
+            Some("ses-um"),
+            "o modelo novo acompanha a retomada da sessão"
+        );
+        let rows = o
+            .db()
+            .unwrap()
+            .usage_rows(crate::db::TimeRange::all())
+            .unwrap();
         let used: Vec<Option<&str>> = rows.iter().map(|r| r.usage.model.as_deref()).collect();
         assert_eq!(used, [Some("rapido"), Some("forte[1m]"), None]);
         // `submit` simples usa o modelo inicial do provedor.
@@ -7655,7 +10085,10 @@ mod tests {
         let id2 = o.submit(dir.path(), "um", "outra").unwrap();
         assert_eq!(wait_final(&o, id2).await, TaskState::Completed);
         let acc: Vec<AccessMode> = seen.lock().unwrap().iter().map(|s| s.opts.access).collect();
-        assert_eq!(acc, [AccessMode::Normal, AccessMode::Bypass, AccessMode::Normal]);
+        assert_eq!(
+            acc,
+            [AccessMode::Normal, AccessMode::Bypass, AccessMode::Normal]
+        );
         drop(o);
         let (provs, _) = spies();
         let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
@@ -7671,36 +10104,86 @@ mod tests {
         let dbp = dir.path().join("h.db");
         let (provs, seen) = spies();
         let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
-        let id = o.submit_with(dir.path(), "um", "crie o módulo", SubmitOptions { model: Some("m-um".into()), mode: None, ..Default::default() }).unwrap();
+        let id = o
+            .submit_with(
+                dir.path(),
+                "um",
+                "crie o módulo",
+                SubmitOptions {
+                    model: Some("m-um".into()),
+                    mode: None,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let workdir = o.task(id).unwrap().workdir.unwrap();
-        assert!(matches!(o.set_provider(id, "nenhum"), Err(OrchestratorError::UnknownProvider(_))));
+        assert!(matches!(
+            o.set_provider(id, "nenhum"),
+            Err(OrchestratorError::UnknownProvider(_))
+        ));
 
         o.set_provider(id, "dois").unwrap();
         let t = o.task(id).unwrap();
-        assert_eq!((t.provider.as_str(), t.session_id.clone(), t.handoff), ("dois", None, true));
-        assert_eq!(t.model.as_deref(), Some("x/padrao"), "modelo inicial do provedor novo");
-        assert_eq!(t.others["um"], ProviderState { session: Some("ses-um".into()), model: Some("m-um".into()) });
+        assert_eq!(
+            (t.provider.as_str(), t.session_id.clone(), t.handoff),
+            ("dois", None, true)
+        );
+        assert_eq!(
+            t.model.as_deref(),
+            Some("x/padrao"),
+            "modelo inicial do provedor novo"
+        );
+        assert_eq!(
+            t.others["um"],
+            ProviderState {
+                session: Some("ses-um".into()),
+                model: Some("m-um".into())
+            }
+        );
         assert_eq!(t.workdir.as_deref(), Some(workdir.as_path()));
 
         // Sem sessão no provedor novo, a resposta abre uma (não é mais "sem sessão").
         o.reply(id, "continue daqui").unwrap();
-        assert!(matches!(o.set_provider(id, "um"), Err(OrchestratorError::Busy)), "troca só com o turno parado");
+        assert!(
+            matches!(o.set_provider(id, "um"), Err(OrchestratorError::Busy)),
+            "troca só com o turno parado"
+        );
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let turn = seen.lock().unwrap().last().unwrap().clone();
-        assert_eq!((turn.provider, turn.session.clone(), turn.cwd.as_path()), ("dois", None, workdir.as_path()));
-        assert!(turn.prompt.contains("Usuário: crie o módulo"), "{}", turn.prompt);
+        assert_eq!(
+            (turn.provider, turn.session.clone(), turn.cwd.as_path()),
+            ("dois", None, workdir.as_path())
+        );
+        assert!(
+            turn.prompt.contains("Usuário: crie o módulo"),
+            "{}",
+            turn.prompt
+        );
         assert!(turn.prompt.contains("Agente: resposta do um"));
         assert!(turn.prompt.contains("outro agente (Agente Um)"));
-        assert!(turn.prompt.ends_with("[Fim do contexto. Pedido atual do usuário:]\n\ncontinue daqui"), "{}", turn.prompt);
+        assert!(
+            turn.prompt
+                .ends_with("[Fim do contexto. Pedido atual do usuário:]\n\ncontinue daqui"),
+            "{}",
+            turn.prompt
+        );
         let t = o.task(id).unwrap();
-        assert_eq!((t.session_id.as_deref(), t.handoff), (Some("ses-dois"), false));
+        assert_eq!(
+            (t.session_id.as_deref(), t.handoff),
+            (Some("ses-dois"), false)
+        );
 
         // O usuário não vê o bloco de contexto: o histórico tem a mensagem dele e a divisória.
         let h = o.history(id);
-        assert!(h.contains(&AgentEvent::ProviderSwitch { from: "um".into(), to: "dois".into() }));
+        assert!(h.contains(&AgentEvent::ProviderSwitch {
+            from: "um".into(),
+            to: "dois".into()
+        }));
         assert!(h.contains(&AgentEvent::User("continue daqui".into())));
-        assert!(!h.iter().any(|e| matches!(e, AgentEvent::User(u) if u.contains("Contexto montado"))));
+        assert!(!h
+            .iter()
+            .any(|e| matches!(e, AgentEvent::User(u) if u.contains("Contexto montado"))));
         // Turno seguinte no mesmo provedor: sessão retomada, sem resumo.
         o.reply(id, "mais uma").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
@@ -7709,34 +10192,73 @@ mod tests {
         // O mural pode colar um aviso na frente do pedido; o que este turno não
         // pode receber é o resumo de troca de provedor.
         assert!(turn.prompt.ends_with("mais uma"), "{}", turn.prompt);
-        assert!(!turn.prompt.contains("[Fim do contexto. Pedido atual do usuário:]"), "{}", turn.prompt);
+        assert!(
+            !turn
+                .prompt
+                .contains("[Fim do contexto. Pedido atual do usuário:]"),
+            "{}",
+            turn.prompt
+        );
 
         // Uso somado na mesma tarefa, separado por provedor e modelo.
-        let rows = o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap();
-        let by: Vec<(i64, &str, Option<&str>)> = rows.iter().map(|r| (r.task_id, r.provider.as_str(), r.usage.model.as_deref())).collect();
+        let rows = o
+            .db()
+            .unwrap()
+            .usage_rows(crate::db::TimeRange::all())
+            .unwrap();
+        let by: Vec<(i64, &str, Option<&str>)> = rows
+            .iter()
+            .map(|r| (r.task_id, r.provider.as_str(), r.usage.model.as_deref()))
+            .collect();
         let idi = id as i64;
-        assert_eq!(by, [(idi, "um", Some("m-um")), (idi, "dois", Some("x/padrao")), (idi, "dois", Some("x/padrao"))]);
+        assert_eq!(
+            by,
+            [
+                (idi, "um", Some("m-um")),
+                (idi, "dois", Some("x/padrao")),
+                (idi, "dois", Some("x/padrao"))
+            ]
+        );
         drop(o);
 
         // Depois de reabrir, volta ao primeiro provedor: retoma a sessão guardada dele
         // e só recebe o que perdeu.
         let (provs, seen) = spies();
         let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
-        assert_eq!(o.task(id).unwrap().others["um"].session.as_deref(), Some("ses-um"));
+        assert_eq!(
+            o.task(id).unwrap().others["um"].session.as_deref(),
+            Some("ses-um")
+        );
         o.set_provider(id, "um").unwrap();
         let t = o.task(id).unwrap();
-        assert_eq!((t.session_id.as_deref(), t.model.as_deref(), t.handoff), (Some("ses-um"), Some("m-um"), true));
+        assert_eq!(
+            (t.session_id.as_deref(), t.model.as_deref(), t.handoff),
+            (Some("ses-um"), Some("m-um"), true)
+        );
         assert_eq!(t.others["dois"].session.as_deref(), Some("ses-dois"));
         o.reply(id, "voltei").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let turn = seen.lock().unwrap().last().unwrap().clone();
-        assert_eq!((turn.provider, turn.session.as_deref()), ("um", Some("ses-um")));
-        assert!(turn.prompt.contains("Enquanto você esteve fora") && turn.prompt.contains("Usuário: continue daqui"));
-        assert!(!turn.prompt.contains("crie o módulo"), "o que ele já viu não volta: {}", turn.prompt);
+        assert_eq!(
+            (turn.provider, turn.session.as_deref()),
+            ("um", Some("ses-um"))
+        );
+        assert!(
+            turn.prompt.contains("Enquanto você esteve fora")
+                && turn.prompt.contains("Usuário: continue daqui")
+        );
+        assert!(
+            !turn.prompt.contains("crie o módulo"),
+            "o que ele já viu não volta: {}",
+            turn.prompt
+        );
         assert!(!o.task(id).unwrap().handoff);
         // Tarefa encerrada não troca de provedor.
         let o2 = Orchestrator::new(spies().0);
-        assert!(matches!(o2.set_provider(99, "um"), Err(OrchestratorError::UnknownTask(99))));
+        assert!(matches!(
+            o2.set_provider(99, "um"),
+            Err(OrchestratorError::UnknownTask(99))
+        ));
     }
 
     /// A memória entra entre o aviso de isolamento e o de perguntas, sem aspas nem
@@ -7744,11 +10266,20 @@ mod tests {
     #[test]
     fn compact_by_size() {
         // Sem contexto conhecido não compacta; no limite, sim; 0 desliga.
-        assert_eq!(compact_reason(None, AUTOCOMPACT_DEFAULT, Some(99_999)), None);
-        assert_eq!(compact_reason(Some(149_999), AUTOCOMPACT_DEFAULT, Some(10)), None);
-        assert_eq!(compact_reason(Some(150_000), AUTOCOMPACT_DEFAULT, None), Some(CompactReason::Size));
+        assert_eq!(
+            compact_reason(None, AUTOCOMPACT_DEFAULT, Some(99_999)),
+            None
+        );
+        assert_eq!(
+            compact_reason(Some(99_999), AUTOCOMPACT_DEFAULT, Some(10)),
+            None
+        );
+        assert_eq!(
+            compact_reason(Some(100_000), AUTOCOMPACT_DEFAULT, None),
+            Some(CompactReason::Size)
+        );
         assert_eq!(compact_reason(Some(1_000_000), 0, Some(99_999)), None);
-        assert_eq!(AUTOCOMPACT_DEFAULT, 150_000);
+        assert_eq!(AUTOCOMPACT_DEFAULT, 100_000);
         // O motivo vai para a tela no `Compacting`: nomes fixos.
         assert_eq!(CompactReason::Size.id(), "size");
         assert_eq!(CompactReason::Idle.id(), "idle");
@@ -7758,10 +10289,16 @@ mod tests {
     fn compact_after_cache_expired() {
         let l = AUTOCOMPACT_DEFAULT;
         // Parada além da vida do cache com contexto grande: compacta.
-        assert_eq!(compact_reason(Some(80_000), l, Some(CACHE_TTL_SECS + 1)), Some(CompactReason::Idle));
+        assert_eq!(
+            compact_reason(Some(80_000), l, Some(CACHE_TTL_SECS + 1)),
+            Some(CompactReason::Idle)
+        );
         // Cache ainda vivo, contexto pequeno, ou pausa desconhecida: não.
         assert_eq!(compact_reason(Some(80_000), l, Some(CACHE_TTL_SECS)), None);
-        assert_eq!(compact_reason(Some(59_999), l, Some(CACHE_TTL_SECS * 5)), None);
+        assert_eq!(
+            compact_reason(Some(59_999), l, Some(CACHE_TTL_SECS * 5)),
+            None
+        );
         assert_eq!(compact_reason(Some(80_000), l, None), None);
     }
 
@@ -7772,21 +10309,70 @@ mod tests {
     fn compact_adia_com_trabalho_em_segundo_plano() {
         use CompactReason::{Idle, Size};
         // Sem trabalho de pé, compacta pelos dois motivos.
-        assert_eq!(decide_compactar(Some(Idle), "claude", 0, 0), Compactar::Agora(Idle));
-        assert_eq!(decide_compactar(Some(Size), "claude", 0, 0), Compactar::Agora(Size));
+        assert_eq!(
+            decide_compactar(Some(Idle), "claude", 0, 0),
+            Compactar::Agora(Idle)
+        );
+        assert_eq!(
+            decide_compactar(Some(Size), "claude", 0, 0),
+            Compactar::Agora(Size)
+        );
         // Uma tarefa viva já adia, e o motivo sobrevive para o log.
-        assert_eq!(decide_compactar(Some(Idle), "claude", 1, 0), Compactar::Adiar { motivo: Idle, tarefas: 1, em_voo: 0 });
-        assert_eq!(decide_compactar(Some(Size), "claude", 4, 0), Compactar::Adiar { motivo: Size, tarefas: 4, em_voo: 0 });
+        assert_eq!(
+            decide_compactar(Some(Idle), "claude", 1, 0),
+            Compactar::Adiar {
+                motivo: Idle,
+                tarefas: 1,
+                em_voo: 0
+            }
+        );
+        assert_eq!(
+            decide_compactar(Some(Size), "claude", 4, 0),
+            Compactar::Adiar {
+                motivo: Size,
+                tarefas: 4,
+                em_voo: 0
+            }
+        );
         // Uma chamada do turno principal sem resultado adia sozinha: é o caso
         // dos logs de 01/12/2026, que o contador de segundo plano não via.
-        assert_eq!(decide_compactar(Some(Idle), "claude", 0, 1), Compactar::Adiar { motivo: Idle, tarefas: 0, em_voo: 1 });
-        assert_eq!(decide_compactar(Some(Size), "claude", 2, 3), Compactar::Adiar { motivo: Size, tarefas: 2, em_voo: 3 });
+        assert_eq!(
+            decide_compactar(Some(Idle), "claude", 0, 1),
+            Compactar::Adiar {
+                motivo: Idle,
+                tarefas: 0,
+                em_voo: 1
+            }
+        );
+        assert_eq!(
+            decide_compactar(Some(Size), "claude", 2, 3),
+            Compactar::Adiar {
+                motivo: Size,
+                tarefas: 2,
+                em_voo: 3
+            }
+        );
+        let shell_em_segundo_plano = BackgroundWork {
+            listed: 2,
+            detached: Default::default(),
+        };
+        assert_eq!(
+            decide_compactar_com_trabalho(Some(Size), "claude", &shell_em_segundo_plano, 0),
+            Compactar::Agora(Size),
+            "shell listado não adia; a compactação não encerra o servidor"
+        );
         // Sem motivo não há o que adiar: trabalho vivo sozinho não decide nada.
         assert_eq!(decide_compactar(None, "claude", 3, 2), Compactar::Nao);
         // Fora do claude não existe `/compact` no `-p`: nem compacta nem adia,
         // senão o log anunciaria um adiamento que nunca ia acontecer.
-        assert_eq!(decide_compactar(Some(Idle), "opencode", 0, 0), Compactar::Nao);
-        assert_eq!(decide_compactar(Some(Idle), "opencode", 2, 5), Compactar::Nao);
+        assert_eq!(
+            decide_compactar(Some(Idle), "opencode", 0, 0),
+            Compactar::Nao
+        );
+        assert_eq!(
+            decide_compactar(Some(Idle), "opencode", 2, 5),
+            Compactar::Nao
+        );
     }
 
     /// O evento sem `utilization` (turno normal, abaixo de 90%) não pode apagar
@@ -7795,34 +10381,61 @@ mod tests {
     fn evento_sem_percentual_nao_apaga_o_do_ciclo() {
         let bom = r#"{"window":"five_hour","utilization":0.94,"resets_at":1796140200,"status":"allowed_warning"}"#;
         // Mesmo ciclo, evento sem número: o 0.94 fica.
-        assert_eq!(manter_utilization(None, Some(1796140200), Some(bom)), Some(0.94));
+        assert_eq!(
+            manter_utilization(None, Some(1796140200), Some(bom)),
+            Some(0.94)
+        );
         // Número novo sempre manda, inclusive para baixo.
-        assert_eq!(manter_utilization(Some(0.97), Some(1796140200), Some(bom)), Some(0.97));
+        assert_eq!(
+            manter_utilization(Some(0.97), Some(1796140200), Some(bom)),
+            Some(0.97)
+        );
         // Ciclo virou: começa do zero, sem herdar o consumo do anterior.
         assert_eq!(manter_utilization(None, Some(1796158200), Some(bom)), None);
         // Formato antigo, com o invólucro do evento, também é lido.
         let velho = r#"{"RateLimit":{"window":"five_hour","utilization":0.5,"resets_at":1796140200,"status":"allowed"}}"#;
-        assert_eq!(manter_utilization(None, Some(1796140200), Some(velho)), Some(0.5));
+        assert_eq!(
+            manter_utilization(None, Some(1796140200), Some(velho)),
+            Some(0.5)
+        );
         // Sem nada guardado, ou com lixo, não inventa número.
         assert_eq!(manter_utilization(None, Some(1796140200), None), None);
-        assert_eq!(manter_utilization(None, Some(1796140200), Some("nao e json")), None);
+        assert_eq!(
+            manter_utilization(None, Some(1796140200), Some("nao e json")),
+            None
+        );
     }
 
     /// O que o popover de limites recebe: só janela informada e ciclo vivo, no
     /// formato de conteúdo (sem o invólucro do evento).
     #[test]
     fn live_rate_limits_drops_what_cannot_be_shown() {
-        assert_eq!(rate_limit_key("claude", "five_hour"), "ratelimit.claude.five_hour");
+        assert_eq!(
+            rate_limit_key("claude", "five_hour"),
+            "ratelimit.claude.five_hour"
+        );
         let row = |k: &str, v: serde_json::Value| (k.to_string(), v.to_string());
         let rows = vec![
             // Formato atual.
-            row("ratelimit.claude.five_hour", serde_json::json!({ "window": "five_hour", "utilization": 0.4, "resets_at": 2_000, "status": "allowed" })),
+            row(
+                "ratelimit.claude.five_hour",
+                serde_json::json!({ "window": "five_hour", "utilization": 0.4, "resets_at": 2_000, "status": "allowed" }),
+            ),
             // Formato antigo: o evento inteiro.
-            row("ratelimit.opencode.seven_day", serde_json::json!({ "RateLimit": { "window": "seven_day", "utilization": 0.1, "resets_at": null, "status": "allowed" } })),
+            row(
+                "ratelimit.opencode.seven_day",
+                serde_json::json!({ "RateLimit": { "window": "seven_day", "utilization": 0.1, "resets_at": null, "status": "allowed" } }),
+            ),
             // Ciclo já virado: o número é de um período vencido.
-            row("ratelimit.claude.seven_day", serde_json::json!({ "window": "seven_day", "utilization": 0.9, "resets_at": 500, "status": "allowed" })),
+            row(
+                "ratelimit.claude.seven_day",
+                serde_json::json!({ "window": "seven_day", "utilization": 0.9, "resets_at": 500, "status": "allowed" }),
+            ),
             // Sem janela e ilegível: não dá para mostrar.
-            row("ratelimit.claude.vazio", serde_json::json!({ "utilization": 0.5 })),
+            row(
+                "ratelimit.claude.vazio",
+                serde_json::json!({ "utilization": 0.5 }),
+            ),
             ("ratelimit.claude.lixo".into(), "{nao e json".into()),
         ];
         let out = live_rate_limits(rows, 1_000);
@@ -7840,20 +10453,38 @@ mod tests {
     fn providers_com_cota_da_conta() {
         let row = |k: &str, v: serde_json::Value| (k.to_string(), v.to_string());
         let rows = vec![
-            row("ratelimit.claude.five_hour", serde_json::json!({ "window": "five_hour", "utilization": 0.4, "resets_at": 2_000, "status": "allowed" })),
-            row("ratelimit.claude.seven_day", serde_json::json!({ "window": "seven_day", "utilization": 0.9, "resets_at": 500, "status": "allowed" })),
-            row("ratelimit.opencode.seven_day", serde_json::json!({ "window": "seven_day", "utilization": 0.1, "resets_at": null, "status": "allowed" })),
+            row(
+                "ratelimit.claude.five_hour",
+                serde_json::json!({ "window": "five_hour", "utilization": 0.4, "resets_at": 2_000, "status": "allowed" }),
+            ),
+            row(
+                "ratelimit.claude.seven_day",
+                serde_json::json!({ "window": "seven_day", "utilization": 0.9, "resets_at": 500, "status": "allowed" }),
+            ),
+            row(
+                "ratelimit.opencode.seven_day",
+                serde_json::json!({ "window": "seven_day", "utilization": 0.1, "resets_at": null, "status": "allowed" }),
+            ),
             // Sem janela legível: não prova que o provedor informa cota.
-            row("ratelimit.gemini.vazio", serde_json::json!({ "utilization": 0.5 })),
+            row(
+                "ratelimit.gemini.vazio",
+                serde_json::json!({ "utilization": 0.5 }),
+            ),
             // Janela viva, mas sem fração: a interface não mostraria essa linha,
             // então a estimativa do codex precisa continuar aparecendo.
-            row("ratelimit.codex.five_hour", serde_json::json!({ "window": "five_hour", "utilization": null, "resets_at": 2_000, "status": "allowed" })),
+            row(
+                "ratelimit.codex.five_hour",
+                serde_json::json!({ "window": "five_hour", "utilization": null, "resets_at": 2_000, "status": "allowed" }),
+            ),
         ];
         let p = providers_with_live_limits(rows, 1_000);
         assert!(p.contains("claude"));
         assert!(p.contains("opencode"));
         assert!(!p.contains("gemini"));
-        assert!(!p.contains("codex"), "janela sem utilization nao substitui a estimativa");
+        assert!(
+            !p.contains("codex"),
+            "janela sem utilization nao substitui a estimativa"
+        );
     }
 
     /// A pausa é medida pelo último evento gravado, e um `Compacted` troca o
@@ -7861,15 +10492,35 @@ mod tests {
     #[tokio::test]
     async fn idle_and_compacted_update_context() {
         let dir = tempfile::tempdir().unwrap();
-        let o = Orchestrator::with_db(vec![Arc::new(Fake(echo_args("ola")))], Some(Db::open(&dir.path().join("a.db")).unwrap()));
+        let o = Orchestrator::with_db(
+            vec![Arc::new(Fake(echo_args("ola")))],
+            Some(Db::open(&dir.path().join("a.db")).unwrap()),
+        );
         let id = o.submit(dir.path(), "fake", "oi").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         assert!(o.idle_secs(id).is_some_and(|s| (0..5).contains(&s)));
         assert_eq!(o.idle_secs(9999), None);
         let t = o.task(id).unwrap();
-        o.record(id, &t, 0, AgentEvent::Context(crate::agents::context::ContextUsage { cache_read: 400_000, ..Default::default() }));
+        o.record(
+            id,
+            &t,
+            0,
+            AgentEvent::Context(crate::agents::context::ContextUsage {
+                cache_read: 400_000,
+                ..Default::default()
+            }),
+        );
         assert_eq!(o.needs_compact(id, None), Some(CompactReason::Size));
-        o.record(id, &t, 0, AgentEvent::Compacted { pre_tokens: 400_000, post_tokens: 9_000, trigger: "manual".into() });
+        o.record(
+            id,
+            &t,
+            0,
+            AgentEvent::Compacted {
+                pre_tokens: 400_000,
+                post_tokens: 9_000,
+                trigger: "manual".into(),
+            },
+        );
         assert_eq!(o.task(id).unwrap().context.map(|c| c.total()), Some(9_000));
         assert_eq!(o.needs_compact(id, Some(CACHE_TTL_SECS * 2)), None);
     }
@@ -7882,17 +10533,35 @@ mod tests {
         crate::memory::ensure(root).unwrap();
         let mem = crate::memory::note(root, &proj).unwrap();
         let iso = compose_note(WorkMode::Isolated, &proj, Some(&mem), false);
-        assert!(iso.starts_with(&isolation_note(&proj)) && iso.ends_with(DESIGN_NOTE) && iso.contains(&mem), "{iso}");
+        assert!(
+            iso.starts_with(&isolation_note(&proj))
+                && iso.ends_with(DESIGN_NOTE)
+                && iso.contains(&mem),
+            "{iso}"
+        );
         let direct = compose_note(WorkMode::Direct, &proj, Some(&mem), false);
-        assert_eq!(direct, format!("{mem} {ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE}"));
+        assert_eq!(
+            direct,
+            format!("{mem} {ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE}")
+        );
         assert!(direct.contains("Preferencias.md") && direct.contains("Memoria.md"));
         assert!(!iso.contains('\n') && !iso.contains('"'));
-        assert_eq!(compose_note(WorkMode::Isolated, &proj, Some(&mem), false), iso, "estável entre turnos");
-        assert_eq!(compose_note(WorkMode::Direct, &proj, None, false), format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE}"));
+        assert_eq!(
+            compose_note(WorkMode::Isolated, &proj, Some(&mem), false),
+            iso,
+            "estável entre turnos"
+        );
+        assert_eq!(
+            compose_note(WorkMode::Direct, &proj, None, false),
+            format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE}")
+        );
         // "Resumir a resposta" entra no fim e nao mexe no resto: o aviso e texto
         // fixo entre turnos, e alteracao no meio regravaria o cache.
         let curto = compose_note(WorkMode::Direct, &proj, None, true);
-        assert_eq!(curto, format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE} {BRIEF_NOTE}"));
+        assert_eq!(
+            curto,
+            format!("{ASK_NOTE} {SUDO_NOTE} {SHELL_NOTE} {AUTO_NOTE} {DESIGN_NOTE} {BRIEF_NOTE}")
+        );
         assert!(!curto.contains('\n') && !curto.contains('"'));
         // Orientação de economia de contexto (texto fixo: o aviso é o mesmo a cada turno).
         assert!(SHELL_NOTE.contains("git status -s") && SHELL_NOTE.contains("offset e limit"));
@@ -7915,23 +10584,62 @@ mod tests {
         let (provs, seen) = spies();
         let o = Orchestrator::with_db(provs, Some(Db::open(&dbp).unwrap()));
 
-        let iso = o.submit_with(&proj, "um", "isolada", SubmitOptions { model: None, mode: Some(WorkMode::Isolated), ..Default::default() }).unwrap();
+        let iso = o
+            .submit_with(
+                &proj,
+                "um",
+                "isolada",
+                SubmitOptions {
+                    model: None,
+                    mode: Some(WorkMode::Isolated),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(wait_final(&o, iso).await, TaskState::Completed);
-        let direct = o.submit_with(&proj, "um", "direta", SubmitOptions { model: None, mode: Some(WorkMode::Direct), ..Default::default() }).unwrap();
+        let direct = o
+            .submit_with(
+                &proj,
+                "um",
+                "direta",
+                SubmitOptions {
+                    model: None,
+                    mode: Some(WorkMode::Direct),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(wait_final(&o, direct).await, TaskState::Completed);
 
         let t = o.task(iso).unwrap();
-        assert_eq!((t.mode, t.workdir.clone()), (WorkMode::Isolated, Some(worktree_path(&proj, iso))));
-        assert!(!worktree_path(&proj, iso).join("comite").exists(), "o worktree só tem o que está versionado");
+        assert_eq!(
+            (t.mode, t.workdir.clone()),
+            (WorkMode::Isolated, Some(worktree_path(&proj, iso)))
+        );
+        assert!(
+            !worktree_path(&proj, iso).join("comite").exists(),
+            "o worktree só tem o que está versionado"
+        );
         let t = o.task(direct).unwrap();
-        assert_eq!((t.mode, t.workdir.as_deref()), (WorkMode::Direct, Some(proj.as_path())));
-        assert!(!worktree_path(&proj, direct).exists(), "modo direto não cria worktree");
+        assert_eq!(
+            (t.mode, t.workdir.as_deref()),
+            (WorkMode::Direct, Some(proj.as_path()))
+        );
+        assert!(
+            !worktree_path(&proj, direct).exists(),
+            "modo direto não cria worktree"
+        );
 
         // O agente isolado é avisado de onde está; o direto, não. Os dois recebem
         // o aviso de perguntas com opções (bloco argus-ask).
         let seen = seen.lock().unwrap().clone();
         let note = seen[0].opts.system_note.clone().unwrap();
-        assert!(note.contains("git worktree") && note.contains("proj") && note.contains(&proj.display().to_string()), "{note}");
+        assert!(
+            note.contains("git worktree")
+                && note.contains("proj")
+                && note.contains(&proj.display().to_string()),
+            "{note}"
+        );
         assert!(note.contains("argus-ask"));
         // Vai como argumento (no Windows, pelo cmd): sem quebra de linha nem aspas.
         assert!(!note.contains('\n') && !note.contains('"'));
@@ -7945,10 +10653,26 @@ mod tests {
         std::fs::write(proj.join("a.txt"), "a\nmudou\n").unwrap();
         let d = o.diff(direct).await.unwrap();
         assert!(d.contains("a.txt") && d.contains("+mudou"), "{d}");
-        assert!(d.contains("comite/ata.md") && d.contains("+fora do git"), "{d}");
-        assert_eq!(git(&proj, &["diff", "--cached", "--name-only"]).await.unwrap().trim(), "", "o índice do usuário não é tocado");
-        assert!(matches!(o.apply(direct).await, Err(OrchestratorError::NoWorktree)));
-        assert!(matches!(o.discard(direct).await, Err(OrchestratorError::NoWorktree)));
+        assert!(
+            d.contains("comite/ata.md") && d.contains("+fora do git"),
+            "{d}"
+        );
+        assert_eq!(
+            git(&proj, &["diff", "--cached", "--name-only"])
+                .await
+                .unwrap()
+                .trim(),
+            "",
+            "o índice do usuário não é tocado"
+        );
+        assert!(matches!(
+            o.apply(direct).await,
+            Err(OrchestratorError::NoWorktree)
+        ));
+        assert!(matches!(
+            o.discard(direct).await,
+            Err(OrchestratorError::NoWorktree)
+        ));
         assert_eq!(o.task(direct).unwrap().state, TaskState::Completed);
         // Resposta no modo direto continua na pasta do projeto.
         o.reply(direct, "de novo").unwrap();
@@ -7956,36 +10680,84 @@ mod tests {
 
         // Níveis de git: o padrão segue o modo; a preferência do projeto vale sobre a geral.
         use crate::permissions::GitLevels;
-        assert_eq!(o.git_levels(&proj, WorkMode::Isolated), GitLevels { local: true, remote: false, build: true });
-        assert_eq!(o.git_levels(&proj, WorkMode::Direct), GitLevels { local: false, remote: false, build: true });
+        assert_eq!(
+            o.git_levels(&proj, WorkMode::Isolated),
+            GitLevels {
+                local: true,
+                remote: false,
+                build: true
+            }
+        );
+        assert_eq!(
+            o.git_levels(&proj, WorkMode::Direct),
+            GitLevels {
+                local: false,
+                remote: false,
+                build: true
+            }
+        );
         {
             use crate::permissions::PermissionMode as P;
             assert_eq!(o.permission_mode(&proj), P::Auto);
-            o.set_permission_mode_setting(None, Some(P::Restricted)).unwrap();
+            o.set_permission_mode_setting(None, Some(P::Restricted))
+                .unwrap();
             assert_eq!(o.permission_mode(&proj), P::Restricted);
-            o.set_permission_mode_setting(Some(&proj), Some(P::Auto)).unwrap();
+            o.set_permission_mode_setting(Some(&proj), Some(P::Auto))
+                .unwrap();
             assert_eq!(o.permission_mode(&proj), P::Auto);
             assert_eq!(o.permission_mode(&plain_other(&root)), P::Restricted);
             o.set_permission_mode_setting(None, None).unwrap();
             o.set_permission_mode_setting(Some(&proj), None).unwrap();
         }
         o.set_git_setting(None, "remote", Some(true)).unwrap();
-        o.set_git_setting(Some(&proj), "local", Some(false)).unwrap();
-        assert_eq!(o.git_levels(&proj, WorkMode::Isolated), GitLevels { local: false, remote: true, build: true });
-        o.set_git_setting(Some(&proj), "remote", Some(false)).unwrap();
-        assert_eq!(o.git_levels(&proj, WorkMode::Direct), GitLevels { local: false, remote: false, build: true });
-        assert_eq!(o.git_levels(&plain_other(&root), WorkMode::Direct), GitLevels { local: false, remote: true, build: true });
+        o.set_git_setting(Some(&proj), "local", Some(false))
+            .unwrap();
+        assert_eq!(
+            o.git_levels(&proj, WorkMode::Isolated),
+            GitLevels {
+                local: false,
+                remote: true,
+                build: true
+            }
+        );
+        o.set_git_setting(Some(&proj), "remote", Some(false))
+            .unwrap();
+        assert_eq!(
+            o.git_levels(&proj, WorkMode::Direct),
+            GitLevels {
+                local: false,
+                remote: false,
+                build: true
+            }
+        );
+        assert_eq!(
+            o.git_levels(&plain_other(&root), WorkMode::Direct),
+            GitLevels {
+                local: false,
+                remote: true,
+                build: true
+            }
+        );
         for level in ["local", "remote"] {
             o.set_git_setting(None, level, None).unwrap();
             o.set_git_setting(Some(&proj), level, None).unwrap();
         }
-        assert_eq!(o.git_levels(&proj, WorkMode::Isolated), GitLevels { local: true, remote: false, build: true });
+        assert_eq!(
+            o.git_levels(&proj, WorkMode::Isolated),
+            GitLevels {
+                local: true,
+                remote: false,
+                build: true
+            }
+        );
 
         // Preferências: geral e por projeto; pasta sem git só aceita o modo direto.
         assert_eq!(o.default_mode(&proj), WorkMode::Isolated);
-        o.set_work_mode_setting(None, Some(WorkMode::Direct)).unwrap();
+        o.set_work_mode_setting(None, Some(WorkMode::Direct))
+            .unwrap();
         assert_eq!(o.default_mode(&proj), WorkMode::Direct);
-        o.set_work_mode_setting(Some(&proj), Some(WorkMode::Isolated)).unwrap();
+        o.set_work_mode_setting(Some(&proj), Some(WorkMode::Isolated))
+            .unwrap();
         assert_eq!(o.default_mode(&proj), WorkMode::Isolated);
         o.set_work_mode_setting(Some(&proj), None).unwrap();
         assert_eq!(o.default_mode(&proj), WorkMode::Direct);
@@ -7994,10 +10766,24 @@ mod tests {
         wait_final(&o, id3).await;
         let plain = root.path().join("sem-git");
         std::fs::create_dir(&plain).unwrap();
-        let id4 = o.submit_with(&plain, "um", "x", SubmitOptions { model: None, mode: Some(WorkMode::Isolated), ..Default::default() }).unwrap();
+        let id4 = o
+            .submit_with(
+                &plain,
+                "um",
+                "x",
+                SubmitOptions {
+                    model: None,
+                    mode: Some(WorkMode::Isolated),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(o.task(id4).unwrap().mode, WorkMode::Direct);
         wait_final(&o, id4).await;
-        assert!(o.diff(id4).await.is_err(), "sem git não há commit para comparar");
+        assert!(
+            o.diff(id4).await.is_err(),
+            "sem git não há commit para comparar"
+        );
 
         o.discard(iso).await.unwrap();
         drop(o);
@@ -8012,7 +10798,10 @@ mod tests {
     fn child_gets_pwd_of_its_workdir() {
         let dir = tempfile::tempdir().unwrap();
         let pwd = |cmd: &tokio::process::Command| {
-            cmd.as_std().get_envs().find(|(k, _)| *k == "PWD").and_then(|(_, v)| v.map(PathBuf::from))
+            cmd.as_std()
+                .get_envs()
+                .find(|(k, _)| *k == "PWD")
+                .and_then(|(_, v)| v.map(PathBuf::from))
         };
         let cmd = build_command(&CommandSpec::new("git"), Some(dir.path()));
         assert_eq!(pwd(&cmd).as_deref(), Some(dir.path()));
@@ -8027,7 +10816,11 @@ mod tests {
 
     #[test]
     fn state_db_roundtrip() {
-        for s in [TaskState::Completed, TaskState::Failed("x y".into()), TaskState::Running] {
+        for s in [
+            TaskState::Completed,
+            TaskState::Failed("x y".into()),
+            TaskState::Running,
+        ] {
             assert_eq!(TaskState::from_db(&s.to_db()), s);
         }
         assert_eq!(TaskState::from_db("Completed"), TaskState::Completed);
@@ -8064,7 +10857,13 @@ mod tests {
         fn login_command(&self) -> CommandSpec {
             CommandSpec::new("cmd")
         }
-        fn task_command(&self, _p: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+        fn task_command(
+            &self,
+            _p: &str,
+            cwd: &Path,
+            _s: Option<&str>,
+            _o: &TurnOptions,
+        ) -> CommandSpec {
             let f = self.0.to_string_lossy().into_owned();
             let c = if cfg!(windows) {
                 let tail = match self.1 {
@@ -8072,14 +10871,18 @@ mod tests {
                     Cauda::Preso => " & ping -n 30 127.0.0.1 >NUL",
                     Cauda::Herdeiro => " & start /b ping -n 10 127.0.0.1",
                 };
-                CommandSpec::new("cmd").arg("/c").arg(format!("type {}{tail}", f.replace('/', "\\")))
+                CommandSpec::new("cmd")
+                    .arg("/c")
+                    .arg(format!("type {}{tail}", f.replace('/', "\\")))
             } else {
                 let tail = match self.1 {
                     Cauda::Sai => "",
                     Cauda::Preso => "; sleep 30",
                     Cauda::Herdeiro => "; sleep 10 &",
                 };
-                CommandSpec::new("sh").arg("-c").arg(format!("cat '{f}'{tail}"))
+                CommandSpec::new("sh")
+                    .arg("-c")
+                    .arg(format!("cat '{f}'{tail}"))
             };
             c.cwd(cwd)
         }
@@ -8110,25 +10913,45 @@ mod tests {
         )
         .unwrap();
         let dbp = dir.path().join("h.db");
-        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Preso, Arc::new(crate::agents::claude::ClaudeProvider::new())));
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(
+            f,
+            Cauda::Preso,
+            Arc::new(crate::agents::claude::ClaudeProvider::new()),
+        ));
         let o = Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()));
         let id = o.submit(dir.path(), "lines", "leia a.txt").unwrap();
         // Espera as linhas chegarem antes de cancelar.
         for _ in 0..200 {
-            if o.history(id).iter().any(|e| matches!(e, AgentEvent::ToolUse { .. })) {
+            if o.history(id)
+                .iter()
+                .any(|e| matches!(e, AgentEvent::ToolUse { .. }))
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         o.cancel(id).unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Cancelled);
-        let rows = o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap();
+        let rows = o
+            .db()
+            .unwrap()
+            .usage_rows(crate::db::TimeRange::all())
+            .unwrap();
         assert_eq!(rows.len(), 1, "{rows:?}");
         let u = &rows[0].usage;
-        assert_eq!((u.input_tokens, u.output_tokens, u.cache_read, u.cache_write), (3, 61, 15000, 2000));
+        assert_eq!(
+            (u.input_tokens, u.output_tokens, u.cache_read, u.cache_write),
+            (3, 61, 15000, 2000)
+        );
         assert_eq!(u.model.as_deref(), Some("claude-sonnet-4-5"));
-        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Usage(_))));
-        assert!(!o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { .. })));
+        assert!(o
+            .history(id)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Usage(_))));
+        assert!(!o
+            .history(id)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Result { .. })));
     }
 
     #[tokio::test]
@@ -8149,13 +10972,31 @@ mod tests {
         )
         .unwrap();
         let dbp = dir.path().join("h.db");
-        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Sai, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(
+            f,
+            Cauda::Sai,
+            Arc::new(crate::agents::opencode::OpencodeProvider::new()),
+        ));
         let o = Orchestrator::with_db(vec![prov], Some(Db::open(&dbp).unwrap()));
         let id = o.submit(dir.path(), "lines", "leia").unwrap();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
         let h = o.history(id);
-        assert!(matches!(h.last(), Some(AgentEvent::Result { ok: true, cost: None, .. })), "{h:?}");
-        let rows = o.db().unwrap().usage_rows(crate::db::TimeRange::all()).unwrap();
+        assert!(
+            matches!(
+                h.last(),
+                Some(AgentEvent::Result {
+                    ok: true,
+                    cost: None,
+                    ..
+                })
+            ),
+            "{h:?}"
+        );
+        let rows = o
+            .db()
+            .unwrap()
+            .usage_rows(crate::db::TimeRange::all())
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].usage.input_tokens, 10959);
     }
@@ -8175,13 +11016,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("oc.jsonl");
         std::fs::write(&f, OC_FIM.join("\n") + "\n").unwrap();
-        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Preso, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(
+            f,
+            Cauda::Preso,
+            Arc::new(crate::agents::opencode::OpencodeProvider::new()),
+        ));
         let o = Orchestrator::with_db(vec![prov], Some(Db::open(dir.path().join("h.db")).unwrap()));
         let id = o.submit(dir.path(), "lines", "leia").unwrap();
         let inicio = std::time::Instant::now();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        assert!(inicio.elapsed() < Duration::from_secs(10), "o turno esperou a CLI sair: {:?}", inicio.elapsed());
-        assert!(o.history(id).iter().any(|e| matches!(e, AgentEvent::Result { ok: true, .. })), "{:?}", o.history(id));
+        assert!(
+            inicio.elapsed() < Duration::from_secs(10),
+            "o turno esperou a CLI sair: {:?}",
+            inicio.elapsed()
+        );
+        assert!(
+            o.history(id)
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Result { ok: true, .. })),
+            "{:?}",
+            o.history(id)
+        );
     }
 
     /// Um filho que herda a saída e sobrevive ao processo não pode segurar o
@@ -8192,12 +11047,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("oc.jsonl");
         std::fs::write(&f, OC_FIM.join("\n") + "\n").unwrap();
-        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(f, Cauda::Herdeiro, Arc::new(crate::agents::opencode::OpencodeProvider::new())));
+        let prov: Arc<dyn AgentProvider> = Arc::new(Lines(
+            f,
+            Cauda::Herdeiro,
+            Arc::new(crate::agents::opencode::OpencodeProvider::new()),
+        ));
         let o = Orchestrator::new(vec![prov]);
         let id = o.submit(dir.path(), "lines", "leia").unwrap();
         let inicio = std::time::Instant::now();
         assert_eq!(wait_final(&o, id).await, TaskState::Completed);
-        assert!(inicio.elapsed() < Duration::from_secs(5), "o filho segurou o turno: {:?}", inicio.elapsed());
+        assert!(
+            inicio.elapsed() < Duration::from_secs(5),
+            "o filho segurou o turno: {:?}",
+            inicio.elapsed()
+        );
     }
 
     /// O `Result` sozinho encerra a espera depois da janela curta.
@@ -8207,7 +11070,10 @@ mod tests {
         let espera = tokio::spawn(espera_fim(rx, Duration::from_millis(50)));
         tx.send(Fim::Resultado).unwrap();
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(espera.is_finished(), "o Result sozinho devia encerrar a espera");
+        assert!(
+            espera.is_finished(),
+            "o Result sozinho devia encerrar a espera"
+        );
     }
 
     /// Trabalho em segundo plano anunciado depois do `Result`: o turno não acabou.
@@ -8218,7 +11084,10 @@ mod tests {
         tx.send(Fim::Resultado).unwrap();
         tx.send(Fim::Fundo).unwrap();
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(!espera.is_finished(), "a CLI ainda espera trabalho em segundo plano");
+        assert!(
+            !espera.is_finished(),
+            "a CLI ainda espera trabalho em segundo plano"
+        );
         drop(tx);
         assert!(!espera.is_finished());
         espera.abort();
