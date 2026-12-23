@@ -44,10 +44,7 @@ fn schedule_missing_sessions(app: &AppHandle, projects: &[Project]) {
     tauri::async_runtime::spawn(async move {
         for id in ids {
             if let Err(e) = orch.delete(id).await {
-                tracing::warn!(
-                    task = id,
-                    "não foi possível excluir sessão de projeto removido: {e}"
-                );
+                eprintln!("workspace: não foi possível excluir sessão {id} de projeto removido: {e}");
             }
             if let Some(pending) = PENDING.get() {
                 pending.lock().unwrap().remove(&id);
@@ -56,7 +53,7 @@ fn schedule_missing_sessions(app: &AppHandle, projects: &[Project]) {
         if let Err(e) =
             tauri::async_runtime::spawn_blocking(move || refresh_root(&app, false)).await
         {
-            tracing::warn!("não foi possível atualizar projetos depois da limpeza: {e}");
+            eprintln!("workspace: não foi possível atualizar projetos depois da limpeza: {e}");
         }
     });
 }
@@ -189,6 +186,7 @@ pub fn refresh_root(app: &AppHandle, statuses: bool) -> Result<Option<RootInfo>,
             monitor::refresh_status(app.clone(), p.clone());
         }
     }
+    schedule_missing_sessions(app, &projects);
     let info = RootInfo {
         root: dir,
         projects,
@@ -197,7 +195,6 @@ pub fn refresh_root(app: &AppHandle, statuses: bool) -> Result<Option<RootInfo>,
     if changed {
         let _ = app.emit(WORKSPACE_CHANGED, &info);
     }
-    schedule_missing_sessions(app, &projects);
     Ok(Some(info))
 }
 
