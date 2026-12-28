@@ -107,6 +107,14 @@ pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli>
 /// Monta o comando para agir sobre uma sessão da CLI (`attach`, `logs`, `stop`,
 /// `respawn`). Só essas ações e ids simples são aceitos: nada entra no shell.
 pub fn sessao_comando(acao: &str, sessao: &str, dir: Option<&Path>) -> Result<(String, Vec<String>), String> {
+    let args = sessao_args(acao, sessao)?;
+    let exe = which_bin("claude").ok_or("claude não encontrado")?;
+    let _ = dir;
+    Ok((exe.to_string_lossy().into_owned(), args))
+}
+
+/// Valida a ação e o id, sem depender de a CLI estar instalada.
+fn sessao_args(acao: &str, sessao: &str) -> Result<Vec<String>, String> {
     if !matches!(acao, "attach" | "logs" | "stop" | "respawn") {
         return Err("ação não permitida".into());
     }
@@ -115,13 +123,11 @@ pub fn sessao_comando(acao: &str, sessao: &str, dir: Option<&Path>) -> Result<(S
     {
         return Err("id de sessão inválido".into());
     }
-    let exe = which_bin("claude").ok_or("claude não encontrado")?;
     let mut args = vec![acao.to_string(), sessao.to_string()];
     if acao == "logs" {
         args.push("--no-pager".into());
     }
-    let _ = dir;
-    Ok((exe.to_string_lossy().into_owned(), args))
+    Ok(args)
 }
 
 /// Executa uma ação não interativa (`logs`, `stop`, `respawn`) sobre uma sessão
@@ -3670,15 +3676,13 @@ mod tests {
 
     #[test]
     fn sessao_comando_aceita_so_acoes_e_ids_seguros() {
-        let (exe, args) = sessao_comando("attach", "s-123_abc", None).unwrap();
-        assert!(!exe.is_empty());
-        assert_eq!(args, ["attach", "s-123_abc"]);
-        assert!(sessao_comando("logs", "s1", None).unwrap().1.contains(&"--no-pager".to_string()));
+        assert_eq!(sessao_args("attach", "s-123_abc").unwrap(), ["attach", "s-123_abc"]);
+        assert!(sessao_args("logs", "s1").unwrap().contains(&"--no-pager".to_string()));
         for acao in ["rm", "", "attach -x"] {
-            assert!(sessao_comando(acao, "s1", None).is_err());
+            assert!(sessao_args(acao, "s1").is_err());
         }
         for id in ["", "-x", "a b", "../x", "a;rm"] {
-            assert!(sessao_comando("stop", id, None).is_err(), "{id:?}");
+            assert!(sessao_args("stop", id).is_err(), "{id:?}");
         }
     }
 }
