@@ -7,6 +7,19 @@ lugares, que precisam andar juntos: `package.json`, `src-tauri/tauri.conf.json`,
 `src-mobile/tauri.conf.json` e `src-mobile/Cargo.toml`. Cada release tem uma tag `vX.Y.Z` e o instalador
 `Argus_X.Y.Z_x64-setup.exe` anexado no GitHub.
 
+## 0.1.21 — 2026-12-28
+
+- **Sessões do Claude fora do Argus.** A lista de subagentes não mostra mais conversas como
+  subagentes; sessões abertas no terminal aparecem no Início e em Segundo plano.
+- **Interface.** Barra lateral agrupada, área Início, previsão de limite e Modo Foco.
+- **Continuidade.** Agente reserva nas rotinas, aviso na web app do celular e busca no
+  conteúdo das conversas (Ctrl+K).
+- **Caracterização.** A conferência automática passa a rodar no máximo a cada 30 minutos por
+  pasta (eram 10).
+- **Economia e automação.** Sugestão de modelo por tipo de pedido, peso do contexto do
+  projeto, ajuda no Ctrl+K e aba Git › Issues, que mostra os seus projetos com issue aberta
+  (issue, conversa isolada e PR).
+
 ## 0.1.20 — 2026-12-23
 
 MCP em todos os provedores, editor de mockup no navegador e configurações em janela
