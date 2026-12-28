@@ -49,16 +49,88 @@ pub struct AgenteDaCli {
     pub de_arquivo: bool,
 }
 
-/// Lê a saída de `claude agents --json`.
+/// Uma sessão viva da CLI (`claude agents --json` a partir da 2.1.358).
+///
+/// A partir dessa versão o subcomando deixou de listar subagentes disponíveis e
+/// passou a listar sessões interativas e em segundo plano da máquina. Nunca
+/// entra no elenco de subagentes; é identificado por `sessionId` + `kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessaoDaCli {
+    pub session_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub started_at: String,
+    /// `interactive` ou `background`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub pid: Option<u64>,
+    /// `idle` ou `busy` (sessões interativas).
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Id da tarefa em segundo plano.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// `blocked` ou `working` (sessões em segundo plano).
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// Estado da sessão traduzido para a interface. Valor desconhecido nunca vira
+/// "Concluída": sem informação, diz "Sem resposta".
+pub fn estado_da_sessao(s: &SessaoDaCli) -> &'static str {
+    let v = s.state.as_deref().or(s.status.as_deref()).unwrap_or("");
+    match v {
+        "busy" | "working" => "Rodando",
+        "blocked" => "Esperando você",
+        "idle" => "Ociosa",
+        _ => "Sem resposta",
+    }
+}
+
+/// Lê a saída nova de `claude agents --json`: sessões, não subagentes.
+///
+/// Aceita uma lista solta ou `{ "sessions": [...] }`. Só entra o item que tem
+/// `sessionId` e `kind`; qualquer outro formato devolve lista vazia.
+pub fn sessoes_da_cli(json: &str) -> Vec<SessaoDaCli> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json.trim()) else { return Vec::new() };
+    let lista = v.get("sessions").unwrap_or(&v);
+    let serde_json::Value::Array(a) = lista else { return Vec::new() };
+    let campo = |o: &serde_json::Value, k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let mut out: Vec<SessaoDaCli> = a
+        .iter()
+        .filter(|o| o.is_object() && !campo(o, "sessionId").is_empty() && !campo(o, "kind").is_empty())
+        .map(|o| SessaoDaCli {
+            session_id: campo(o, "sessionId"),
+            name: campo(o, "name"),
+            cwd: campo(o, "cwd"),
+            started_at: campo(o, "startedAt"),
+            kind: campo(o, "kind"),
+            pid: o.get("pid").and_then(|x| x.as_u64()),
+            status: o.get("status").and_then(|x| x.as_str()).map(str::to_string),
+            id: o.get("id").and_then(|x| x.as_str()).map(str::to_string),
+            state: o.get("state").and_then(|x| x.as_str()).map(str::to_string),
+        })
+        .collect();
+    out.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(a.session_id.cmp(&b.session_id)));
+    out.dedup_by(|a, b| a.session_id == b.session_id);
+    out
+}
+
+/// Lê a saída de `claude agents --json` no formato antigo (subagentes).
 ///
 /// A CLI mudou o formato mais de uma vez: aceita tanto uma lista solta quanto
-/// um objeto com `agents`, e tanto `name` quanto a chave do mapa. Formato que
-/// não se reconhece devolve lista vazia — o Enxame segue funcionando, só sem
-/// mostrar os embutidos.
+/// um objeto com `agents`, e tanto `name` quanto a chave do mapa. Itens com
+/// `sessionId` ou `kind` são sessões da CLI nova e são ignorados aqui.
+/// Formato que não se reconhece devolve lista vazia.
 pub fn agentes_da_cli(json: &str) -> Vec<AgenteDaCli> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json.trim()) else { return Vec::new() };
     let lista = v.get("agents").unwrap_or(&v);
     let campo = |o: &serde_json::Value, k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let eh_sessao = |o: &serde_json::Value| o.is_object() && (o.get("sessionId").is_some() || o.get("kind").is_some());
     let de_arquivo = |o: &serde_json::Value| {
         o.get("source")
             .and_then(|s| s.as_str())
@@ -68,6 +140,7 @@ pub fn agentes_da_cli(json: &str) -> Vec<AgenteDaCli> {
     let mut out: Vec<AgenteDaCli> = match lista {
         serde_json::Value::Array(a) => a
             .iter()
+            .filter(|o| !eh_sessao(o))
             .filter_map(|o| {
                 let nome = campo(o, "name");
                 (!nome.is_empty()).then(|| AgenteDaCli {
@@ -79,7 +152,7 @@ pub fn agentes_da_cli(json: &str) -> Vec<AgenteDaCli> {
             .collect(),
         serde_json::Value::Object(m) => m
             .iter()
-            .filter(|(k, _)| k.as_str() != "agents")
+            .filter(|(k, o)| k.as_str() != "agents" && !eh_sessao(o))
             .map(|(k, o)| AgenteDaCli {
                 nome: k.clone(),
                 descricao: campo(o, "description"),
@@ -329,5 +402,33 @@ mod tests {
         let p = papel("mural-core");
         assert_eq!(prompt_de(&p), prompt_de(&p));
         assert_eq!(agents_json(std::slice::from_ref(&p)), agents_json(std::slice::from_ref(&p)));
+    }
+
+    /// Formato novo da CLI 2.1.358: sessões, não subagentes.
+    #[test]
+    fn formato_novo_da_cli_da_sessoes_e_zero_subagentes() {
+        let json = r#"[
+          {"sessionId":"s1","name":"Terminal","cwd":"/p","startedAt":"2026-12-28T10:00:00Z","kind":"interactive","pid":123,"status":"busy"},
+          {"sessionId":"s2","name":"Rotina","cwd":"/p","startedAt":"2026-12-28T11:00:00Z","kind":"background","id":"bs1","state":"blocked"}
+        ]"#;
+        assert!(agentes_da_cli(json).is_empty(), "sessão nunca entra no elenco");
+        let ss = sessoes_da_cli(json);
+        assert_eq!(ss.len(), 2);
+        assert_eq!(ss[0].session_id, "s2");
+        assert_eq!(estado_da_sessao(&ss[0]), "Esperando você");
+        assert_eq!(estado_da_sessao(&ss[1]), "Rodando");
+    }
+
+    /// Estados desconhecidos não viram "Concluída".
+    #[test]
+    fn estado_desconhecido_e_sem_resposta() {
+        let s = SessaoDaCli {
+            session_id: "s".into(), name: "x".into(), cwd: "/p".into(),
+            started_at: "".into(), kind: "background".into(),
+            pid: None, status: None, id: None, state: Some("desconhecido".into()),
+        };
+        assert_eq!(estado_da_sessao(&s), "Sem resposta");
+        assert_eq!(sessoes_da_cli(r#"{"sessions":[{"sessionId":"s","kind":"interactive","status":"idle"}]}"#).len(), 1);
+        assert!(sessoes_da_cli("lixo").is_empty());
     }
 }

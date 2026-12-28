@@ -19,6 +19,12 @@ body,
   opacity: 0.999;
 }
 
+/* Linux moldura fixa: o estático congela animações para evitar repintura
+   intermedia que acumula quadros sobre a superfície transparente. */
+.ilha--estatica .ilha--nebulosa.ilha--aberta {
+  animation: none !important;
+}
+
 /*
  * Área que recebe o mouse. Sem moldura fixa (Windows) ocupa a janela toda;
  * com ela (Linux), o estilo inline a recorta da borda até a ilha.
@@ -26,26 +32,6 @@ body,
 .ilha-area {
   position: absolute;
   inset: 0;
-}
-
-/*
- * Linux, ilha aberta ou com o mouse em cima: o WebKitGTK na janela
- * transparente mostra só o retângulo que acabou de repintar (a linha sob o
- * mouse, a lista que atualizou) e o resto da ilha some (print de 16/12/2026).
- * Uma opacidade que muda a cada quadro, sem diferença visível, faz ele
- * repintar a ilha inteira sempre. Fica na área, não na `.ilha`, para a regra
- * de movimento reduzido (`.ilha *`) não desligá-la.
- */
-.ilha-area--viva {
-  animation: ilha-viva 1s linear infinite alternate;
-}
-@keyframes ilha-viva {
-  from {
-    opacity: 0.999;
-  }
-  to {
-    opacity: 0.998;
-  }
 }
 
 body {
@@ -773,6 +759,20 @@ body {
     width var(--ilha-dur) var(--ilha-curva), height var(--ilha-dur) var(--ilha-curva),
     border-radius var(--ilha-dur) var(--ilha-curva), border-color var(--dur-base) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
+}
+
+/*
+ * Linux (moldura fixa): a janela é transparente e pintada por software. Animar
+ * `left/top/width/height` gerava dezenas de quadros intermediários sobre uma
+ * superfície que o WebKitGTK não limpa entre eles: os quadros antigos ficavam
+ * empilhados (pilha azul e anéis do print de 24/12/2026). A forma troca de uma
+ * vez e o conteúdo continua com a entrada suave.
+ */
+.ilha-area--fixa {
+  transition: none;
+}
+.ilha-area--fixa .ilha {
+  transition: border-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 
 /* Conteúdo entra depois da forma: blocos da aberta em cascata, compacta em fade. */

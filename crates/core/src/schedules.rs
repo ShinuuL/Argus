@@ -61,6 +61,29 @@ pub enum RunStatus {
     Reminded,
 }
 
+/// Registro da única tentativa de reserva de uma execução de rotina.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RotinaFallback {
+    pub provider: String,
+    pub model: Option<String>,
+    pub task: TaskId,
+    /// Motivo pelo qual a reserva assumiu (erro do provedor principal).
+    pub motivo: String,
+    pub at: i64,
+}
+
+/// Só uma tentativa de reserva, depois que o principal parou por falha de
+/// operação ou limite atingido. Cancelamento pelo usuário e sucesso não acionam.
+pub fn merece_reserva(erro: &str) -> bool {
+    let e = erro.to_lowercase();
+    if e.contains("cancelad") || e.contains("interrompid") || e.contains("descartad") {
+        return false;
+    }
+    ["limite", "limit", "429", "quota", "rate_limit", "falha", "falhou", "erro", "failed", "timeout", "não foi possível", "nao foi possivel"]
+        .iter()
+        .any(|k| e.contains(k))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     /// 0 = novo (ainda não gravado).
@@ -95,6 +118,15 @@ pub struct Schedule {
     /// A última execução foi uma recuperação (o Argus estava fechado no horário).
     #[serde(default)]
     pub last_late: bool,
+    /// "Se falhar, usar": CLI reserva, tentada uma única vez após falha do principal.
+    #[serde(default)]
+    pub fallback_provider: Option<String>,
+    /// Modelo da reserva (None = padrão da CLI reserva).
+    #[serde(default)]
+    pub fallback_model: Option<String>,
+    /// Histórico da reserva usada na última execução (diz qual terminou e por quê).
+    #[serde(default)]
+    pub fallback_run: Option<RotinaFallback>,
 }
 
 /// Aviso do agendador para quem o hospeda (o desktop).
@@ -506,6 +538,7 @@ impl Scheduler {
     fn fire(&self, s: &mut Schedule, late: bool, t: i64) {
         s.last_run = Some(t);
         s.last_late = late;
+        s.fallback_run = None;
         let late_note = if late { " (atrasada: o Argus estava fechado no horário)" } else { "" };
         match s.kind {
             ScheduleKind::Reminder => {
@@ -542,6 +575,57 @@ impl Scheduler {
         }
     }
 
+    /// Única tentativa de reserva, já depois de o principal ter parado. Leva o
+    /// mesmo pedido e o resumo de `agents/handoff.rs` do histórico da tarefa
+    /// falha; nunca há duas CLIs ao mesmo tempo nesta rotina.
+    fn iniciar_reserva(&self, s: &mut Schedule, motivo: &str, t: i64) -> bool {
+        let Some(reserva) = s.fallback_provider.clone() else { return false };
+        if reserva == s.provider || s.fallback_run.is_some() {
+            return false;
+        }
+        let historico = self.inner.orch.history(s.last_task.unwrap_or(0));
+        let resumo = crate::agents::handoff::build_context(
+            &historico,
+            &reserva,
+            &s.provider,
+            false,
+            &[],
+            crate::agents::handoff::MAX_CHARS,
+        );
+        let pedido = if resumo.is_empty() {
+            s.prompt.clone()
+        } else {
+            format!("{resumo}\n\n{}", s.prompt)
+        };
+        let project = s.project.clone().unwrap_or_default();
+        let opts = SubmitOptions { model: s.fallback_model.clone(), mode: s.mode, ..Default::default() };
+        let Ok(nova) = self.inner.orch.submit_with(project.clone(), &reserva, &pedido, opts) else {
+            return false;
+        };
+        s.last_task = Some(nova);
+        s.last_status = Some(RunStatus::Running);
+        s.fallback_run = Some(RotinaFallback {
+            provider: reserva.clone(),
+            model: s.fallback_model.clone(),
+            task: nova,
+            motivo: motivo.to_string(),
+            at: t,
+        });
+        self.inner.orch.painel().registrar(
+            BackgroundTask::nova(format!("rotina:{}:{}:reserva", s.id, t), None, Tipo::Rotina, Origem::Rotina, t.max(0) as u64)
+                .no_projeto(project.to_string_lossy())
+                .resumindo(s.name.clone())
+                .com_metadata(serde_json::json!({ "conversa": nova, "rotina": s.id, "reserva": reserva })),
+        );
+        self.inner.watching.lock().unwrap_or_else(|e| e.into_inner()).insert(nova, s.id);
+        self.emit(SchedulerSignal::Notify {
+            title: format!("Rotina {} usando reserva ({})", s.name, reserva),
+            body: format!("O provedor principal parou: {motivo}"),
+            task: Some(nova),
+        });
+        true
+    }
+
     fn on_task_state(&self, task: TaskId, state: &TaskState) {
         let status = match state {
             TaskState::Queued | TaskState::Running => return,
@@ -554,6 +638,14 @@ impl Scheduler {
         let Ok(mut s) = self.get(id) else { return };
         if s.last_task == Some(task) {
             s.last_status = Some(status.clone());
+            if let RunStatus::Failed(e) = &status {
+                if merece_reserva(e) && self.iniciar_reserva(&mut s, e, now()) {
+                    let _ = self.store(&s);
+                    drop(_g);
+                    self.emit(SchedulerSignal::Changed);
+                    return;
+                }
+            }
             let _ = self.store(&s);
         }
         drop(_g);
@@ -706,6 +798,9 @@ mod tests {
             last_task: None,
             last_status: None,
             last_late: false,
+            fallback_provider: None,
+            fallback_model: None,
+            fallback_run: None,
         }
     }
 
@@ -759,5 +854,74 @@ mod tests {
         assert!(matches!(s.last_status, Some(RunStatus::Failed(_))));
         sched.delete(ag.id).unwrap();
         assert!(sched.delete(ag.id).is_err());
+    }
+
+    #[test]
+    fn reserva_so_para_falha_de_operacao_ou_limite() {
+        assert!(merece_reserva("o Claude Code bateu no limite da janela"));
+        assert!(merece_reserva("429 rate_limit_exceeded"));
+        assert!(merece_reserva("o agente informou falha no turno"));
+        assert!(!merece_reserva("cancelado pelo usuário"));
+        assert!(!merece_reserva("parado pelo usuário"));
+        assert!(!merece_reserva("concluído"));
+    }
+
+    #[tokio::test]
+    async fn reserva_roda_uma_vez_e_guarda_motivo() {
+        use crate::agents::provider::{AgentProvider, CommandSpec, LoginStatus, TurnOptions};
+        use std::sync::Arc as StdArc;
+
+        use std::path::Path;
+
+        struct Simples(&'static str);
+        impl AgentProvider for Simples {
+            fn id(&self) -> &str { self.0 }
+            fn display_name(&self) -> &str { self.0 }
+            fn detect(&self) -> Option<PathBuf> { Some(PathBuf::from(self.0)) }
+            fn login_status(&self) -> LoginStatus { LoginStatus::Unknown }
+            fn login_command(&self) -> CommandSpec { CommandSpec::new(self.0) }
+            fn task_command(&self, _p: &str, _cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+                if cfg!(windows) {
+                    CommandSpec::new("cmd").args(vec!["/c".into(), "exit".into(), "0".into()])
+                } else {
+                    CommandSpec::new("true")
+                }
+            }
+            fn parse_line(&self, _l: &str) -> Vec<crate::agents::provider::AgentEvent> { vec![] }
+        }
+
+        let orch = Orchestrator::with_db(
+            vec![StdArc::new(Simples("claude")), StdArc::new(Simples("codex"))],
+            Some(Db::open_in_memory().unwrap()),
+        );
+        let sched = Scheduler::new(orch);
+        let mut s = reminder(Recurrence::Once { at: now() + 60 });
+        s.name = "Com reserva".into();
+        s.kind = ScheduleKind::Agent;
+        s.project = Some(std::env::temp_dir());
+        s.provider = "claude".into();
+        s.fallback_provider = Some("codex".into());
+        let mut s = sched.save(s).unwrap();
+        // Simula o fim do principal por limite, já vigiado pelo agendador.
+        let principal = sched.inner.orch.submit_with(std::env::temp_dir(), "claude", "fazer", SubmitOptions::default()).unwrap();
+        s.last_run = Some(now());
+        s.last_task = Some(principal);
+        s.last_status = Some(RunStatus::Running);
+        sched.store(&s).unwrap();
+        sched.inner.watching.lock().unwrap().insert(principal, s.id);
+        sched.on_task_state(principal, &TaskState::Failed("bateu no limite".into()));
+        let s = sched.get(s.id).unwrap();
+        let fb = s.fallback_run.expect("reserva assumiu");
+        assert_eq!(fb.provider, "codex");
+        assert_eq!(fb.motivo, "bateu no limite");
+        assert_ne!(fb.task, principal);
+        assert_eq!(s.last_task, Some(fb.task));
+        assert!(!sched.inner.watching.lock().unwrap().contains_key(&principal));
+        assert!(sched.inner.watching.lock().unwrap().contains_key(&fb.task));
+        // Uma segunda falha da reserva não dispara nova tentativa.
+        sched.on_task_state(fb.task, &TaskState::Failed("bateu no limite".into()));
+        let s = sched.get(s.id).unwrap();
+        assert_eq!(s.fallback_run.unwrap().task, fb.task);
+        assert!(matches!(s.last_status, Some(RunStatus::Failed(_))));
     }
 }

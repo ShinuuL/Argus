@@ -20,3 +20,10 @@
 /* Ícone à esquerda de cada item: mesma coluna para ícones e para o ":porta" das Portas. */
 .pal-ic { flex: none; color: var(--text-2); }
 .pal-it.on .pal-ic { color: var(--text); }
+
+/* Detalhe de uma pergunta de ajuda: passos curtos e botão que abre a tela. */
+.pal-help { padding: 10px 14px; border-top: 1px solid var(--border); background: var(--surface); }
+.pal-help-q { font-weight: 600; font-size: var(--fs-3); }
+.pal-help-alvo { font-size: var(--fs-1); color: var(--text-2); margin-top: 2px; }
+.pal-help-steps { margin: 8px 0 10px; padding-left: 18px; font-size: var(--fs-3); color: var(--text-2); display: grid; gap: 4px; }
+.pal-help-steps li::marker { color: var(--text-2); }

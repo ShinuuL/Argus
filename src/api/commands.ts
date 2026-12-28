@@ -33,6 +33,7 @@ import type {
   AuditRecording,
   BackgroundTask,
   CliAgent,
+  CliSession,
   TaskPanel,
   RateLimitInfo,
   MuralClaim,
@@ -106,6 +107,8 @@ import type {
   CofreRegistro,
   CofreResumo,
   Papel,
+  ConteudoHit,
+  PesoContexto,
 } from "./types";
 
 // ------------------------------------------------------------------ workspace
@@ -274,6 +277,23 @@ export interface Reminder {
  * mas aqui já chega desembrulhado.
  */
 export const rateLimits = (): Promise<RateLimitInfo[]> => invoke<RateLimitInfo[]>("rate_limits");
+
+/** Previsão do fim da janela de 5 h no ritmo recente; `null` sem dados suficientes. */
+export interface RateLimitPrevisao {
+  acaba_em: number;
+  utilization: number;
+  ritmo_por_hora: number;
+}
+export const rateLimitPrevisao = (): Promise<RateLimitPrevisao | null> =>
+  invoke<RateLimitPrevisao | null>("rate_limit_previsao");
+
+/** Busca no índice FTS5 do conteúdo (pedidos e respostas); `projeto` filtra. */
+export const buscaConteudo = (consulta: string, projeto?: string | null): Promise<ConteudoHit[]> =>
+  invoke<ConteudoHit[]>("busca_conteudo", { consulta, projeto: projeto ?? null });
+
+/** Peso do contexto de um projeto (regras, memória, skills, MCP). */
+export const projetoContexto = (project: string): Promise<PesoContexto> =>
+  invoke<PesoContexto>("projeto_contexto", { project });
 
 /**
  * Mural de arquivos: quem está mexendo em quê agora.
@@ -511,6 +531,8 @@ export const taskRevertHunk = (id: TaskId, path: string, hunk: string): Promise<
 export const taskApply = (id: TaskId): Promise<void> => invoke("task_apply", { id });
 
 /** Descarta as alterações da tarefa e remove o worktree. */
+/** Commita, envia a branch da sessão isolada e abre o PR; devolve a URL. */
+export const taskCreatePr = (id: TaskId, title: string): Promise<string> => invoke("task_create_pr", { id, title });
 export const taskDiscard = (id: TaskId): Promise<void> => invoke("task_discard", { id });
 
 /**
@@ -919,9 +941,21 @@ export const backgroundTasks = (): Promise<BackgroundTask[]> => invoke("backgrou
 /** Todo o trabalho em segundo plano: de todas as conversas e do próprio Argus. */
 export const backgroundAll = (): Promise<BackgroundTask[]> => invoke("background_all");
 
-/** Subagentes que a CLI claude conhece, inclusive os embutidos dela. */
+/** Subagentes disponíveis (de arquivo, nunca sessões da CLI). */
 export const claudeAgentsList = (project?: string): Promise<CliAgent[]> =>
   invoke("claude_agents_list", { project: project ?? null });
+
+/** Sessões vivas da CLI, inclusive as abertas fora do Argus. */
+export const claudeSessionsList = (project?: string): Promise<CliSession[]> =>
+  invoke("claude_sessions_list", { project: project ?? null });
+
+/** Comando para abrir `claude attach <id>` num terminal do Argus. */
+export const claudeSessionAttachCommand = (session: string, project?: string): Promise<CmdSpec> =>
+  invoke("claude_session_attach_command", { session, project: project ?? null });
+
+/** `logs`, `stop` ou `respawn` numa sessão em segundo plano da CLI. */
+export const claudeSessionAction = (action: string, session: string, project?: string): Promise<string> =>
+  invoke("claude_session_action", { action, session, project: project ?? null });
 
 // -------------------------------------------------------------------- enxame
 

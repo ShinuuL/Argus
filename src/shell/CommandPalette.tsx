@@ -4,7 +4,8 @@
  * navegam, Enter abre, Tab troca o filtro por tipo, Esc fecha.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { baseName, isTaskActive, samePath } from "@/api";
+import { baseName, buscaConteudo, isTaskActive, samePath } from "@/api";
+import type { ConteudoHit } from "@/api";
 import { requestNewTask } from "@/areas/tasks/intent";
 import { AREAS, PAGES, tabTitle, useApp, useEditorSettings, useLayout, useWorkbench, type Area } from "@/store";
 import { taskTitle } from "@/views/session/events";
@@ -13,8 +14,8 @@ import { Icon, type IconName } from "./icons";
 import { areaIcon } from "./NavRail";
 import "./CommandPalette.css";
 
-type Group = "Abas abertas" | "Sessões" | "Projetos" | "Arquivos" | "Portas" | "Ações" | "Abrir como aba" | "Ir para";
-const GROUPS: Group[] = ["Abas abertas", "Portas", "Sessões", "Projetos", "Arquivos", "Ações", "Abrir como aba", "Ir para"];
+type Group = "Abas abertas" | "Sessões" | "Projetos" | "Arquivos" | "Portas" | "Ações" | "Abrir como aba" | "Ir para" | "Ajuda" | "Conteúdo";
+const GROUPS: Group[] = ["Abas abertas", "Portas", "Sessões", "Projetos", "Arquivos", "Ações", "Abrir como aba", "Ir para", "Ajuda", "Conteúdo"];
 
 interface Cmd {
   id: string;
@@ -25,6 +26,18 @@ interface Cmd {
   lead?: ReactNode;
   meta?: ReactNode;
   run(): void;
+  /** Pergunta de ajuda: mostra os passos e o botão que abre a tela. */
+  help?: AjudaHelp;
+}
+
+/** Pergunta de ajuda: passos curtos, conteúdo local, sem IA. */
+interface AjudaHelp {
+  id: string;
+  question: string;
+  keys: string;
+  steps: string[];
+  alvo: string;
+  open(): void;
 }
 
 /** Ícone padrão de cada grupo (itens sem `lead` próprio). */
@@ -35,6 +48,7 @@ const GROUP_ICON: Record<string, IconName> = {
   Ações: "plus",
   "Abrir como aba": "plus",
   "Ir para": "gear",
+  Ajuda: "listChecks",
 };
 
 /** O que cada grupo de comandos usa dos stores. */
@@ -156,6 +170,8 @@ function acoes({ layout, wb, app, go }: Ctx, list: Cmd[]) {
       keys: "agendar agendamento lembrete cron recorrente tarefa agendada rotinas",
       run: () => (layout.setArea("tasks"), requestNewTask()),
     },
+    { id: "foco", group: "Ações", label: layout.foco ? "Sair do Modo Foco" : "Modo Foco", meta: <span className="kbd">Ctrl Shift F</span>, keys: "foco concentracao uma conversa sem barra lateral", run: () => layout.toggleFoco() },
+    { id: "rail-wide", group: "Ações", label: layout.railWide ? "Barra lateral só com ícones" : "Barra lateral com nomes", keys: "barra lateral estreita larga recolher expandir", run: () => layout.toggleRailWide() },
     { id: "mirror", group: "Ações", lead: <Icon name="phone" size={14} className="pal-ic" />, label: "Espelhar celular como aba", keys: "celular espelhamento screen mirror android", run: () => wb.openMirror() },
   );
 }
@@ -237,11 +253,74 @@ function irPara({ layout, wb, go }: Ctx, list: Cmd[]) {
   );
 }
 
-function commands(): Cmd[] {
+/** Perguntas de ajuda: conteúdo local, sem IA. */
+function ajuda(ctx: Ctx, list: Cmd[]) {
+  const layout = ctx.layout;
+  const itens: AjudaHelp[] = [
+    {
+      id: "nova-rotina",
+      question: "Como criar uma rotina",
+      keys: "criar rotina nova agenda",
+      steps: [
+        "Abra a área Rotinas.",
+        "Clique em \"Nova rotina\".",
+        "Preencha o nome, o tipo e a agenda.",
+      ],
+      alvo: "Rotinas",
+      open: () => (layout.setArea("tasks"), requestNewTask()),
+    },
+    {
+      id: "foco",
+      question: "Como entrar e sair do Modo Foco",
+      keys: "foco modo conversa",
+      steps: [
+        "Pressione Ctrl+Shift+F.",
+        "Só a conversa aberta aparece, sem barra lateral nem inspetor.",
+        "Pressione de novo para sair: abas, terminais e rascunho ficam preservados.",
+      ],
+      alvo: "Modo Foco",
+      open: () => layout.toggleFoco(),
+    },
+    {
+      id: "railra",
+      question: "Como alternar a barra lateral",
+      keys: "barra lateral nomes ícones",
+      steps: [
+        "O clique na seta alterna entre 200 px com nomes e 48 px só ícones.",
+        "A preferência fica salva ao fechar e reabrir o app.",
+      ],
+      alvo: "Barra lateral",
+      open: () => layout.toggleRailWide(),
+    },
+  ];
+  for (const a of itens) {
+    list.push({ id: `ajuda-${a.id}`, group: "Ajuda", label: a.question, keys: a.keys, run: () => {}, help: a });
+  }
+}
+
+function commands(conteudo: ConteudoHit[] | null): Cmd[] {
   const layout = useLayout.getState();
   const ctx: Ctx = { layout, wb: useWorkbench.getState(), app: useApp.getState(), go: (a: Area) => () => layout.setArea(a) };
   const list: Cmd[] = [];
-  for (const montar of [abasAbertas, portas, sessoes, projetos, acoes, abrirComoAba, irPara]) montar(ctx, list);
+  for (const montar of [abasAbertas, portas, sessoes, projetos, acoes, abrirComoAba, irPara, ajuda]) montar(ctx, list);
+  // Resultados do índice de conteúdo (FTS5): pedido ou resposta de uma conversa.
+  if (conteudo) {
+    // Pedido, resposta e mensagens da mesma conversa casam juntos: um item só.
+    const vistas = new Set<number>();
+    for (const h of conteudo) {
+      if (vistas.has(h.tarefa)) continue;
+      vistas.add(h.tarefa);
+      const t = ctx.app.tasks.find((x) => x.id === h.tarefa);
+      list.push({
+        id: `conteudo-${h.tarefa}`,
+        group: "Conteúdo",
+        label: `${t ? taskTitle(t, 40) : `#${h.tarefa}`} · ${h.texto.replace(/\s+/g, " ").slice(0, 60)}`,
+        keys: h.projeto,
+        meta: <span className="pal-meta">{h.projeto}</span>,
+        run: () => ctx.wb.openSession(h.tarefa),
+      });
+    }
+  }
   return list;
 }
 
@@ -283,10 +362,31 @@ function Palette() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Group | null>(null);
   const [sel, setSel] = useState(0);
+  const [detalhe, setDetalhe] = useState<AjudaHelp | null>(null);
+  const [conteudo, setConteudo] = useState<ConteudoHit[] | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const all = useMemo(commands, []);
   const close = () => useLayout.getState().closePalette();
 
+  // Conteúdo das conversas (índice FTS5): busca quando há texto, com uma
+  // pequena pausa para não chamar a cada tecla.
+  useEffect(() => {
+    if (!q.trim()) {
+      setConteudo(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      let vivo = true;
+      buscaConteudo(q.trim()).then(
+        (r) => vivo && setConteudo(r),
+        () => vivo && setConteudo(null),
+      );
+      return () => {
+        vivo = false;
+      };
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  const all = useMemo(() => commands(conteudo), [conteudo]);
   const groups = useMemo(() => filtrar(all, q, filter), [all, q, filter]);
   const flat = groups.flatMap((x) => x.items);
 
@@ -296,9 +396,19 @@ function Palette() {
   useEffect(() => {
     setSel(0);
   }, [q, filter]);
+  // A pergunta de ajuda acompanha a opção destacada; clicar nela mostra os
+  // passos sem fechar a paleta.
+  useEffect(() => {
+    const c = flat[sel];
+    setDetalhe(c && c.help ? c.help : null);
+  }, [sel, flat]);
 
   const run = (c: Cmd | undefined) => {
     if (!c) return;
+    if (c.help) {
+      setDetalhe(c.help);
+      return;
+    }
     close();
     c.run();
   };
@@ -337,6 +447,20 @@ function Palette() {
           />
         </div>
         <ListaComandos groups={groups} empty={flat.length === 0} sel={sel} setSel={setSel} onRun={run} />
+        {detalhe && (
+          <div className="pal-help">
+            <div className="pal-help-q">{detalhe.question}</div>
+            <div className="pal-help-alvo">Tela: {detalhe.alvo}</div>
+            <ol className="pal-help-steps">
+              {detalhe.steps.map((st, i) => (
+                <li key={i}>{st}</li>
+              ))}
+            </ol>
+            <button className="ui-btn" onClick={() => { detalhe.open(); close(); }}>
+              Abrir {detalhe.alvo}
+            </button>
+          </div>
+        )}
         <div className="pal-foot">
           <span>↑↓ navegar</span>
           <span>Enter abrir</span>

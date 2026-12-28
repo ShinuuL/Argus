@@ -19,6 +19,7 @@ import {
   type Unlisten,
 } from "@/api";
 import { useApp } from "./app";
+import { startCliSessions } from "./cliSessions";
 import { useLayout } from "./layout";
 import { useMural } from "./mural";
 import { activeTab, useWorkbench } from "./workbench";
@@ -189,10 +190,12 @@ export function startApp(): () => void {
     void useApp.getState().refreshRoot();
   };
   window.addEventListener("focus", onFocus);
+  const pararCliSessions = startCliSessions();
 
   return () => {
     window.removeEventListener("focus", onFocus);
     clearInterval(usageTimer);
+    pararCliSessions();
     unlisten.forEach((p) => void p.then((off) => off()));
   };
 }

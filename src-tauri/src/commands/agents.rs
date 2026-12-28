@@ -396,6 +396,9 @@ pub async fn rate_limits(ctx: State<'_, AppCtx>) -> Result<Vec<serde_json::Value
                 let Some(janela) = w["window"].as_str() else { continue };
                 let valor = cota::com_leitura(w, now as i64);
                 let _ = db.set_setting(&cota::guardada_key(janela), Some(&valor.to_string()));
+                if janela == "five_hour" {
+                    cota::registrar_amostra(db, w, now as i64);
+                }
             }
             novo
         }
@@ -409,6 +412,23 @@ pub async fn rate_limits(ctx: State<'_, AppCtx>) -> Result<Vec<serde_json::Value
     Ok(out)
 }
 
+/// Previsão de quando a janela de 5 horas acaba no ritmo recente.
+/// Nunca devolve zero: sem amostras suficientes, com uso parado ou depois do
+/// reinício da janela, devolve `None` e a tela diz "sem dados para prever".
+#[tauri::command]
+pub fn rate_limit_previsao(ctx: State<'_, AppCtx>) -> Result<Option<argus_core::account_usage::Previsao>, String> {
+    use argus_core::account_usage as cota;
+    let Some(db) = ctx.orch.db() else { return Ok(None) };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let guardadas = cota::guardadas(db.settings_by_prefix(cota::GUARDADA_PREFIXO).map_err(err)?, now as u64);
+    let atual = guardadas.iter().find(|w| w["window"] == "five_hour");
+    let amostras = cota::ler_amostras(db.get_setting(cota::PREVISAO_KEY).map_err(err)?.as_deref());
+    Ok(atual.and_then(|w| cota::prever(&amostras, w, now)))
+}
+
 /// Servidores MCP de todos os provedores registrados (Claude, OpenCode, Codex
 /// e Gemini), no escopo global e no do projeto aberto.
 #[tauri::command]
@@ -416,6 +436,25 @@ pub async fn mcp_list(project: Option<std::path::PathBuf>) -> Result<Vec<argus_c
     tauri::async_runtime::spawn_blocking(move || argus_core::mcp::list_all(project.as_deref()))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Busca no índice FTS5 do conteúdo (pedidos e respostas) das conversas.
+/// `projeto` filtra por projeto; sem ele, todos.
+#[tauri::command]
+pub async fn busca_conteudo(
+    ctx: State<'_, AppCtx>,
+    consulta: String,
+    projeto: Option<String>,
+) -> Result<Vec<argus_core::db::ConteudoHit>, String> {
+    let Some(db) = ctx.orch.db() else { return Err("Sem banco de dados.".into()) };
+    db.indexar_conteudo().map_err(|e| e.to_string())?;
+    db.buscar_conteudo(&consulta, projeto.as_deref()).map_err(|e| e.to_string())
+}
+
+/// Peso do contexto de um projeto: regras, memória, skills e MCP (contagens).
+#[tauri::command]
+pub async fn projeto_contexto(project: String) -> Result<argus_core::peso_contexto::PesoContexto, String> {
+    Ok(argus_core::peso_contexto::peso(std::path::Path::new(&project)))
 }
 
 /// Adiciona um servidor MCP no provedor e escopo escolhidos.
@@ -518,13 +557,43 @@ pub async fn background_all(
     Ok(ctx.orch.painel().todas())
 }
 
-/// Subagentes que a CLI claude conhece, inclusive os embutidos dela. Serve para
-/// o elenco do Enxame mostrar o que já existe além do que o Argus define.
+/// Subagentes disponíveis para o elenco do Enxame: os de arquivo
+/// (`.claude/agents`) e, em CLI antiga, os embutidos que ela ainda reporta.
+/// Nunca inclui sessões (`claude agents --json` mudou de formato na 2.1.358).
 #[tauri::command]
 pub async fn claude_agents_list(
     project: Option<PathBuf>,
 ) -> Result<Vec<argus_core::agents::elenco::AgenteDaCli>, String> {
-    blocking(move || Ok(argus_core::agents::claude::agentes_instalados(project.as_deref()))).await
+    blocking(move || Ok(argus_core::agents::claude::subagentes_disponiveis(project.as_deref()))).await
+}
+
+/// Sessões vivas da CLI (`claude agents --json --all`), inclusive as abertas
+/// fora do Argus.
+#[tauri::command]
+pub async fn claude_sessions_list(
+    project: Option<PathBuf>,
+) -> Result<Vec<argus_core::agents::elenco::SessaoDaCli>, String> {
+    blocking(move || Ok(argus_core::agents::claude::sessoes_da_cli(project.as_deref()))).await
+}
+
+/// Comando para abrir `claude attach <id>` num terminal do Argus.
+#[tauri::command]
+pub fn claude_session_attach_command(
+    session: String,
+    project: Option<PathBuf>,
+) -> Result<super::pty::CmdSpec, String> {
+    let (program, args) = argus_core::agents::claude::sessao_comando("attach", &session, project.as_deref())?;
+    Ok(super::pty::CmdSpec { program, args, cwd: project, env: vec![] })
+}
+
+/// Ação sobre sessão em segundo plano: `logs`, `stop` ou `respawn`.
+#[tauri::command]
+pub async fn claude_session_action(
+    action: String,
+    session: String,
+    project: Option<PathBuf>,
+) -> Result<String, String> {
+    blocking(move || argus_core::agents::claude::sessao_acionar(&action, &session, project.as_deref())).await
 }
 
 /// Por quantos dias o trabalho em segundo plano já encerrado fica consultável.
@@ -767,6 +836,12 @@ pub async fn task_revert_hunk(ctx: State<'_, AppCtx>, id: TaskId, path: String, 
 #[tauri::command]
 pub async fn task_apply(ctx: State<'_, AppCtx>, id: TaskId) -> Result<(), String> {
     ctx.orch.apply(id).await.map_err(err)
+}
+
+/// Envia a branch da sessão isolada e abre o PR. A interface confirma antes.
+#[tauri::command]
+pub async fn task_create_pr(ctx: State<'_, AppCtx>, id: TaskId, title: String) -> Result<String, String> {
+    ctx.orch.create_pr(id, &title).await.map_err(err)
 }
 
 /// Descarta as alterações da tarefa (remove o worktree).

@@ -15,8 +15,7 @@ import { useIlhaDados, tituloDa, type Aviso, type Pedido } from "./dados";
 import { dentroDaMoldura, encaixar, moldura, monitorDoPonto, posicionar, vertical, type Estado, type Geometria } from "./geometria";
 import { tocarAviso } from "./som";
 
-const PROVEDOR: Record<string, string> = { claude: "Claude", opencode: "OpenCode", codex: "Codex", gemini: "Gemini" };
-const provedor = (id: string) => PROVEDOR[id] ?? id;
+const provedor = (_id: string) => "Claude";
 
 /** Tempo que um aviso mantém a ilha aberta sozinha. */
 const AVISO_MS = 8000;
@@ -26,8 +25,6 @@ const PEDIDO_MS = 20000;
 const PARADO_MS = 450;
 /** Atraso para esconder depois que o mouse sai. */
 const SAIDA_MS = 350;
-/** Duração da troca de forma (ilha.css, `--ilha-dur` da aberta) com folga. */
-const FORMA_MS = 420;
 
 function faltam(resetsAt: number | null): string {
   if (!resetsAt) return "";
@@ -364,7 +361,6 @@ export default function Ilha() {
   }, [pedidoAberto, hover, pedido, recolherUm]);
   const estado: Estado = expandida ? "expandida" : hover || !cfg.ocultar ? "compacta" : "oculta";
   const vert = vertical(cfg.borda);
-  const mudandoForma = useMudandoForma(estado);
 
   const [monitor, setMonitor] = useMonitor(cfg.monitor, setErro);
   const [alturaConteudo, medir] = useAlturaConteudo();
@@ -417,18 +413,25 @@ export default function Ilha() {
     classeDa(cfg.aparencia, cfg.borda, vert, estado, !!pedido, aviso && avisoAberto ? aviso.resultado : null),
     cfg.aparencia === "nebulosa" && !cfg.estrelas ? "ilha--sem-estrelas" : "",
     cfg.aparencia === "nebulosa" && !cfg.movimento ? "ilha--parada" : "",
+    MOLDURA_FIXA ? "ilha--estatica" : "",
   ]
     .filter(Boolean)
     .join(" ");
-  // A repintura inteira (`--viva`) segue até a forma terminar de recolher:
-  // sem ela, o WebKitGTK deixava pedaços da ilha aberta na tela.
   const area = [
     "ilha-area",
-    MOLDURA_FIXA && (hover || expandida || mudandoForma) ? "ilha-area--viva" : "",
+    MOLDURA_FIXA ? "ilha-area--fixa" : "",
     expandida ? "ilha-area--aberta" : "",
   ]
     .filter(Boolean)
     .join(" ");
+
+  // Sem a animação contínua de opacidade, repinta a ilha inteira quando o
+  // conteúdo muda com ela aberta (WebKitGTK transparente pinta só o retângulo
+  // alterado e deixa o resto com o quadro anterior).
+  useEffect(() => {
+    if (!MOLDURA_FIXA || !(hover || expandida)) return;
+    repintarDepois();
+  }, [estado, alturaConteudo, avisos.length, pedido?.chave, d.ativas, d.recentes.length]);
 
   return (
     <div className={area} style={disposicao?.area} {...handlers}>
@@ -453,20 +456,6 @@ export default function Ilha() {
       </div>
     </div>
   );
-}
-
-/** Verdadeiro por `FORMA_MS` depois de cada troca de estado (a forma ainda anima). */
-function useMudandoForma(estado: Estado): boolean {
-  const [mudando, setMudando] = useState(false);
-  const anterior = useRef(estado);
-  useEffect(() => {
-    if (anterior.current === estado) return;
-    anterior.current = estado;
-    setMudando(true);
-    const id = window.setTimeout(() => setMudando(false), FORMA_MS);
-    return () => window.clearTimeout(id);
-  }, [estado]);
-  return mudando;
 }
 
 /** Avisos de fim de turno: lista, se a ilha está aberta por um deles, e o som. */

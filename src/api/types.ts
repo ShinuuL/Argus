@@ -1036,6 +1036,11 @@ export interface Schedule {
   last_status: RunStatus | null;
   /** A última execução recuperou um horário perdido com o Argus fechado. */
   last_late: boolean;
+  /** "Se falhar, usar": CLI reserva, uma única tentativa após falha do principal. */
+  fallback_provider?: string | null;
+  fallback_model?: string | null;
+  /** Reserva usada na última execução, com o motivo. */
+  fallback_run?: { provider: string; model: string | null; task: number; motivo: string; at: number } | null;
 }
 
 /** Opção "Iniciar com o Windows". */
@@ -1294,6 +1299,20 @@ export interface CliAgent {
   de_arquivo: boolean;
 }
 
+/** Uma sessão viva da CLI (`claude agents --json`), inclusive fora do Argus. */
+export interface CliSession {
+  session_id: string;
+  name: string;
+  cwd: string;
+  started_at: string;
+  /** `interactive` ou `background`. */
+  kind: string;
+  pid: number | null;
+  status: string | null;
+  id: string | null;
+  state: string | null;
+}
+
 // -------------------------------------------------------------------- enxame
 
 /**
@@ -1498,4 +1517,20 @@ export interface CofreEntrada {
   env: string | null;
   notas: string | null;
   segredo: string;
+}
+
+/** Uma linha do índice de conteúdo (FTS5): pedido ou resposta de uma conversa. */
+export interface ConteudoHit {
+  /** Id da tarefa (conversa) dona do texto. */
+  tarefa: number;
+  projeto: string;
+  texto: string;
+}
+
+/** Peso do contexto de um projeto: contagens, por categoria. */
+export interface PesoContexto {
+  regras: number;
+  memoria: number;
+  skills: number;
+  mcp: number;
 }

@@ -156,6 +156,13 @@ pub fn watch(paths: Vec<PathBuf>) -> Result<(WatchHandle, UnboundedReceiver<Path
     let roots = paths.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res {
+            use notify::EventKind;
+            // Abrir, ler ou fechar (sem escrita) um arquivo não muda o projeto.
+            // O `status()` do git lê os arquivos e isso disparava o próprio
+            // status de novo, num laço sem fim em repositórios grandes/LFS.
+            if matches!(ev.kind, EventKind::Access(_)) {
+                return;
+            }
             for p in ev.paths {
                 if let Some(root) = roots.iter().filter(|r| p.starts_with(r)).max_by_key(|r| r.as_os_str().len()) {
                     let rel = p.strip_prefix(root).unwrap_or(&p);
@@ -295,6 +302,21 @@ mod tests {
         std::fs::write(root.join("f.txt"), "x").unwrap();
         let got = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
         assert_eq!(got, root);
+    }
+
+    #[tokio::test]
+    async fn watch_ignores_reads() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        std::fs::write(root.join("f.txt"), "x").unwrap();
+        let (_h, mut rx) = watch(vec![root.clone()]).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Ler o arquivo (o que o status do git faz) não pode contar como mudança.
+        for _ in 0..5 {
+            assert_eq!(std::fs::read_to_string(root.join("f.txt")).unwrap(), "x");
+        }
+        let lido = tokio::time::timeout(Duration::from_millis(700), rx.recv()).await;
+        assert!(lido.is_err(), "leitura não deve emitir evento: {lido:?}");
     }
 
     #[tokio::test]

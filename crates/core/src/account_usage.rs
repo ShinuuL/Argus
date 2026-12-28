@@ -270,6 +270,97 @@ async fn buscar() -> Vec<Value> {
     }
 }
 
+/// Chave do histórico de amostras de uso (fora do prefixo `conta.`, que é só
+/// para os valores das janelas lidos do endpoint).
+pub const PREVISAO_KEY: &str = "previsao.amostras";
+
+/// Quantidade máxima de amostras guardadas (24 h a cada 5 min).
+const AMOSTRAS_MAX: usize = 288;
+/// Uma leitura mais velha que isto não serve para prever o ritmo.
+const MAX_IDADE_S: i64 = 900;
+/// Janela mínima entre a primeira e a última amostra para estimar um ritmo.
+const MIN_INTERVALO_S: i64 = 60;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Amostra {
+    pub at: i64,
+    pub utilization: f64,
+    pub resets_at: i64,
+}
+
+/// Previsão de quando a janela chega a 100% no ritmo recente.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Previsao {
+    /// Segundo (epoch) em que a janela acaba, sempre antes de `resets_at`.
+    pub acaba_em: i64,
+    /// Uso atual fracionário (0..1).
+    pub utilization: f64,
+    /// Ritmo estimado em fração da janela por hora.
+    pub ritmo_por_hora: f64,
+}
+
+/// Lê as amostras guardadas, descartando entrada inválida e limitando o tamanho.
+pub fn ler_amostras(valor: Option<&str>) -> Vec<Amostra> {
+    let Some(s) = valor else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<Vec<Amostra>>(s) else { return Vec::new() };
+    v.into_iter()
+        .filter(|a| a.utilization.is_finite() && (0.0..=1.0).contains(&a.utilization) && a.at > 0 && a.resets_at > a.at)
+        .rev()
+        .take(AMOSTRAS_MAX)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
+}
+
+/// Guarda uma amostra da janela lida agora. Duas leituras no mesmo segundo
+/// substituem a anterior, para não inflar o ritmo com leituras repetidas.
+pub fn registrar_amostra(db: &crate::db::Db, janela: &Value, agora: i64) {
+    let Some(resets_at) = janela.get("resets_at").and_then(Value::as_i64) else { return };
+    if resets_at <= agora { return; }
+    let Some(utilization) = janela.get("utilization").and_then(Value::as_f64) else { return };
+    if !utilization.is_finite() || !(0.0..=1.0).contains(&utilization) { return; }
+    let mut amostras = ler_amostras(db.get_setting(PREVISAO_KEY).ok().flatten().as_deref());
+    if let Some(last) = amostras.last_mut() {
+        if last.at == agora && last.resets_at == resets_at {
+            last.utilization = utilization;
+            let _ = db.set_setting(PREVISAO_KEY, Some(&serde_json::to_string(&amostras).unwrap_or_default()));
+            return;
+        }
+    }
+    amostras.push(Amostra { at: agora, utilization, resets_at });
+    if amostras.len() > AMOSTRAS_MAX {
+        amostras.drain(..amostras.len() - AMOSTRAS_MAX);
+    }
+    let _ = db.set_setting(PREVISAO_KEY, Some(&serde_json::to_string(&amostras).unwrap_or_default()));
+}
+
+/// Calcula a previsão no ritmo recente.
+///
+/// Só devolve quando há ao menos duas leituras do **mesmo ciclo** separadas por
+/// intervalo suficiente, em uso (ritmo > 0), e quando o limite chega **antes**
+/// do reinício da janela. Com poucas amostras, uso parado ou leitura velha,
+/// devolve `None` — nunca inventa zero.
+pub fn prever(amostras: &[Amostra], atual: &Value, agora: i64) -> Option<Previsao> {
+    let utilization = atual.get("utilization").and_then(Value::as_f64)?;
+    let resets_at = atual.get("resets_at").and_then(Value::as_i64)?;
+    if !utilization.is_finite() || !(0.0..1.0).contains(&utilization) || resets_at <= agora {
+        return None;
+    }
+    let first = amostras
+        .iter()
+        .filter(|a| a.resets_at == resets_at && a.at <= agora && agora - a.at <= MAX_IDADE_S)
+        .min_by_key(|a| a.at)?;
+    let dt = agora - first.at;
+    if dt < MIN_INTERVALO_S || utilization <= first.utilization {
+        return None;
+    }
+    let ritmo = (utilization - first.utilization) / dt as f64;
+    let falta = ((1.0 - utilization) / ritmo).round() as i64;
+    let acaba_em = agora + falta;
+    (acaba_em < resets_at).then_some(Previsao { acaba_em, utilization, ritmo_por_hora: ritmo * 3600.0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,5 +558,44 @@ mod tests {
         assert_eq!(resets_em("2026-12-01T20:50:00.488727+00:00"), Some(1796158200));
         assert_eq!(resets_em("nao e data"), None);
         assert_eq!(USAGE_URL, "https://api.anthropic.com/api/oauth/usage");
+    }
+
+    #[test]
+    fn previsao_com_ritmo_estavel() {
+        let reset = 10_000;
+        let amostras = vec![Amostra { at: 1_000, utilization: 0.20, resets_at: reset }];
+        let atual = serde_json::json!({ "utilization": 0.30, "resets_at": reset });
+        // 10% em 300 s = 0,000333/s; faltam 70% => 2100 s => acaba em 3400.
+        let p = prever(&amostras, &atual, 1_300).unwrap();
+        assert_eq!(p.acaba_em, 3_400);
+        assert!((p.ritmo_por_hora - 1.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn previsao_sem_dados_ou_com_uso_parado_ou_depois_do_reset() {
+        let reset = 10_000;
+        let atual = serde_json::json!({ "utilization": 0.30, "resets_at": reset });
+        assert_eq!(prever(&[], &atual, 1_300), None, "sem amostras não prevê");
+        let parado = vec![Amostra { at: 1_000, utilization: 0.30, resets_at: reset }];
+        assert_eq!(prever(&parado, &atual, 1_300), None, "uso parado não prevê");
+        let curto = vec![Amostra { at: 1_290, utilization: 0.10, resets_at: reset }];
+        assert_eq!(prever(&curto, &atual, 1_300), None, "intervalo curto não prevê");
+        let velha = vec![Amostra { at: 100, utilization: 0.10, resets_at: reset }];
+        assert_eq!(prever(&velha, &atual, 1_300), None, "leitura velha não prevê");
+        let outro_ciclo = vec![Amostra { at: 1_000, utilization: 0.10, resets_at: 9_000 }];
+        assert_eq!(prever(&outro_ciclo, &atual, 1_300), None, "ciclo reiniciado não mistura");
+        let lento = vec![Amostra { at: 1_000, utilization: 0.29, resets_at: reset }];
+        assert_eq!(prever(&lento, &atual, 1_300), None, "não acaba antes do reinício");
+    }
+
+    #[test]
+    fn amostras_validas_e_limitadas() {
+        let texto = serde_json::to_string(&vec![
+            Amostra { at: 1, utilization: 0.2, resets_at: 10 },
+            Amostra { at: 2, utilization: 5.0, resets_at: 10 },
+        ]).unwrap();
+        assert_eq!(ler_amostras(Some(&texto)).len(), 1);
+        assert!(ler_amostras(Some("lixo")).is_empty());
+        assert!(ler_amostras(None).is_empty());
     }
 }

@@ -110,6 +110,18 @@ button.ag-row:hover { background: color-mix(in srgb, var(--selection) 50%, trans
   padding-block: 2px;
 }
 
+/* Sessões vivas da CLI, inclusive as abertas fora do Argus (SessoesCLI.tsx). */
+.cli { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; overflow: auto; }
+.cli-linha {
+  display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
+  padding-block: 6px; border-top: 1px solid var(--border); font-size: var(--fs-2);
+}
+.cli-linha:first-of-type { border-top: 0; }
+.cli-dados { display: flex; flex-direction: column; min-width: 8rem; flex: 1; }
+.cli-dados b { font-weight: 500; }
+.cli-dados small { color: var(--text-2); font-size: var(--fs-1); }
+.cli-acoes { display: flex; gap: 4px; flex-wrap: wrap; }
+
 /* Editor do elenco do Enxame (Elenco.tsx). */
 .el { display: flex; flex-direction: column; gap: var(--space-3); }
 /* Elenco (Bento): cada papel é um cartão com número e menção no topo; os

@@ -62,8 +62,10 @@
 .ilha--nebulosa.ilha--sem-estrelas {
   --ilha-estrelas: linear-gradient(transparent, transparent);
 }
-/* Deriva só com a ilha aberta: a compacta fica parada e não repinta à toa. */
-.ilha--nebulosa.ilha--aberta:not(.ilha--parada) {
+/* Deriva só com a ilha aberta: a compacta fica parada e não repinta à toa.
+ * No Linux (moldura fixa) fica desligada: animar a posição de 12 camadas por
+ * software custava quase um núcleo inteiro no WebKitGTK. */
+.ilha--nebulosa.ilha--aberta:not(.ilha--parada):not(.ilha--estatica) {
   animation: ilha-deriva 28s ease-in-out infinite alternate;
 }
 @keyframes ilha-deriva {

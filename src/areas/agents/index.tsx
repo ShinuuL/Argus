@@ -10,6 +10,7 @@ import { useActiveContext } from "@/shell/useActiveContext";
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { AreaHeader, Btn, Card, Chip, Seg, StatusDot, AreaStatus } from "@/ui";
 import SegundoPlano from "./SegundoPlano";
+import SessoesCLI from "./SessoesCLI";
 import Elenco from "./Elenco";
 import { mapNodes, prettyCmd, shortDuration, subagentNumbers, type MapNode } from "@/views/agentmap/graph";
 import { taskTitle, subagentStatusLabel, subagentTree, unwrap, type SubagentStatus } from "@/views/session/events";
@@ -40,11 +41,12 @@ export default function AgentsArea() {
  * próprio Argus disparou. "Elenco" define os papéis do Enxame da conversa e
  * mostra, abaixo, o que a CLI já oferece de subagente.
  */
-type Vista = "tempo" | "fundo" | "elenco";
+type Vista = "tempo" | "fundo" | "sessoes" | "elenco";
 
 const VISTAS: { value: Vista; label: string }[] = [
   { value: "tempo", label: "Linha do tempo" },
   { value: "fundo", label: "Segundo plano" },
+  { value: "sessoes", label: "Sessões da CLI" },
   { value: "elenco", label: "Elenco" },
 ];
 
@@ -240,6 +242,7 @@ function AgentsFor({ taskId }: { taskId: TaskId }) {
         </AreaHeader>
 
         {vista === "fundo" ? <SegundoPlano taskId={taskId} /> : null}
+        {vista === "sessoes" ? <SessoesCLI /> : null}
         {vista === "elenco" ? <Elenco taskId={taskId} provider={task.provider} project={task.project} busy={busy} /> : null}
         {vista !== "tempo" ? null : <>
         <div className="ag-row ag-hd">

@@ -196,6 +196,16 @@ const stateInfo = (s) => TASK_STATES[variant(s).kind] || { label: variant(s).kin
 const isActive = (s) => s === "Queued" || s === "Running";
 const isClosed = (s) => s === "Applied" || s === "Discarded";
 
+/** Nome do projeto de uma tarefa, só para o aviso (sem trecho da conversa). */
+function nomeProjetoDaTarefa(t) {
+  return String((t && t.project) || "").split(/[\\/]/).pop() || "sem projeto";
+}
+/** Horário de silêncio: entre 23:00 e 7:00 o aviso não aparece. */
+function silencioAgora() {
+  const h = new Date().getHours();
+  return h >= 23 || h < 7;
+}
+
 /** Ponto de status. Erro nunca depende só da cor: vira um ícone de alerta. */
 function statusMark(tone, label) {
   if (tone === "err") {
@@ -1132,6 +1142,10 @@ function onEvent(e) {
       return;
     case "removed": {
       // Sessão excluída no computador: sai da lista e, se estava aberta, volta ao início.
+      const t = taskById(e.task);
+      if (t && !viewingTask(e.task) && !silencioAgora()) {
+        toast("Conversa removida: " + nomeProjetoDaTarefa(t), "ok");
+      }
       const r = parseRoute();
       if (r.task === e.task) go("");
       refreshAll();
@@ -1148,7 +1162,17 @@ function onEvent(e) {
         loadProjects();
         return;
       }
+      const antes = t.state;
       t.state = e.state;
+      // Aviso no celular (somente projeto e estado): conversa que espera
+      // resposta, falha ou termina. Silêncio entre 23:00 e 7:00.
+      if (isActive(e.state) && !isActive(antes) && !viewingTask(e.task) && !silencioAgora()) {
+        toast("Conversa aguardando resposta: " + nomeProjetoDaTarefa(t));
+      }
+      if (!isActive(e.state) && !isActive(antes) && !viewingTask(e.task) && !silencioAgora()) {
+        const falhou = e.state === "Failed" || (e.state && typeof e.state === "object" && "Failed" in e.state);
+        toast((falhou ? "Conversa falhou: " : "Conversa terminou: ") + nomeProjetoDaTarefa(t), falhou ? "err" : "ok");
+      }
       if (!isActive(e.state) && !viewingTask(e.task)) markUnread(e.task, true);
       // O fim do turno muda sessão, worktree e servidores: recarrega os detalhes.
       if (!isActive(e.state)) {

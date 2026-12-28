@@ -24,12 +24,13 @@ import { api, baseName, errorMessage, type CommitInfo, type Path, type ProjectSt
 import { useApp, useLayout, useWorkbench } from "@/store";
 import { useActiveContext } from "@/shell/useActiveContext";
 import { connectionsRepo, connectionsStatus, type Connection, type RepoInfo } from "@/views/connections/api";
+import { AbaIssues, useIssues } from "./Issues";
 import { AreaHeader, Btn, Chip, DataTable, Empty, StatusDot, Tab, Tabs, type Column, type Tone, AreaStatus } from "@/ui";
 import { Icon } from "@/shell/icons";
 import { Review, useSessionDiff } from "./Review";
 import "./git.css";
 
-type GitTab = "repos" | "prs" | "idle" | "conns" | "changes";
+type GitTab = "repos" | "prs" | "issues" | "idle" | "conns" | "changes";
 
 /** Resposta do `gh` para um projeto: undefined = consultando, null = não é GitHub, string = erro. */
 type Repo = RepoInfo | null | string | undefined;
@@ -347,9 +348,18 @@ export default function GitArea() {
   }, [diffRev]);
   const conns = useConnections();
   const gitProjects = useMemo(() => projects.map((p) => p.path).filter((p) => statuses[p] != null), [projects, statuses]);
-  const { repos, faltam, refresh } = useRepos(gitProjects, tab === "prs" || tab === "repos");
+  const { repos, faltam, refresh } = useRepos(gitProjects, tab === "prs" || tab === "repos" || tab === "issues");
   const { files } = useSessionDiff(taskId);
   const prs = useMemo(() => listarPrs(gitProjects, repos), [gitProjects, repos]);
+  const issues = useIssues(
+    // Só os repositórios que a conta administra: clone de terceiro fica fora.
+    gitProjects.filter((p) => {
+      const r = repos[p];
+      return ehRepo(r) && r.admin;
+    }),
+    tab === "issues",
+    faltam,
+  );
   const { agora, inatividade, parados } = useInatividade(gitProjects, statuses);
 
   const loading = faltam > 0;
@@ -380,6 +390,7 @@ export default function GitArea() {
           <Tabs label="Seções do Git" className="gt-tabs">
             <Tab on={tab === "repos"} onClick={() => setTab("repos")} count={gitProjects.length}>Repositórios</Tab>
             <Tab on={tab === "prs"} onClick={() => setTab("prs")} count={loading ? undefined : prs.length}>Pull requests</Tab>
+            <Tab on={tab === "issues"} onClick={() => setTab("issues")} count={issues.total}>Issues</Tab>
             <Tab on={tab === "idle"} onClick={() => setTab("idle")} count={parados.length} title={`Projetos sem commit há ${PARADO_DIAS} dias ou mais`}>
               Inatividade
             </Tab>
@@ -407,6 +418,13 @@ export default function GitArea() {
           <div className="gt-body">
             {tab === "repos" && <AbaRepos gitProjects={gitProjects} statuses={statuses} repos={repos} agora={agora} />}
             {tab === "prs" && <AbaPrs prs={prs} loading={loading} faltam={faltam} selPr={selPr} setSelPr={setSelPr} />}
+            {tab === "issues" && (
+              <AbaIssues
+                issues={issues}
+                consultando={loading}
+                semResposta={gitProjects.filter((p) => typeof repos[p] === "string")}
+              />
+            )}
             {tab === "idle" && <AbaInatividade inatividade={inatividade} parados={parados} statuses={statuses} />}
             {tab === "conns" && <AbaConexoes conns={conns} />}
           </div>

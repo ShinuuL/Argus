@@ -85,3 +85,6 @@
 .gt-body > table.ui-t th:last-child { border-top-right-radius: var(--radius-xl); }
 .gt-body > table.ui-t tr:last-child td:first-child { border-bottom-left-radius: var(--radius-xl); }
 .gt-body > table.ui-t tr:last-child td:last-child { border-bottom-right-radius: var(--radius-xl); }
+.gt-issues-top { display: flex; align-items: center; gap: 8px; }
+.gt-issues { display: grid; gap: 8px; }
+.gt-issues h3 { margin: 8px 0 0; font-size: var(--fs-2); font-weight: 500; color: var(--text); }

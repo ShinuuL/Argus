@@ -25,6 +25,7 @@ import { CommandPalette } from "./CommandPalette";
 import { EditorSettingsDialog } from "@/views/workbench/EditorSettings";
 import { Icon } from "./icons";
 import { NavRail } from "./NavRail";
+import FocusStrip from "./FocusStrip";
 import { RightPanel } from "./RightPanel";
 import { Splash } from "./Splash";
 import { StatusBar } from "./StatusBar";
@@ -71,6 +72,7 @@ export function Shell() {
   // Configurações não é mais uma área de tela cheia: ela abre como janela
   // flutuante por cima do que estava à vista (a área continua sendo o gatilho,
   // então barra de ícones, paleta e atalhos seguem funcionando).
+  const foco = useLayout((s) => s.foco);
   const emConfig = area === "settings";
   // "chat" e "terminal" usam o layout da conversa; as demais vêm do registry.
   const Full = emConfig ? null : AREA_VIEWS[area];
@@ -81,9 +83,10 @@ export function Shell() {
     // `data-area` é a área à vista, para a ponte de validação conferir que a
     // tela trocou de verdade. Sem isso um clique que não navegou passava por
     // bom: o roteiro só via que "algum" texto apareceu (ver src/dev/ponte.ts).
-    <div className={booting ? "shell boot" : "shell"} data-area={area}>
+    <div className={[booting ? "shell boot" : "shell", foco && "foco"].filter(Boolean).join(" ")} data-area={area}>
       {splashing && <Splash />}
       <TopBar />
+      {foco && <FocusStrip />}
       {error && (
         <div className="banner" role="alert">
           <Icon name="alert" size={15} />
@@ -97,18 +100,18 @@ export function Shell() {
         </div>
       )}
       <div className="sh-body">
-        <NavRail />
+        {!foco && <NavRail />}
         <div className={termFull ? "sh-chat term-full" : "sh-chat"} hidden={!chatVisible}>
           {termFull && <TerminalArea />}
           <div className="sh-main">
-            {leftOpen && !termFull && <ProjectsView />}
+            {!foco && leftOpen && !termFull && <ProjectsView />}
             <main className="wb-center">
               <div className="wb-area">
                 <WorkbenchView />
               </div>
-              <BottomPanel />
+              {!foco && <BottomPanel />}
             </main>
-            {inspectorOpen && !termFull && <RightPanel ctx={ctx} />}
+            {!foco && inspectorOpen && !termFull && <RightPanel ctx={ctx} />}
           </div>
         </div>
         {Full && <Full />}

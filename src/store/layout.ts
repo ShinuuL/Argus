@@ -7,9 +7,10 @@ import { create } from "zustand";
 import type { Owner } from "@/api";
 
 /** Áreas do app. "agents" é a tela cheia de agentes, aberta pelo inspetor ou pela paleta. */
-export type Area = "chat" | "git" | "servers" | "devices" | "metrics" | "terminal" | "tasks" | "background" | "audit" | "cofre" | "qualidade" | "lixeira" | "settings" | "agents";
+export type Area = "home" | "chat" | "git" | "servers" | "devices" | "metrics" | "terminal" | "tasks" | "background" | "audit" | "cofre" | "qualidade" | "lixeira" | "settings" | "agents";
 
 export const AREAS: { id: Area; label: string }[] = [
+  { id: "home", label: "Início" },
   { id: "chat", label: "Conversas" },
   { id: "git", label: "Git" },
   { id: "servers", label: "Servidores" },
@@ -57,10 +58,17 @@ export interface LayoutState {
   diffRev: number;
   /** Paleta de comandos (Ctrl+K) aberta. */
   paletteOpen: boolean;
+  /** Barra lateral agrupada larga (com nomes) ou estreita (só ícones). */
+  railWide: boolean;
+  /** Modo Foco: só a conversa ativa, sem barra lateral nem inspetor. */
+  foco: boolean;
   /** Texto pedido para a caixa da conversa ativa; `n` muda a cada pedido. */
   composerInsert: { text: string; n: number; files?: File[] } | null;
 
   setArea(area: Area): void;
+  toggleRailWide(): void;
+  toggleFoco(): void;
+  setFoco(on: boolean): void;
   toggleInspector(): void;
   setInspectorOpen(open: boolean): void;
   openPalette(): void;
@@ -87,8 +95,18 @@ export interface LayoutState {
 }
 
 
+const RAIL_KEY = "argus.rail.larga";
+const railLargaInicial = ((): boolean => {
+  try {
+    const v = localStorage.getItem(RAIL_KEY);
+    return v === null ? true : v === "1";
+  } catch {
+    return true;
+  }
+})();
+
 export const useLayout = create<LayoutState>()((set) => ({
-  area: "chat",
+  area: "home",
   leftOpen: true,
   inspectorOpen: false,
   rightOpen: false,
@@ -97,9 +115,18 @@ export const useLayout = create<LayoutState>()((set) => ({
   serversFilter: null,
   diffRev: 0,
   paletteOpen: false,
+  railWide: railLargaInicial,
+  foco: false,
   composerInsert: null,
 
-  setArea: (area) => set({ area, paletteOpen: false }),
+  setArea: (area) => set({ area, paletteOpen: false, foco: false }),
+  toggleRailWide: () => set((s) => {
+    const railWide = !s.railWide;
+    try { localStorage.setItem(RAIL_KEY, railWide ? "1" : "0"); } catch { /* sem localStorage */ }
+    return { railWide };
+  }),
+  toggleFoco: () => set((s) => ({ foco: !s.foco, area: "chat", paletteOpen: false })),
+  setFoco: (foco) => set({ foco, area: "chat", paletteOpen: false }),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen, rightOpen: !s.inspectorOpen })),
   setInspectorOpen: (open) => set({ inspectorOpen: open, rightOpen: open }),
   openPalette: () => set({ paletteOpen: true }),

@@ -18,6 +18,8 @@ export interface RepoInfo {
   url: string;
   default_branch: string | null;
   pull_requests: { number: number; title: string }[];
+  /** A conta do `gh` administra o repositório. */
+  admin: boolean;
 }
 
 export const connectionsStatus = (): Promise<Connection[]> => invoke("connections_status");
@@ -25,3 +27,13 @@ export const connectionsStatus = (): Promise<Connection[]> => invoke("connection
 /** Repositório GitHub do projeto (null se não for repo do GitHub). */
 export const connectionsRepo = (project: Path): Promise<RepoInfo | null> =>
   invoke("connections_repo", { project });
+
+export interface Issue {
+  number: number;
+  title: string;
+  url: string;
+  /** Pedido pronto para a conversa (montado no core). */
+  pedido: string;
+}
+export const githubIssues = (project: Path): Promise<Issue[]> =>
+  invoke("github_issues", { project });

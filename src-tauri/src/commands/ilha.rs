@@ -618,7 +618,7 @@ pub fn ilha_area_clicavel(app: AppHandle, x: f64, y: f64, largura: f64, altura: 
     // Na camada a janela cobre o monitor e não muda de tamanho: sem invalidar
     // a janela GTK, a área que a ilha ganha ao abrir ficava sem fundo nem borda.
     if em_camada() {
-        repintar_durante(&ilha, 700);
+        repintar_gtk(&ilha);
     }
     Ok(true)
 }

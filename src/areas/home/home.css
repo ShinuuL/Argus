@@ -1,0 +1,42 @@
+/* Área Início: duas colunas, cartões de situação e resumo do plano. Cores só por tokens. */
+.in-area { background: var(--page); overflow: auto; }
+.in-main { flex: 1; min-width: 0; overflow: auto; padding: var(--space-5) var(--space-6); }
+.in-topo { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.in-titulos { flex: 1; min-width: 0; }
+.in-titulos h1 { margin: 0; font-size: var(--fs-6); font-weight: 600; }
+.in-titulos p { margin: 2px 0 0; font-size: var(--fs-2); }
+.in-acoes { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.in-grade { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.in-col { display: grid; gap: var(--space-4); min-width: 0; }
+.in-col .ui-card-h h2 { font-size: var(--fs-3); font-weight: 600; margin: 0; }
+.in-linha {
+  display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap;
+  padding-block: var(--space-2); border-top: 1px solid var(--border); font-size: var(--fs-2);
+}
+.in-linha:first-of-type { border-top: 0; }
+.in-dados { display: flex; flex-direction: column; min-width: 8rem; flex: 1; }
+.in-dados b { font-weight: 500; }
+.in-dados small { color: var(--text-2); font-size: var(--fs-1); }
+.in-num { font-size: var(--fs-6); font-weight: 600; font-variant-numeric: tabular-nums; }
+.in-num span { font-size: var(--fs-2); font-weight: 400; }
+.in-bar { position: relative; height: 8px; border-radius: var(--radius-pill); background: var(--surface-2); margin: var(--space-2) 0; overflow: hidden; }
+.in-bar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+.in-bar u {
+  position: absolute; top: 0; bottom: 0; width: 10px;
+  background: repeating-linear-gradient(115deg, var(--warn) 0 3px, transparent 3px 7px);
+}
+.in-prev { color: var(--warn); font-size: var(--fs-2); margin: var(--space-1) 0; }
+.in-pj { display: grid; gap: 2px; }
+.in-pj-linha {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-3);
+  align-items: center; width: 100%; padding: 5px 7px; border: 0; border-radius: var(--radius);
+  background: none; color: var(--text); font: inherit; font-size: var(--fs-2); text-align: left; cursor: pointer;
+}
+.in-pj-linha:hover { background: var(--bg-hover); }
+.in-pj-linha.on { background: var(--selection); }
+.in-warn { color: var(--warn); font-size: var(--fs-1); }
+.in-pj .muted { font-size: var(--fs-1); }
+@container (max-width: 760px) {
+  .in-grade { grid-template-columns: minmax(0, 1fr); }
+  .in-main { padding: var(--space-4); }
+}

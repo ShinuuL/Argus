@@ -7,7 +7,7 @@ O item 3 está sendo testado em outra sessão.
 
 - `claude auth status`: `loggedIn: true` (claude.ai, firstParty).
 - `argus-desktop.exe`: ProductVersion/FileVersion `0.1.4`. Não há `resources\app\package.json`.
-- Logs: `C:\Users\MASTERSYS\AppData\Roaming\argus\logs\`
+- Logs: `%APPDATA%\argus\logs\`
 - MCP no início da sessão: playwright `CONNECT_TIMEOUT 30000ms` (conectou depois); screen-mirror, aseprite e
   digitama `CONNECTION_CLOSED`.
 

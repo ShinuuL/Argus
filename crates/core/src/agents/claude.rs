@@ -42,20 +42,17 @@ pub struct CliFlags {
     pub permission_prompt_tool: bool,
 }
 
-/// Subagentes que a CLI instalada oferece (`claude agents --json`).
+/// Roda `claude agents --json [--all]` e devolve o stdout, se der.
 ///
 /// Nenhum token é gasto: é uma listagem local. A existência do subcomando é
 /// descoberta pelo próprio resultado — uma CLI que não o tem sai com erro. Isso
 /// evita decidir pelo `--help`, onde a palavra "agents" também aparece no texto
-/// de `--agents` e daria um falso positivo. Vazio quando não dá: o Enxame
-/// continua igual, só sem mostrar os embutidos ao lado do elenco.
-pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli> {
-    let Some(exe) = which_bin("claude") else {
-        return Vec::new();
-    };
+/// de `--agents` e daria um falso positivo.
+fn rodar_agents_json(dir: Option<&Path>, all: bool) -> Option<String> {
+    let exe = which_bin("claude")?;
     let mut cmd = std::process::Command::new(&exe);
     crate::login_path::clean_child_env(&mut cmd);
-    cmd.args(["agents", "--json"])
+    cmd.args(if all { ["agents", "--json", "--all"].as_slice() } else { ["agents", "--json"].as_slice() })
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     if let Some(d) = dir {
@@ -66,13 +63,101 @@ pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli>
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let Ok(out) = cmd.output() else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
+    let out = cmd.output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Sessões vivas da CLI instalada (`claude agents --json --all`).
+///
+/// A partir da 2.1.358 o subcomando lista sessões interativas e em segundo
+/// plano da máquina, não subagentes disponíveis. Tenta `--all` (que inclui
+/// sessões ociosas) e cai para `--json` em CLI que não aceita a opção.
+pub fn sessoes_da_cli(dir: Option<&Path>) -> Vec<super::elenco::SessaoDaCli> {
+    let json = rodar_agents_json(dir, true).or_else(|| rodar_agents_json(dir, false));
+    json.as_deref().map(super::elenco::sessoes_da_cli).unwrap_or_default()
+}
+
+/// Subagentes disponíveis: os definidos em arquivo (`.claude/agents`) e, em CLI
+/// antiga que ainda reporte embutidos por `claude agents --json`, esses também.
+///
+/// A CLI nova devolve sessões nesse comando — `agentes_da_cli` reconhece e
+/// descarta o formato novo, então não aparece conversa como "subagente".
+pub fn subagentes_disponiveis(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli> {
+    let mut out: Vec<super::elenco::AgenteDaCli> = crate::agentdefs::list_agents(dir)
+        .into_iter()
+        .map(|a| super::elenco::AgenteDaCli {
+            nome: a.name,
+            descricao: a.description,
+            de_arquivo: true,
+        })
+        .collect();
+    if let Some(json) = rodar_agents_json(dir, false) {
+        out.extend(super::elenco::agentes_da_cli(&json));
     }
-    super::elenco::agentes_da_cli(&String::from_utf8_lossy(&out.stdout))
+    out.sort_by(|a, b| a.nome.cmp(&b.nome));
+    out.dedup_by(|a, b| a.nome == b.nome);
+    out
+}
+
+/// Compatibilidade: o nome antigo agora entrega só subagentes, nunca sessões.
+pub fn agentes_instalados(dir: Option<&Path>) -> Vec<super::elenco::AgenteDaCli> {
+    subagentes_disponiveis(dir)
+}
+
+/// Monta o comando para agir sobre uma sessão da CLI (`attach`, `logs`, `stop`,
+/// `respawn`). Só essas ações e ids simples são aceitos: nada entra no shell.
+pub fn sessao_comando(acao: &str, sessao: &str, dir: Option<&Path>) -> Result<(String, Vec<String>), String> {
+    if !matches!(acao, "attach" | "logs" | "stop" | "respawn") {
+        return Err("ação não permitida".into());
+    }
+    if sessao.is_empty() || sessao.starts_with('-')
+        || !sessao.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("id de sessão inválido".into());
+    }
+    let exe = which_bin("claude").ok_or("claude não encontrado")?;
+    let mut args = vec![acao.to_string(), sessao.to_string()];
+    if acao == "logs" {
+        args.push("--no-pager".into());
+    }
+    let _ = dir;
+    Ok((exe.to_string_lossy().into_owned(), args))
+}
+
+/// Executa uma ação não interativa (`logs`, `stop`, `respawn`) sobre uma sessão
+/// da CLI e devolve a saída já limitada e com credenciais mascaradas.
+pub fn sessao_acionar(acao: &str, sessao: &str, dir: Option<&Path>) -> Result<String, String> {
+    if acao == "attach" {
+        return Err("attach abre um terminal interativo".into());
+    }
+    let (exe, args) = sessao_comando(acao, sessao, dir)?;
+    let mut cmd = std::process::Command::new(&exe);
+    crate::login_path::clean_child_env(&mut cmd);
+    cmd.args(&args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd.output().map_err(|e| format!("Falha ao executar claude {acao}: {e}"))?;
+    let texto = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let mut combinado = if out.status.success() {
+        texto.into_owned()
+    } else {
+        format!("{texto}\n{err}").trim().to_string()
+    };
+    if combinado.is_empty() {
+        combinado = if out.status.success() { "ok".into() } else { "O comando falhou.".into() };
+    }
+    let combinado = crate::agentlog::redact(&combinado);
+    Ok(combinado.chars().take(20_000).collect())
 }
 
 impl CliFlags {
@@ -1271,8 +1356,8 @@ fn subagent_stats(id: &str, v: &Value) -> Option<AgentEvent> {
 ///
 /// Sem isto o Argus gravava o ponteiro como se fosse o resultado: a conversa
 /// ficava com "leia noutro lugar" no lugar do trabalho do subagente, e não
-/// havia outro lugar na tela. Diagnosticado em 01/12/2026 com o transcript
-/// `TK-77888-sessao-46baf350` na mão (entrypoint `sdk-cli`, versão 2.1.332 —
+/// havia outro lugar na tela. Diagnosticado em 01/12/2026 com um transcript
+/// de validação na mão (entrypoint `sdk-cli`, versão 2.1.332 —
 /// o mesmo modo que o Argus usa).
 fn handback_report(v: &Value) -> String {
     let r = v.get("handbackReport").or_else(|| v.get("handback_report"));
@@ -3268,9 +3353,9 @@ mod tests {
     /// Hand-back: o `tool_result` traz só o ponteiro e o relatório vem em
     /// `tool_use_result.handbackReport.text`.
     ///
-    /// A linha do fixture é real (transcript `TK-77888-sessao-46baf350`,
-    /// entrypoint `sdk-cli`, claude 2.1.332 — o mesmo modo que o Argus usa),
-    /// com o relatório encurtado para não guardar conteúdo de cliente.
+    /// A linha do fixture reproduz o formato do transcript (entrypoint
+    /// `sdk-cli`, claude 2.1.332 — o mesmo modo que o Argus usa),
+    /// com dados fictícios e o relatório encurtado.
     #[test]
     fn handback_entrega_o_relatorio_e_nao_o_ponteiro() {
         let linha = std::fs::read_to_string(
@@ -3295,7 +3380,7 @@ mod tests {
         assert_eq!(fim.0, "toolu_01FenaBRkjt6LR7VHrNkRLSS");
         assert!(*fim.1, "status completed");
         assert!(
-            fim.2.starts_with("Cenário TK-77888"),
+            fim.2.starts_with("Cenario de validacao"),
             "o relatório, não o ponteiro: {:?}",
             &fim.2[..60.min(fim.2.len())]
         );
@@ -3581,5 +3666,19 @@ mod tests {
             p.parse(local).as_slice(),
             [AgentEvent::Result { ok: true, .. }]
         ));
+    }
+
+    #[test]
+    fn sessao_comando_aceita_so_acoes_e_ids_seguros() {
+        let (exe, args) = sessao_comando("attach", "s-123_abc", None).unwrap();
+        assert!(!exe.is_empty());
+        assert_eq!(args, ["attach", "s-123_abc"]);
+        assert!(sessao_comando("logs", "s1", None).unwrap().1.contains(&"--no-pager".to_string()));
+        for acao in ["rm", "", "attach -x"] {
+            assert!(sessao_comando(acao, "s1", None).is_err());
+        }
+        for id in ["", "-x", "a b", "../x", "a;rm"] {
+            assert!(sessao_comando("stop", id, None).is_err(), "{id:?}");
+        }
     }
 }

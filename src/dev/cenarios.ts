@@ -464,6 +464,7 @@ const REPO: RepoInfo = {
   name_with_owner: "ShinuuL/loja-api",
   url: "https://github.com/ShinuuL/loja-api",
   default_branch: "main",
+  admin: true,
   pull_requests: [
     { number: 142, title: "Frete por faixa de CEP" },
     { number: 139, title: "Sobe o worker de preços para o cron novo" },

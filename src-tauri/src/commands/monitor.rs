@@ -4,7 +4,9 @@ use crate::events::PROJECT_CHANGED;
 use crate::state::AppCtx;
 use argus_core::monitor::{self, ProjectStatus};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
@@ -14,15 +16,56 @@ pub struct ProjectChanged {
     pub status: Option<ProjectStatus>,
 }
 
+#[derive(Default)]
+struct StatusRefresh {
+    rodando: bool,
+    pendente: bool,
+}
+
+/// Um estado por caminho: uma rajada de eventos no mesmo projeto recalcula o
+/// status uma vez de cada vez, e no máximo um novo cálculo fica pendente. Sem
+/// isso, um `status` lento (segundos, centenas de MB em repositórios grandes)
+/// empilhava várias tarefas simultâneas.
+static REFRESH: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<StatusRefresh>>>>> = OnceLock::new();
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Recalcula o status git de um projeto fora do runtime e emite `project-changed`.
 pub fn refresh_status(app: AppHandle, path: PathBuf) {
+    let estado = {
+        let mapa = REFRESH.get_or_init(Default::default);
+        lock(mapa)
+            .entry(path.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(StatusRefresh::default())))
+            .clone()
+    };
+    {
+        let mut st = lock(&estado);
+        if st.rodando {
+            st.pendente = true;
+            return;
+        }
+        st.rodando = true;
+        st.pendente = false;
+    }
     tauri::async_runtime::spawn(async move {
-        let p = path.clone();
-        let status = tauri::async_runtime::spawn_blocking(move || monitor::status(&p).ok().flatten())
-            .await
-            .ok()
-            .flatten();
-        let _ = app.emit(PROJECT_CHANGED, ProjectChanged { path, status });
+        loop {
+            let p = path.clone();
+            let status = tauri::async_runtime::spawn_blocking(move || monitor::status(&p).ok().flatten())
+                .await
+                .ok()
+                .flatten();
+            let _ = app.emit(PROJECT_CHANGED, ProjectChanged { path: path.clone(), status });
+            let mut st = lock(&estado);
+            if st.pendente {
+                st.pendente = false;
+                continue;
+            }
+            st.rodando = false;
+            break;
+        }
     });
 }
 

@@ -7,6 +7,7 @@
  */
 import type { ComponentType } from "react";
 import type { Area } from "@/store/layout";
+import Home from "./home";
 import GitArea from "./git";
 import ServersArea from "./servers";
 import DevicesArea from "./devices";
@@ -21,6 +22,7 @@ import LixeiraArea from "./lixeira";
 
 /** "chat" e "terminal" têm layout próprio e não entram aqui. */
 export const AREA_VIEWS: Partial<Record<Area, ComponentType>> = {
+  home: Home,
   git: GitArea,
   servers: ServersArea,
   devices: DevicesArea,

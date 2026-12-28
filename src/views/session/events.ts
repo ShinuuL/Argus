@@ -24,7 +24,8 @@ export function isHiddenNotice(line: string): boolean {
  */
 export function taskTitle(task: { prompt: string; title?: string | null }, max = 80): string {
   const own = semRepeticao(task.title?.trim() ?? "");
-  if (!own) return sessionTitle(task.prompt, max);
+  // Pedido só com anexos: o core titulou com o cabeçalho do bloco.
+  if (!own || own.startsWith("Arquivos anexados pelo caminho")) return sessionTitle(task.prompt, max);
   const chars = Array.from(own);
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : own;
 }
@@ -47,7 +48,9 @@ export function semRepeticao(titulo: string): string {
 
 /** Título de uma sessão: a primeira linha do primeiro pedido, sem o bloco de anexos. */
 export function sessionTitle(prompt: string, max = 80): string {
-  const text = splitPrompt(prompt).text.trim() || prompt.trim();
+  const { text: digitado, attachments } = splitPrompt(prompt);
+  const soAnexos = attachments.length ? `Anexos: ${attachments.map((a) => a.name).join(", ")}` : "";
+  const text = digitado.trim() || soAnexos || prompt.trim();
   const first = (text.split(/\r?\n/).find((l) => l.trim()) ?? "").replace(/\s+/g, " ").trim();
   if (!first) return "(sem texto)";
   const chars = Array.from(first);

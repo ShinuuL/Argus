@@ -327,11 +327,44 @@ button.df-file:hover { background: var(--bg-hover); }
 .tb .tb-win { margin-left: 4px; }
 
 .sh-body { flex: 1; min-height: 0; display: flex; background: var(--page); }
-.rail { width: 52px; flex: none; border-right: 1px solid var(--border); background: var(--page); display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 12px 0; }
+/* Barra lateral agrupada (200 px com nomes, 48 px só ícones). */
+.rail { width: 52px; flex: none; border-right: 1px solid var(--border); background: var(--page); display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 12px 0; overflow-y: auto; overflow-x: hidden; }
+.rail.rail-larga { width: 200px; align-items: stretch; padding: 8px; gap: 1px; }
+.rail.rail-estreita { width: 52px; }
+.rail-grupo { display: flex; flex-direction: column; gap: 1px; }
+.rail-titulo { font-size: var(--fs-1); font-weight: 500; color: var(--text-2); margin: 11px 8px 3px; }
+.rail-estreita .rail-titulo { font-size: 0; margin: 7px 8px 3px; border-top: 1px solid var(--border); height: 0; overflow: hidden; }
 .rail-gap { flex: 1; }
-.ri { width: 34px; height: 34px; border-radius: var(--radius-lg); display: grid; place-items: center; color: var(--text-2); background: none; border: 0; padding: 0; cursor: pointer; }
+.ri { position: relative; width: 34px; height: 34px; border-radius: var(--radius-lg); display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); background: none; border: 0; padding: 0; cursor: pointer; flex: none; }
+.rail-larga .ri { width: 100%; height: 30px; justify-content: flex-start; padding: 0 7px; }
+.r-texto { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ri em { margin-left: auto; font-style: normal; font-size: var(--fs-1); font-variant-numeric: tabular-nums; color: var(--warn); font-weight: 600; }
+.ri.avisa::after { content: ""; position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 99px; background: var(--warn); }
+.rail-larga .ri.avisa::after { display: none; }
+.rail-larga .rail-largura { margin-top: 4px; color: var(--text-dim); }
 .ri:hover { color: var(--text); background: color-mix(in srgb, var(--selection) 50%, transparent); }
 .ri.on { background: var(--selection); color: var(--text); }
+.ri:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
+
+/* Modo Foco: uma conversa por vez, sem barra lateral nem inspetor. */
+.foco-faixa {
+  flex: none; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface);
+  font-size: var(--fs-2);
+}
+.foco-chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.foco-chip {
+  border: 1px solid var(--border-strong); border-radius: var(--radius-pill); padding: 3px 10px;
+  background: none; color: var(--text-2); font: inherit; font-size: var(--fs-1); cursor: pointer;
+  max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.foco-chip.on { background: var(--selection); color: var(--text); border-color: var(--accent); }
+.foco-aviso {
+  border: 1px solid var(--warn); border-radius: var(--radius-md); padding: 4px 10px;
+  background: var(--warn-bg); color: var(--warn); font: inherit; font-size: var(--fs-1); cursor: pointer;
+}
+.shell.foco .wb-tabs { display: none; }
+.shell.foco .wb-area { max-width: 860px; margin: 0 auto; width: 100%; }
 
 .sh-chat { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--page); }
 .sh-chat[hidden] { display: none; }

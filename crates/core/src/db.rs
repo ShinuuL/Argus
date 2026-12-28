@@ -261,8 +261,36 @@ pub fn sem_repeticao(titulo: &str) -> Option<String> {
     None
 }
 
+/// Extrai o texto de um payload de evento (JSON de `AgentEvent`): as
+/// variantes `User`, `Text` e `Thinking` carham o texto no campo do
+/// mesmo nome. Saida bruta de ferramenta não entra.
+fn texto_do_evento(payload: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+    match v {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Object(o) => {
+            for k in ["User", "Text", "Thinking"] {
+                if let Some(s) = o.get(k).and_then(|x| x.as_str()) {
+                    return Some(s.to_string());
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 fn to_i(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
+}
+
+/// Uma linha do índice de conteúdo: o texto (pedido ou resposta), a tarefa
+/// e o projeto. Usado pela busca de conteúdo das conversas (Ctrl+K).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConteudoHit {
+    pub tarefa: i64,
+    pub projeto: String,
+    pub texto: String,
 }
 
 impl Db {
@@ -367,7 +395,8 @@ impl Db {
                 solto INTEGER NOT NULL,
                 metadata TEXT,
                 PRIMARY KEY(task_id, id));
-             CREATE INDEX IF NOT EXISTS idx_bgt_conversa ON background_tasks(task_id, updated_at);",
+             CREATE INDEX IF NOT EXISTS idx_bgt_conversa ON background_tasks(task_id, updated_at);
+             CREATE VIRTUAL TABLE IF NOT EXISTS idx_conteudo USING fts5(texto, tarefa, projeto);",
         )?;
         // Migração de bancos antigos: colunas novas em `tasks`.
         for col in [
@@ -436,6 +465,74 @@ impl Db {
 
     fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Reconstrói o índice FTS5 do conteúdo (pedidos e respostas). A busca
+    /// chama isso antes; é só na consulta, não no boot, para não travar a
+    /// janela.
+    pub fn indexar_conteudo(&self) -> rusqlite::Result<()> {
+        let c = self.c();
+        c.execute("DELETE FROM idx_conteudo", [])?;
+        // Pedidos: o prompt de cada tarefa.
+        let rows: Vec<(String, i64, String)> = c
+            .prepare("SELECT prompt, id, project FROM tasks")?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?
+            .filter_map(Result::ok)
+            .collect();
+        let mut stmt = c.prepare("INSERT INTO idx_conteudo(texto, tarefa, projeto) VALUES(?1, ?2, ?3)")?;
+        for (texto, tarefa, projeto) in rows {
+            stmt.execute(params![texto, tarefa, projeto])?;
+        }
+        // Respostas: eventos de texto da conversa (mensagens do agente).
+        let rows: Vec<(String, i64, String)> = c
+            .prepare(
+                "SELECT e.payload, e.task_id, t.project FROM events e JOIN tasks t ON t.id = e.task_id WHERE e.kind IN ('User','Text')",
+            )?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?
+            .filter_map(Result::ok)
+            .filter_map(|(payload, tarefa, projeto)| texto_do_evento(&payload).map(|texto| (texto, tarefa, projeto)))
+            .collect();
+        let mut stmt = c.prepare("INSERT INTO idx_conteudo(texto, tarefa, projeto) VALUES(?1, ?2, ?3)")?;
+        for (texto, tarefa, projeto) in rows {
+            stmt.execute(params![texto, tarefa, projeto])?;
+        }
+        Ok(())
+    }
+
+    /// Busca no índice: os termos são palavras, combinadas com OR; cada
+    /// resultado traz a tarefa e o projeto. Com `projeto`, filtra por ele.
+    pub fn buscar_conteudo(
+        &self,
+        consulta: &str,
+        projeto: Option<&str>,
+    ) -> rusqlite::Result<Vec<ConteudoHit>> {
+        let tokens: Vec<String> = consulta
+            .split_whitespace()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| format!("\"{}\"", t.replace('"', "\\\"")))
+            .collect();
+        if tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let match_query = tokens.join(" OR ");
+        let sql = "SELECT tarefa, projeto, texto FROM idx_conteudo WHERE idx_conteudo MATCH ?1";
+        let c = self.c();
+        let mut stmt = c.prepare(sql)?;
+        let rows = stmt.query_map([match_query], |r| {
+            Ok(ConteudoHit {
+                tarefa: r.get::<_, i64>(0)?,
+                projeto: r.get::<_, String>(1)?,
+                texto: r.get::<_, String>(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        if let Some(p) = projeto {
+            out.retain(|h| h.projeto == p);
+        }
+        Ok(out)
     }
 
     /// Insere a tarefa; com `id` = None o SQLite gera um. Devolve o id.
@@ -1418,5 +1515,33 @@ mod tests {
         // Reabrir não tenta criar a coluna de novo.
         drop(db);
         assert_eq!(Db::open(&p).unwrap().list_events(1).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn indice_conteudo_indexa_pedido_e_resposta() {
+        let db = Db::open_in_memory().unwrap();
+        let id = db
+            .insert_task(None, "/projeto", "claude", "Corrigir o bug do login", "Queued")
+            .unwrap();
+        let payload = serde_json::to_string(&crate::agents::provider::AgentEvent::User(
+            "Corrigir o bug do login".into(),
+        ))
+        .unwrap();
+        db.insert_event(id, "User", &payload).unwrap();
+        let payload = serde_json::to_string(&crate::agents::provider::AgentEvent::Text(
+            "O bug estava na validação".into(),
+        ))
+        .unwrap();
+        db.insert_event(id, "Text", &payload).unwrap();
+        // Só o resultado de ferramenta não entra.
+        db.insert_event(id, "ToolResult", "{\"ok\":true,\"output\":\"x\"}").unwrap();
+        db.indexar_conteudo().unwrap();
+        let hits = db.buscar_conteudo("bug", None).unwrap();
+        assert!(hits.iter().any(|h| h.tarefa == id as i64 && h.projeto == "/projeto"));
+        assert!(hits.iter().any(|h| h.texto.contains("O bug estava na validação")));
+        // Filtro por projeto.
+        assert!(db.buscar_conteudo("bug", Some("/outro")).unwrap().is_empty());
+        // Sem match.
+        assert!(db.buscar_conteudo("zzz", None).unwrap().is_empty());
     }
 }

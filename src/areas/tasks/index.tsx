@@ -14,6 +14,7 @@ import {
   type ModelInfo,
   type ProviderInfo,
   type Recurrence,
+  type PesoContexto,
   type Schedule,
   type WorkMode,
 } from "@/api";
@@ -22,6 +23,7 @@ import { Select } from "@/shell/Select";
 import { AreaHeader, AreaStatus, Btn, Chip, DataTable, Empty, Seg, type Column } from "@/ui";
 import { describeRecurrence, formatWhen, fromLocalInput, runStatusLabel, toLocalInput, WEEKDAYS } from "./format";
 import { onNewTaskRequest, takeNewTaskRequest } from "./intent";
+import { sugerirTipo } from "./sugestao";
 import { TimeField } from "./TimeField";
 import "./tasks.css";
 
@@ -119,6 +121,9 @@ function Editor({ initial, providers, onClose, onSaved }: { initial: Schedule; p
   const [d, setD] = useState<Draft>(() => toDraft(initial));
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [modelNote, setModelNote] = useState<string | null>(null);
+  const [fbModels, setFbModels] = useState<ModelInfo[] | null>(null);
+  const [fbModelNote, setFbModelNote] = useState<string | null>(null);
+  const [peso, setPeso] = useState<PesoContexto | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const s = d.s;
@@ -132,8 +137,23 @@ function Editor({ initial, providers, onClose, onSaved }: { initial: Schedule; p
   })(d.onceAt);
   const built = fromDraft(d);
   const preview = typeof built === "string" ? built : describeRecurrence(built.recurrence);
+  const sugestao = agent ? sugerirTipo(s.prompt) : null;
 
   useEffect(() => setModels(null), [s.provider]);
+  useEffect(() => { setFbModels(null); setFbModelNote(null); }, [s.fallback_provider]);
+  // Peso do contexto do projeto (contagens, estimativa), só para tarefas de agente.
+  useEffect(() => {
+    if (!agent || !s.project) {
+      setPeso(null);
+      return;
+    }
+    let vivo = true;
+    api.projetoContexto(s.project).then(
+      (p) => vivo && setPeso(p),
+      () => vivo && setPeso(null),
+    );
+    return () => { vivo = false; };
+  }, [agent, s.project]);
   const loadModels = () => {
     if (models || !s.provider) return;
     setModelNote("Carregando modelos…");
@@ -162,6 +182,21 @@ function Editor({ initial, providers, onClose, onSaved }: { initial: Schedule; p
     ...(models ?? []).map((m) => ({ value: m.value, label: m.label, hint: m.hint || undefined })),
   ];
   if (s.model && !modelOptions.some((o) => o.value === s.model)) modelOptions.push({ value: s.model, label: s.model });
+  const fbModelOptions = [
+    { value: "", label: "Padrão da CLI" },
+    ...(fbModels ?? []).map((m) => ({ value: m.value, label: m.label, hint: m.hint || undefined })),
+  ];
+  if (s.fallback_model && !fbModelOptions.some((o) => o.value === s.fallback_model)) {
+    fbModelOptions.push({ value: s.fallback_model, label: s.fallback_model });
+  }
+  const loadFbModels = () => {
+    if (fbModels || !s.fallback_provider) return;
+    setFbModelNote("Carregando modelos…");
+    api.agentsModels(s.fallback_provider).then(
+      (l) => (setFbModels(l), setFbModelNote(null)),
+      (e) => setFbModelNote(errorMessage(e)),
+    );
+  };
 
   return (
     <aside className="tka-panel" aria-label={s.id ? "Editar rotina" : "Nova rotina"}>
@@ -224,6 +259,32 @@ function Editor({ initial, providers, onClose, onSaved }: { initial: Schedule; p
                 />
               </label>
             </div>
+            <div className="tka-row">
+              <label className="tka-field">
+                <span>Se falhar, usar</span>
+                <Select
+                  ariaLabel="Se falhar, usar"
+                  value={s.fallback_provider ?? ""}
+                  placeholder="Sem reserva"
+                  options={providers
+                    .filter((p) => p.id !== s.provider)
+                    .map((p) => ({ value: p.id, label: p.display_name }))}
+                  onChange={(p) => set({ fallback_provider: p || null, fallback_model: null })}
+                />
+              </label>
+              <label className="tka-field">
+                <span>Modelo da reserva</span>
+                <Select
+                  ariaLabel="Modelo da reserva"
+                  value={s.fallback_model ?? ""}
+                  options={fbModelOptions}
+                  onOpen={loadFbModels}
+                  note={s.fallback_provider ? fbModelNote : "Escolha antes a CLI reserva"}
+                  popWidth={260}
+                  onChange={(m) => set({ fallback_model: m || null })}
+                />
+              </label>
+            </div>
             <div className="tka-field">
               <span>Modo de trabalho</span>
               <Seg<"" | WorkMode>
@@ -248,6 +309,14 @@ function Editor({ initial, providers, onClose, onSaved }: { initial: Schedule; p
             placeholder={agent ? "Rode os testes e me diga o que quebrou desde ontem." : "Conferir o backup."}
           />
         </label>
+        {sugestao && (
+          <p className="tka-note">
+            Sugestão: pedido do tipo “{sugestao.tipo}” — modelo {sugestao.modelo}, esforço {sugestao.esforço}. {sugestao.motivo} A escolha manual sempre vale.
+          </p>
+        )}
+        {peso && (
+          <p className="tka-note">Peso do contexto (estimativa): regras {peso.regras}, memória {peso.memoria}, skills {peso.skills}, MCP {peso.mcp}.</p>
+        )}
         {/* Horário num bloco só: a escolha da recorrência e os campos que ela abre
             viviam soltos entre os outros, e o formulário trocava de altura sem aviso. */}
         <fieldset className="tka-when">
@@ -399,6 +468,8 @@ export default function TasksArea() {
                 {projectName(s.project)}
                 <span className="tka-dot" aria-hidden="true" />
                 {providerName(s.provider)}
+                {s.fallback_provider && <> · reserva {providerName(s.fallback_provider)}</>}
+                {s.fallback_run && <> ({providerName(s.fallback_run.provider)}: {s.fallback_run.motivo})</>}
               </>
             ) : (
               <>

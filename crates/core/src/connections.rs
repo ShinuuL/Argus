@@ -64,10 +64,10 @@ pub fn login_command(id: &str) -> Option<CommandSpec> {
 }
 
 /// Saída de um comando, já sem linhas de token.
-struct Out {
-    ok: bool,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Out {
+    pub(crate) ok: bool,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
@@ -81,6 +81,20 @@ fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandl
 }
 
 fn run(exe: &Path, args: &[&str], cwd: Option<&Path>) -> Result<Out, String> {
+    run_with_timeout(exe, args, cwd, TIMEOUT)
+}
+
+/// Como `run`, com prazo próprio (o envio de uma branch passa do prazo das consultas).
+pub(crate) fn run_with_timeout(exe: &Path, args: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<Out, String> {
+    let mut out = run_raw_stdout(exe, args, cwd, timeout)?;
+    out.stdout = strip_token_lines(&out.stdout);
+    Ok(out)
+}
+
+/// Como `run_with_timeout`, sem filtrar o stdout: serve para JSON com texto de
+/// terceiros, que vem em uma linha só e some inteiro se citar "token".
+/// O stderr continua filtrado.
+pub(crate) fn run_raw_stdout(exe: &Path, args: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<Out, String> {
     let mut cmd = Command::new(exe);
     crate::login_path::clean_child_env(&mut cmd);
     cmd.args(args)
@@ -88,7 +102,8 @@ fn run(exe: &Path, args: &[&str], cwd: Option<&Path>) -> Result<Out, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("NO_COLOR", "1")
-        .env("GH_PROMPT_DISABLED", "1");
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
     if let Some(c) = cwd {
         cmd.current_dir(c);
     }
@@ -104,7 +119,7 @@ fn run(exe: &Path, args: &[&str], cwd: Option<&Path>) -> Result<Out, String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
-            Ok(None) if start.elapsed() > TIMEOUT => {
+            Ok(None) if start.elapsed() > timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err("tempo esgotado".into());
@@ -115,7 +130,7 @@ fn run(exe: &Path, args: &[&str], cwd: Option<&Path>) -> Result<Out, String> {
     };
     Ok(Out {
         ok: status.success(),
-        stdout: strip_token_lines(&t_out.join().unwrap_or_default()),
+        stdout: t_out.join().unwrap_or_default(),
         stderr: strip_token_lines(&t_err.join().unwrap_or_default()),
     })
 }
@@ -218,6 +233,13 @@ pub struct RepoInfo {
     pub url: String,
     pub default_branch: Option<String>,
     pub pull_requests: Vec<PullRequest>,
+    /// A conta do `gh` administra o repositório: é "meu", não um clone de terceiro.
+    pub admin: bool,
+}
+
+/// `viewerPermission` do mesmo JSON de `parse_repo_view`.
+pub fn parse_repo_admin(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|v| v["viewerPermission"] == "ADMIN")
 }
 
 /// Interpreta `gh repo view --json nameWithOwner,url,defaultBranchRef,pullRequests`.
@@ -274,7 +296,7 @@ pub fn repo_info(project: &Path) -> Result<Option<RepoInfo>, String> {
         return Ok(None);
     }
     let exe: PathBuf = which_bin("gh").ok_or("A CLI gh não está instalada.")?;
-    let view = run(&exe, &["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef,pullRequests"], Some(project))?;
+    let view = run(&exe, &["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef,pullRequests,viewerPermission"], Some(project))?;
     if !view.ok {
         return Ok(None);
     }
@@ -291,12 +313,19 @@ pub fn repo_info(project: &Path) -> Result<Option<RepoInfo>, String> {
             .and_then(|o| serde_json::from_str::<Vec<PullRequest>>(&o.stdout).ok())
             .unwrap_or_default()
     };
-    Ok(Some(RepoInfo { name_with_owner, url, default_branch, pull_requests }))
+    Ok(Some(RepoInfo { name_with_owner, url, default_branch, pull_requests, admin: parse_repo_admin(&view.stdout) }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn so_repositorio_administrado_conta_como_meu() {
+        assert!(parse_repo_admin(r#"{"viewerPermission":"ADMIN"}"#));
+        assert!(!parse_repo_admin(r#"{"viewerPermission":"READ"}"#));
+        assert!(!parse_repo_admin("{}"));
+    }
 
     #[test]
     fn gh_new_format_and_token_dropped() {

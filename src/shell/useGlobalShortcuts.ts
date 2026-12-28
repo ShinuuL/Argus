@@ -11,6 +11,12 @@ export function useGlobalShortcuts(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.shiftKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    e.stopPropagation();
+    useLayout.getState().toggleFoco();
+    return;
+  }
       const wb = useWorkbench.getState();
       const inTerminal = (e.target as HTMLElement | null)?.closest?.(".xterm") != null;
       const key = e.key.toLowerCase();

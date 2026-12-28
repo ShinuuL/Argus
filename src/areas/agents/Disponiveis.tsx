@@ -1,9 +1,9 @@
 /**
- * Subagentes que a CLI oferece.
+ * Subagentes disponíveis: os definidos em arquivo (`.claude/agents`) e, em CLI
+ * antiga, os embutidos que `claude agents --json` ainda lista.
  *
- * Os que vêm de arquivo (`.claude/agents`) o Argus já lê sozinho; os embutidos
- * só a CLI conhece, e sem perguntar a ela o elenco do Enxame parecia ser tudo
- * o que existe. É uma listagem local: nenhum token é gasto.
+ * A partir da CLI 2.1.358 esse comando devolve sessões, não subagentes — essas
+ * vão para `SessoesCLI.tsx` e nunca entram aqui. É listagem local, sem token.
  *
  * Aparece na vista "Elenco", abaixo dos papéis que o Argus define (`Elenco.tsx`).
  */
@@ -29,7 +29,7 @@ export default function Disponiveis({ project }: { project?: string }) {
   if (erro) return <p className="ui-empty">{erro}</p>;
   if (lista == null) return <p className="ui-empty">Perguntando à CLI…</p>;
   if (lista.length === 0) {
-    return <p className="ui-empty">A CLI instalada não informou subagentes.</p>;
+    return <p className="ui-empty">Nenhum subagente em arquivo (.claude/agents). A CLI atual lista sessões em `claude agents`, não subagentes.</p>;
   }
 
   return (

@@ -13,9 +13,12 @@ import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Layers, Square } from "lucide-react";
 import { api, type BackgroundOrigin, type BackgroundTask, type TaskId } from "@/api";
 import { useApp, useWorkbench } from "@/store";
+import { ehExterna, useCliSessions } from "@/store/cliSessions";
+import SessoesCLI from "@/areas/agents/SessoesCLI";
 import { AreaHeader, AreaStatus, Btn, Card, Chip, Empty, Seg, StatusDot } from "@/ui";
 import { taskTitle } from "@/views/session/events";
 import { ATIVOS, ESTADO, ORIGEM, TIPO, duracao, emArvore, nomeProjeto } from "@/areas/agents/SegundoPlano";
+import "@/areas/agents/agents.css";
 import "./background.css";
 
 const RECARGA_MS = 2000;
@@ -160,6 +163,10 @@ export default function BackgroundArea() {
     return agrupar(tarefas ?? [], titulo, filtro, origem, periodo > 0 ? agora - periodo : 0);
   }, [tarefas, conversas, filtro, origem, periodo, agora]);
 
+  // Sessões abertas fora do Argus não são tarefa dele, mas também rodam.
+  const sessoesCli = useCliSessions((s) => s.sessions);
+  const temExternas = filtro !== "encerrados" && sessoesCli.some((s) => ehExterna(s, conversas));
+
   const totalAtivos = (tarefas ?? []).filter((t) => ATIVOS.has(t.status)).length;
 
   const parar = async (t: BackgroundTask) => {
@@ -204,17 +211,18 @@ export default function BackgroundArea() {
         {erro ? <p className="bg-erro">{erro}</p> : null}
         {tarefas == null ? (
           <p className="ui-empty">Carregando…</p>
-        ) : grupos.length === 0 ? (
+        ) : grupos.length === 0 && !temExternas ? (
           <Empty icon={<Layers size={28} />} title={filtro === "ativos" ? "Nada rodando em segundo plano" : "Nada neste filtro"}>
             {filtro === "ativos" ? "Subagentes soltos, servidores e rotinas aparecem aqui enquanto rodam." : "Troque o filtro para ver o resto."}
           </Empty>
-        ) : (
+        ) : grupos.length > 0 ? (
           <div className="bg-lista">
             {grupos.map((g) => (
               <CartaoGrupo key={g.chave} g={g} agora={agora} onAbrir={openSession} onParar={(t) => void parar(t)} />
             ))}
           </div>
-        )}
+        ) : null}
+        {temExternas ? <SessoesCLI compacto /> : null}
       </div>
       <AreaStatus>{totalAtivos === 1 ? "1 em andamento" : `${totalAtivos} em andamento`}</AreaStatus>
     </div>

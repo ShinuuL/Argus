@@ -307,7 +307,7 @@ pub const IDLE_COMPACT_MIN: u64 = 60_000;
 /// pasta de trabalho (segundos): o comando de teste roda depois de cada turno
 /// que mexe em arquivo e o resultado se repete. O botão "Conferir de novo" e a
 /// conferência que ficou pendente de um turno interrompido não esperam.
-const CARAC_MIN_INTERVALO_S: u64 = 10 * 60;
+const CARAC_MIN_INTERVALO_S: u64 = 30 * 60;
 
 /// Por que compactar antes do turno.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5516,16 +5516,7 @@ impl Orchestrator {
         let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
         // Pasta já removida numa tentativa anterior: só faltam o merge e a branch.
         if wt.exists() {
-            git(&wt, &["add", "-A"]).await?;
-        }
-        if wt.exists()
-            && !git(&wt, &["status", "--porcelain"])
-                .await?
-                .trim()
-                .is_empty()
-        {
-            let msg = format!("argus: tarefa {id}");
-            git(&wt, &["commit", "-m", &msg]).await?;
+            commit_worktree(&wt, id).await?;
         }
         let branch = branch_name(id);
         // O merge já feito se repete sem efeito ("Already up to date"): se a
@@ -5536,6 +5527,35 @@ impl Orchestrator {
         crate::checkpoints::forget(&t.project, id);
         self.set_state(id, TaskState::Applied);
         Ok(())
+    }
+
+    /// Commita no worktree, envia a branch e abre o PR contra a branch atual do
+    /// projeto. Não aplica nem encerra a conversa. Devolve a URL do PR.
+    pub async fn create_pr(&self, id: TaskId, title: &str) -> Result<String, OrchestratorError> {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return Err(OrchestratorError::Git("o PR precisa de um título".into()));
+        }
+        let wt = self.worktree_of(id)?;
+        let t = self.task(id).ok_or(OrchestratorError::UnknownTask(id))?;
+        if t.state.is_active() {
+            return Err(OrchestratorError::Busy);
+        }
+        commit_worktree(&wt, id).await?;
+        let branch = branch_name(id);
+        let base = git(&t.project, &["branch", "--show-current"]).await?.trim().to_string();
+        if base.is_empty() {
+            return Err(OrchestratorError::Git("o projeto está com HEAD destacado".into()));
+        }
+        let range = format!("{base}..{branch}");
+        if git(&t.project, &["rev-list", "--count", &range]).await?.trim() == "0" {
+            return Err(OrchestratorError::Git("a conversa não tem alterações para enviar".into()));
+        }
+        let body = crate::github::pr_body(&t.prompt);
+        tokio::task::spawn_blocking(move || crate::github::push_and_create_pr(&t.project, &branch, &base, &title, &body))
+            .await
+            .map_err(|e| OrchestratorError::Git(e.to_string()))?
+            .map_err(OrchestratorError::Git)
     }
 
     /// Remove o worktree e a branch sem aplicar.
@@ -6594,6 +6614,16 @@ async fn revert_hunk_in(
             "git apply -R: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         )));
+    }
+    Ok(())
+}
+
+/// Commita o que estiver solto no worktree da tarefa; sem mudança, não faz nada.
+async fn commit_worktree(wt: &Path, id: TaskId) -> Result<(), OrchestratorError> {
+    git(wt, &["add", "-A"]).await?;
+    if !git(wt, &["status", "--porcelain"]).await?.trim().is_empty() {
+        let msg = format!("argus: tarefa {id}");
+        git(wt, &["commit", "-m", &msg]).await?;
     }
     Ok(())
 }
@@ -7950,6 +7980,102 @@ mod tests {
         fn host_turn_ended(&self, l: &str) -> bool {
             l.contains("\"result\"")
         }
+    }
+
+    /// Host que passa do limite de contexto no meio do turno. Registra o que
+    /// recebe para o teste conferir a ordem.
+    #[cfg(unix)]
+    struct HostCompact(PathBuf);
+    #[cfg(unix)]
+    impl AgentProvider for HostCompact {
+        fn id(&self) -> &str {
+            "hostcompact"
+        }
+        fn display_name(&self) -> &str {
+            "Host Compact"
+        }
+        fn detect(&self) -> Option<PathBuf> {
+            None
+        }
+        fn login_status(&self) -> LoginStatus {
+            LoginStatus::Unknown
+        }
+        fn login_command(&self) -> CommandSpec {
+            CommandSpec::new("sh")
+        }
+        fn task_command(&self, prompt: &str, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> CommandSpec {
+            CommandSpec::new("sh").stdin(prompt).cwd(cwd)
+        }
+        fn host_command(&self, cwd: &Path, _s: Option<&str>, _o: &TurnOptions) -> Option<CommandSpec> {
+            Some(CommandSpec::new("sh").arg(self.0.to_string_lossy().into_owned()).cwd(cwd))
+        }
+        fn host_message(&self, prompt: &str, id: &str) -> String {
+            format!("{id} {}", prompt.split_whitespace().next().unwrap_or(""))
+        }
+        fn host_interrupt_message(&self, _request_id: &str) -> Option<String> {
+            Some("0 INTERRUPT".into())
+        }
+        fn parse_line(&self, l: &str) -> Vec<AgentEvent> {
+            match l.trim() {
+                "SESSION" => vec![AgentEvent::Session("s1".into())],
+                "TOOL" => vec![AgentEvent::ToolUse {
+                    name: "Bash".into(),
+                    input: serde_json::json!({}),
+                }],
+                "CONTEXT" => vec![AgentEvent::Context(crate::agents::context::ContextUsage {
+                    input_tokens: AUTOCOMPACT_DEFAULT,
+                    ..Default::default()
+                })],
+                "TOOLRESULT" => vec![AgentEvent::ToolResult {
+                    ok: true,
+                    output: String::new(),
+                }],
+                l if l.contains("\"result\"") => vec![AgentEvent::Result {
+                    ok: true,
+                    summary: "ok".into(),
+                    cost: None,
+                }],
+                _ => vec![],
+            }
+        }
+        fn host_turn_ended(&self, l: &str) -> bool {
+            l.contains("\"result\"")
+        }
+    }
+
+    /// Contexto acima do limite no meio do turno: interrompe depois da
+    /// ferramenta, compacta e retoma o pedido, no mesmo host.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn host_compacts_in_the_middle_of_the_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let recebido = dir.path().join("recebido.txt");
+        let script = dir.path().join("compacta.sh");
+        let r = recebido.to_string_lossy();
+        let body = format!(
+            r#"fim() {{ printf '{{"type":"result","user_message_uuids":["%s"]}}\n' "$1"; }}
+read id texto; echo "$texto" >> '{r}'
+printf 'SESSION\nTOOL\nCONTEXT\nTOOLRESULT\n'
+read x sinal; echo "$sinal" >> '{r}'
+fim "$id"
+read id texto; echo "$texto" >> '{r}'
+fim "$id"
+read id texto; echo "$texto" >> '{r}'
+fim "$id"
+read resto
+"#
+        );
+        std::fs::write(&script, body).unwrap();
+        let o = Orchestrator::new(vec![Arc::new(HostCompact(script))]);
+        let id = o.submit(dir.path(), "hostcompact", "um").unwrap();
+        assert_eq!(wait_final(&o, id).await, TaskState::Completed);
+        let raw = std::fs::read_to_string(&recebido).unwrap();
+        assert_eq!(
+            raw.lines().collect::<Vec<_>>(),
+            ["um", "INTERRUPT", "/compact", "Continue"],
+            "{raw}"
+        );
+        o.discard_host(id);
     }
 
     /// Provider que imprime a fixture real do claude (via `type`/`cat`) e usa o parser real.

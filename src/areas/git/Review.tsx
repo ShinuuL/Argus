@@ -99,12 +99,15 @@ export function Review({ taskId, project }: { taskId: TaskId | null; project: Pa
   const [sel, setSel] = useState<string | null>(null);
   const [off, setOff] = useState<Record<string, true>>({});
   const [mode, setMode] = useState<Mode>("split");
-  const [busy, setBusy] = useState<"apply" | "discard" | null>(null);
+  const [busy, setBusy] = useState<"apply" | "discard" | "pr" | null>(null);
+  const [prUrl, setPrUrl] = useState<string | null>(null);
   const [actErr, setActErr] = useState<string | null>(null);
 
   useEffect(() => {
     setOff({});
     setSel(null);
+    setPrUrl(null);
+    setActErr(null);
   }, [taskId]);
 
   const cur = files.find((f) => f.path === sel) ?? files[0] ?? null;
@@ -172,6 +175,26 @@ export function Review({ taskId, project }: { taskId: TaskId | null; project: Pa
     }
   };
 
+  const createPr = async () => {
+    const title = (task.title || task.prompt.split("\n")[0]).slice(0, 120);
+    const ok = await api
+      .systemConfirm(
+        "Criar pull request",
+        `Commitar a sessão #${taskId}, enviar a branch argus/${taskId} ao origin de ${baseName(task.project)} e abrir o PR "${title}"? O código passa a ficar no GitHub.`,
+      )
+      .catch(() => false);
+    if (!ok) return;
+    setBusy("pr");
+    try {
+      setPrUrl(await api.taskCreatePr(taskId, title));
+      setActErr(null);
+    } catch (e) {
+      setActErr(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <>
       <div className="gt-rhead">
@@ -184,6 +207,14 @@ export function Review({ taskId, project }: { taskId: TaskId | null; project: Pa
         {!direct && (
           <Btn variant="bad" disabled={!canAct} onClick={() => void run("discard")}>
             {busy === "discard" ? "Descartando…" : "Descartar"}
+          </Btn>
+        )}
+        {prUrl && (
+          <Btn variant="ghost" onClick={() => void api.systemOpenUrl(prUrl)}>Abrir PR</Btn>
+        )}
+        {!direct && !prUrl && (
+          <Btn variant="ghost" disabled={!canAct || !allOn} onClick={() => void createPr()}>
+            {busy === "pr" ? "Enviando…" : "Criar PR"}
           </Btn>
         )}
         {!direct && (

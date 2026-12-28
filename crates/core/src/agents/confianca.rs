@@ -132,8 +132,8 @@ mod testes {
 
     #[test]
     fn le_a_pasta_do_aviso_da_cli() {
-        let aviso = "Ignoring 2 permissions.allow entries from .claude/settings.json: this workspace has not been trusted. Run Claude Code interactively here once and accept the trust dialog, or set projects[\"D:/DEV/Dev/Mastersys/mini-erp\"].hasTrustDialogAccepted: true in C:\\Users\\X\\.claude.json.";
-        assert_eq!(pasta_do_aviso(aviso).as_deref(), Some("D:/DEV/Dev/Mastersys/mini-erp"));
+        let aviso = "Ignoring 2 permissions.allow entries from .claude/settings.json: this workspace has not been trusted. Run Claude Code interactively here once and accept the trust dialog, or set projects[\"D:/Projetos/mini-erp\"].hasTrustDialogAccepted: true in C:\\Users\\X\\.claude.json.";
+        assert_eq!(pasta_do_aviso(aviso).as_deref(), Some("D:/Projetos/mini-erp"));
         assert_eq!(pasta_do_aviso("outra coisa"), None);
     }
 

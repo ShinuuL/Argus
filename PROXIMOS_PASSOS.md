@@ -196,14 +196,14 @@ Fila de trabalho. P1 a P3 em andamento; P4 é conferência que o usuário faz em
 - [ ] Codex e gemini: instalar e logar as CLIs; conferir `--add-dir`/`--include-directories` na pasta `_Argus` e o Planejar/Bypass deles.
 - [x] Toast do Windows das tarefas agendadas (o evento sai; a notificação do sistema não foi vista). **Conferido pelo usuário em 2026-11-24.**
 - [x] Funnel e app nativo `dev.argus.celular`. **Conferido no aparelho em 2026-11-24:** `remote_start` com `Exposure::Funnel` em `desktop-sie986u.taile13b10.ts.net:443` → `127.0.0.1:8765`; `funnel-check.mjs` deu 200 em `/`, `/app.js`, `/style.css`, `/geist.woff2` e `/api/tasks`, com `Set-Cookie HttpOnly; SameSite=Lax`, e 401 sem cookie. O Chrome Android abriu o domínio com `Argus / ao vivo`, Geist carregada e service worker presente. No app nativo o campo de pareamento recebeu o link HTTPS, apareceu o toast `Aparelho pareado.`, o indicador `ao vivo` e, em Ajustes, `Computador: desktop-sie986u.taile13b10.ts.net` (antes `127.0.0.1:8765`). Nenhum token foi registrado.
-- [x] Remoção em larga escala da referência a Mastersys em `D:\Dev\Desenvolvimento\Projetos`, autorizada em 2026-11-24. Regra aplicada: texto visível e documentação passam a usar o nome do projeto (ou “Suporte”, quando o citado é um sistema externo); identificadores técnicos passam a usar o slug do projeto. Os detalhes e o que ficou pendente estão em “Ação em larga escala”, abaixo.
+- [x] Remoção em larga escala da referência à empresa anterior em `D:\Dev\Desenvolvimento\Projetos`, autorizada em 2026-11-24. Regra aplicada: texto visível e documentação passam a usar o nome do projeto (ou “Suporte”, quando o citado é um sistema externo); identificadores técnicos passam a usar o slug do projeto. Os detalhes e o que ficou pendente estão em “Ação em larga escala”, abaixo.
 - [x] Reconstruir os artefatos gerados que ainda guardavam o identificador antigo: `AllSeenEye\app\build\**` e `SwitchOS\hub\src-tauri\target-agent\**`. **Feito em 2026-11-24:** `gradlew clean assembleDebug --no-build-cache --rerun-tasks` no AllSeenEye (o primeiro build reaproveitou o cache e ainda deixou cinco arquivos Kotlin com a string; sem cache, ficou em zero); no SwitchOS o `target-agent` foi removido e recriado com `CARGO_TARGET_DIR` apontando para ele. Os arquivos do hub (`fingerprint`, `build/output` e `.d`) ficaram sem a string; sobrou um falso positivo num `.rmeta` de crate de terceiros.
 - [x] Gerar de novo o APK `Screen-Mirror\apks\switchos-debug.apk` com a nova identidade `br.com.switchos.app` e substituir o arquivo antigo. **Feito em 2026-11-24:** `gradlew :app:assembleDebug --no-build-cache --rerun-tasks` em `SwitchOS\android\android`, depois `Copy-Item` para `apks\`. O `aapt2 dump badging` confirma `package: name='br.com.switchos.app'`; o arquivo passou de 301 MB para 278 MB e a varredura de bytes deu zero ocorrências.
 - [ ] Conferir o impacto da troca de `applicationId`/`identifier`: celular com o app antigo instalado precisa desinstalar antes de instalar o novo (Android e Tauri tratam identificadores diferentes como apps distintos).
-- [ ] Migrar as pastas de dados pessoais que usavam o identificador antigo (`%APPDATA%\br.com.mastersys.digitama` e `%LOCALAPPDATA%\br.com.mastersys.digitama\bin` em `Digitama.md`): o nome novo é `br.com.digitama.app`; copiar os dados antes de apagar os antigos.
+- [ ] Migrar as pastas de dados pessoais que usavam o identificador antigo do Digitama (ver `Digitama.md`): o nome novo é `br.com.digitama.app`; copiar os dados antes de apagar os antigos.
 - [x] Rodar os gates dos repositórios alterados (AllSeenEye, Controle de gastos, Scale, Screen-Mirror, SwitchOS e volume-mixer), além dos gates do Argus. **Feito em 2026-11-24, todos passaram.** Argus: `npm run typecheck`, `cargo test --workspace` (276 no core + 23 no desktop, 0 falhas), `cargo check -p argus-desktop` (só o aviso `sanitize_name is never used`), `npm run teste:celular` (18/18), `npm run build` e `node --check crates/core/assets/remote/app.js`. Controle de gastos: `typecheck`, `lint`, 296 testes e `build`. Screen-Mirror: `typecheck` e 11 testes. Scale: `lint`, `build` e `docker compose config`. portal-geral: `apps.json` com 5 itens e `masternote.html`. SwitchOS: `tauri.conf.json`, `games.toml`, `cargo check --manifest-path hub/src-tauri/Cargo.toml` e `./gradlew :app:compileDebugKotlin`. AllSeenEye: `./gradlew compileDebugKotlin`. volume-mixer: conferido pelos READMEs alterados.
 
-## Ação em larga escala — remoção da referência a Mastersys (2026-11-24)
+## Ação em larga escala — remoção da referência à empresa anterior (2026-11-24)
 
 Pedido do usuário: remover a referência em toda a pasta raiz aberta no Argus,
 deixando só registros com os nomes dos projetos, itens indicados a ele e as
@@ -212,10 +212,10 @@ configurações dele. A regra aplicada foi esta:
 | Tipo de ocorrência | Substituição |
 |---|---|
 | Texto visível e documentação de um projeto | nome do projeto (por exemplo `SwitchOS`, `Scale`, `AllSeenEye`) |
-| Sistema externo citado como “Mastersys Suporte” | `Suporte` |
+| Sistema externo citado pelo nome da empresa anterior | `Suporte` |
 | Pacote Android / identificador Tauri | slug do projeto, mantido o prefixo (`br.com.switchos.app`, `br.com.switchos.hub`, `com.allseeeye.app`, `br.com.pdv.app`, `br.com.digitama.app`) |
 | Fixture de extrato bancário | `SISPAG PIX LANCAMENTO ...` (o valor e o teste continuam iguais) |
-| Caminho de código-fonte de referência em `PDV.md` | `C:\MASTERERP-SRC\server-weld` |
+| Caminho de código-fonte de referência em `PDV.md` | `C:\CAMINHO-DO-ERP\server-weld` |
 
 Arquivos de código e documentação alterados: `AllSeenEye` (pacote Kotlin e
 `build.gradle.kts`, com o diretório movido para `com/allseeeye/app`), `Argus`
@@ -238,8 +238,8 @@ foi editado à mão — todos saíram de `clean` + rebuild.
 
 Uma segunda varredura, depois da reconstrução, achou 12 arquivos esquecidos nos
 worktrees antigos do Scale (`.claude\worktrees\agent-*`, `desktop-r2-voz`): eram
-o Electron removido, parados desde 23/10, com `Mastersys`, `Copyright (c)
-Mastersys` e `br.com.mastersys.scale` em `electron-builder.yml`, `package.json`,
+o Electron removido, parados desde 23/10, com o nome da empresa anterior,
+`Copyright (c)` e `br.com.<antigo>.scale` em `electron-builder.yml`, `package.json`,
 `main.ts` e `menu.ts`. Aplicada a mesma regra em 2026-11-24: texto virou `Scale` e
 identificador virou `br.com.scale.app`. Os 12 arquivos foram conferidos um a um e
 agora têm zero ocorrências. Nenhum desses worktrees foi recriado nem teve outro
@@ -1527,7 +1527,7 @@ para qualquer provedor com trabalho vivo, anunciando um adiamento que nunca ia
 acontecer, porque só o claude tem `/compact` no `-p`.
 
 **Estado da validação (2026-12-01): a correção não foi exercitada.** O zip
-`TK-77888-sessao-46baf350` (571 linhas) não serve: zero
+`sessao-de-validacao-46baf350` (571 linhas) não serve: zero
 `background_tasks_changed`, zero marcas de chamada interrompida, uma
 compactação. Varri os 107 logs `claude-*.log`: 27 têm
 `"subtype":"background_tasks_changed"` real e 5 têm `"subtype":"compact_boundary"`

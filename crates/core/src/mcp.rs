@@ -119,10 +119,6 @@ pub fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-fn valid_scope(s: &str) -> bool {
-    matches!(s, "local" | "user" | "project")
-}
-
 /// Adiciona na CLI do Claude. `transport`: "stdio", "http" ou "sse". Em stdio,
 /// `target` é o comando e `args` os argumentos; em http/sse, `target` é a URL.
 /// `scope` "global" vira `user`; "project" grava no projeto (cwd).
